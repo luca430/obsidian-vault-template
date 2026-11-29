@@ -777,8 +777,8 @@ integrate a proposal. Review the actual evidence and edit active decisions in Ob
 Properties or source mode. Claim drafts also reside in `Reviews/Revisions/`. The plugin
 never writes approvals or scientific notes directly. Apply Reviews first displays
 **Review Readiness**. Select the ready approvals you want, click **Preview selected**,
-and inspect Python's exact changes, text diffs and removal impacts. The final
-confirmation applies only those IDs with a token binding the displayed changes;
+and expand the affected files to inspect their full diffs and any removal impacts.
+The **Apply selected reviews** button applies only those IDs with a token binding the displayed changes;
 new approvals or changed output cannot silently join that apply. Cancel leaves them unapplied;
 a failed/oversized preview blocks the GUI apply. Python rechecks approvals, stale
 sources, ownership, removal impacts, clean Git state and recoverable backups. A

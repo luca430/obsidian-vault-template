@@ -321,13 +321,15 @@ test('apply previews exact Python changes before confirmation and never approves
   plugin.execute = async (action, _quiet, selection) => {
     actions.push(action); plugin.runner.snapshot.status = 'completed';
     selections.push(selection);
-    return { can_apply: true, selected_ids: ['a'.repeat(24)], plan_token: 'b'.repeat(64), changes: ['Literature/SYNTHETIC.md'], destructive: true, impact_previews: [{ decision: 'delete', note: 'Literature/SYNTHETIC.md' }] };
+    return { can_apply: true, selected_ids: ['a'.repeat(24)], plan_token: 'b'.repeat(64), changes: ['Literature/SYNTHETIC.md'],
+      diffs: { 'Literature/SYNTHETIC.md': '-removed content' }, destructive: true, impact_previews: [{ decision: 'delete', note: 'Literature/SYNTHETIC.md' }] };
   };
   await plugin.previewReviews(['a'.repeat(24)]);
   assert.deepEqual(actions, ['preview']);
   assert.deepEqual(ACTION_ARGS.preview, ['apply', '--dry-run']);
-  assert.ok(Modal.opened[0].contentEl.children.some(child => child.text.includes('Literature/SYNTHETIC.md')));
-  Modal.opened[0].contentEl.children.find(child => child.text === 'Continue')!.events.get('click')!();
+  assert.ok(tree(Modal.opened[0].contentEl).some(child => child.text.includes('Literature/SYNTHETIC.md')));
+  assert.ok(tree(Modal.opened[0].contentEl).some(child => child.text === 'Includes deletion'));
+  Modal.opened[0].contentEl.children.find(child => child.text === 'Apply selected reviews')!.events.get('click')!();
   assert.deepEqual(actions, ['preview', 'apply']);
   assert.deepEqual(selections, [{ proposalIds: ['a'.repeat(24)] }, { proposalIds: ['a'.repeat(24)], planToken: 'b'.repeat(64) }]);
   assert.deepEqual(ACTION_ARGS.apply, ['apply']); plugin.onunload();
@@ -339,11 +341,36 @@ test('failed apply preview cannot launch actual apply', async () => {
   await plugin.previewReviews(['a'.repeat(24)]); assert.equal(Modal.opened.length, 0); plugin.onunload();
 });
 
-test('oversized apply preview blocks application rather than hiding affected paths', async () => {
+test('large apply previews show each file and its full diff before applying selected reviews', async () => {
+  const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
+  const actions: { action: string; selection: unknown }[] = [];
+  const ids = ['a'.repeat(24), 'b'.repeat(24)];
+  const files = ['My Work/manuscript.md', 'Concepts/definition.md'];
+  const large = '+' + 'x'.repeat(100000) + 'end of diff';
+  plugin.execute = async (action, _quiet, selection) => {
+    actions.push({ action, selection });
+    plugin.runner.snapshot.status = 'completed';
+    return { can_apply: true, selected_ids: ids, plan_token: 'c'.repeat(64), changes: files,
+      diffs: { [files[0]]: large, [files[1]]: '+New concept definition' } };
+  };
+  await plugin.previewReviews(ids);
+  assert.equal(Modal.opened.length, 1);
+  const elements = tree(Modal.opened[0].contentEl);
+  for (const file of files) assert.ok(elements.some(node => node.text === file));
+  assert.ok(elements.some(node => node.text === large));
+  assert.ok(elements.some(node => node.text === '+New concept definition'));
+  assert.deepEqual(actions.map(call => call.action), ['preview']);
+  elements.find(node => node.text === 'Apply selected reviews')!.events.get('click')!();
+  assert.deepEqual(actions[1], { action: 'apply', selection: { proposalIds: ids, planToken: 'c'.repeat(64) } });
+  plugin.onunload();
+});
+
+test('preview missing a diff for an affected file cannot apply', async () => {
   const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
   plugin.execute = async () => {
     plugin.runner.snapshot.status = 'completed';
-    return { can_apply: true, selected_ids: ['a'.repeat(24)], plan_token: 'b'.repeat(64), changes: ['x'.repeat(33000)] };
+    return { can_apply: true, selected_ids: ['a'.repeat(24)], plan_token: 'b'.repeat(64),
+      changes: ['Concepts/missing.md'], diffs: {} };
   };
   await plugin.previewReviews(['a'.repeat(24)]); assert.equal(Modal.opened.length, 0); plugin.onunload();
 });
@@ -358,7 +385,8 @@ test('readiness allows only ready selections and previews them before applying',
       { id: ready, path: 'Reviews/Links/ready.md', state: 'ready', reason: 'Validated.' },
       { id: stale, path: 'Reviews/Links/stale.md', state: 'needs-revalidation', reason: 'Changed definition.', refreshable: true, differences: [{ note: 'Concepts/test.md', diff: '-old\n+new' }] },
     ] };
-    return { can_apply: true, selected_ids: [ready], plan_token: 'c'.repeat(64), changes: ['Concepts/test.md'] };
+    return { can_apply: true, selected_ids: [ready], plan_token: 'c'.repeat(64), changes: ['Concepts/test.md'],
+      diffs: { 'Concepts/test.md': '+Reviewed definition' } };
   };
   await plugin.previewReviews();
   assert.deepEqual(actions, [{ action: 'readiness', selection: undefined }]);
@@ -371,7 +399,7 @@ test('readiness allows only ready selections and previews them before applying',
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(actions[1], { action: 'preview', selection: { proposalIds: [ready] } });
   assert.equal(actions.length, 2);
-  Modal.opened[1].contentEl.children.find(el => el.text === 'Continue')!.events.get('click')!();
+  Modal.opened[1].contentEl.children.find(el => el.text === 'Apply selected reviews')!.events.get('click')!();
   assert.deepEqual(actions[2], { action: 'apply', selection: { proposalIds: [ready], planToken: 'c'.repeat(64) } });
   plugin.onunload();
 });
@@ -474,7 +502,7 @@ test('unrelated review metadata does not make a small selected preview too large
   };
   await plugin.previewReviews([id]);
   assert.equal(Modal.opened.length, 1);
-  const report = Modal.opened[0].contentEl.children.find(el => el.cls === 'research-vault-diagnostic')!.text;
+  const report = tree(Modal.opened[0].contentEl).filter(el => el.cls === 'research-vault-diagnostic').map(el => el.text).join('\n');
   assert.ok(report.includes('+A selected definition.'));
   assert.ok(!report.includes('Reviews/Links/other.md'));
   assert.ok(!report.includes('plan_token'));

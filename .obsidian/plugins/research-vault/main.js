@@ -1005,18 +1005,19 @@ var SyncOptionsModal = class extends import_obsidian3.Modal {
   }
 };
 var ConfirmModal = class extends import_obsidian3.Modal {
-  constructor(app, title, message, proceed, details) {
+  constructor(app, title, message, proceed, details, confirmLabel = "Continue") {
     super(app);
     this.title = title;
     this.message = message;
     this.proceed = proceed;
     this.details = details;
+    this.confirmLabel = confirmLabel;
   }
   onOpen() {
     this.contentEl.createEl("h2", { text: this.title });
     this.contentEl.createEl("p", { text: this.message });
-    if (this.details) this.contentEl.createEl("pre", { text: this.details, cls: "research-vault-diagnostic" });
-    new import_obsidian3.Setting(this.contentEl).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText("Continue").setWarning().onClick(() => {
+    this.details?.(this.contentEl);
+    new import_obsidian3.Setting(this.contentEl).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText(this.confirmLabel).setWarning().onClick(() => {
       this.close();
       this.proceed();
     }));
@@ -1413,26 +1414,42 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
       return;
     }
     const readinessItems = isRecord(preview.readiness) && Array.isArray(preview.readiness.items) ? preview.readiness.items.filter(isRecord) : [];
-    const details = redact(JSON.stringify({
-      reviews: readinessItems.filter((item) => proposalIds.includes(String(item.id))).map((item) => item.path),
-      changes: preview.changes,
-      diffs: preview.diffs,
-      removal_impacts: preview.impact_previews,
-      includes_deletion: preview.destructive,
-      deferred_approvals: Array.isArray(preview.skipped) ? preview.skipped.length : 0
-    }, null, 2));
-    if (details.length > 32e3) {
-      new import_obsidian3.Notice("The approval preview is too large for this dialog. Reopen Reviews and select fewer approvals.");
+    const { changes, diffs, impact_previews: impacts } = preview;
+    if (!Array.isArray(changes) || !isRecord(diffs) || changes.some((file) => typeof file !== "string" || typeof diffs[file] !== "string") || preview.destructive === true && (!Array.isArray(impacts) || !impacts.length)) {
+      new import_obsidian3.Notice("The approval preview is incomplete. Reopen Review Readiness before applying.");
       return;
     }
+    const reviewPaths = readinessItems.filter((item) => proposalIds.includes(String(item.id))).map((item) => String(item.path));
     new ConfirmModal(
       this.app,
       "Apply reviewed decisions",
-      "Review the selected note changes and removal impacts. Continue applies only these selected approvals. If the preview changes, review it again. Deletion requires current impact checks, a clean Git tree and a recoverable backup.",
+      "Expand any file below to inspect its full diff. Apply selected reviews uses only this selection. If the preview changes, review it again.",
       () => {
         void this.execute("apply", false, { proposalIds, planToken: String(preview.plan_token) });
       },
-      details
+      (el) => {
+        el.createEl("p", { text: `${proposalIds.length} approved reviews selected. ${changes.length} files affected.` });
+        if (Array.isArray(preview.skipped) && preview.skipped.length) {
+          el.createEl("p", { text: `${preview.skipped.length} other approvals remain unapplied.` });
+        }
+        const panel = el.createDiv({ cls: "research-vault-review-preview" });
+        if (reviewPaths.length) {
+          const reviews = panel.createEl("details");
+          reviews.createEl("summary", { text: "Selected review notes" });
+          reviews.createEl("pre", { text: redact(reviewPaths.join("\n")), cls: "research-vault-diagnostic" });
+        }
+        if (preview.destructive === true) {
+          panel.createEl("h3", { text: "Includes deletion" });
+          panel.createEl("p", { text: "Deletion requires current impact checks, a clean Git tree and a recoverable backup." });
+          panel.createEl("pre", { text: redact(JSON.stringify(impacts, null, 2)), cls: "research-vault-diagnostic" });
+        }
+        for (const file of changes) {
+          const section = panel.createEl("details");
+          section.createEl("summary", { text: redact(file) });
+          section.createEl("pre", { text: redact(String(diffs[file])), cls: "research-vault-diagnostic" });
+        }
+      },
+      "Apply selected reviews"
     ).open();
   }
   async refreshReview(id) {

@@ -5,6 +5,8 @@
 .research-vault-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .research-vault-logs, .research-vault-diagnostic { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-smallest); user-select: text; }
 .research-vault-logs { max-height: 320px; overflow: auto; }
+.research-vault-review-preview { max-height: 50vh; overflow: auto; }
+.research-vault-review-preview details { margin-block: 0.5em; }
 .research-vault-status { font-weight: var(--font-semibold); }
 .research-vault-status.status-failed { color: var(--text-error); }
 .research-vault-status.status-incomplete { color: var(--text-warning); }
