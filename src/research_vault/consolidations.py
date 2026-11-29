@@ -17,9 +17,7 @@ def validate_suggestion(result, members, notes):
         validate(result, CONSOLIDATION)
     except ValidationError as exc:
         raise VaultError(f"Invalid consolidation: {exc.message}") from exc
-    import json
-
-    no_edges(json.dumps(result, ensure_ascii=False))
+    no_edges(result)
     paths = {m["path"] for m in members}
     canonical = result["canonical"]
     if result["operation"] == "merge":

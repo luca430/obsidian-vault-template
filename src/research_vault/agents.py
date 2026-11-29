@@ -132,12 +132,58 @@ def fits(config: Config, role: str, payload: dict, provider: str | None = None) 
     return len(json.dumps(payload, ensure_ascii=False)) <= payload_budget(config, role, provider)
 
 
-def no_edges(text: str) -> None:
+def _without_math(text: str) -> str:
+    """Mask paired math spans for the Markdown-link check, without changing stored prose."""
+    closers = {"$": "$", "$$": "$$", r"\(": r"\)", r"\[": r"\]"}
+    parts = []
+    cursor = 0
+    opening = None
+    start = 0
+    line_end = len(text)
+    for match in re.finditer(r"\${1,2}|\\[()[\]]", text):
+        # An even number of preceding backslashes leaves the delimiter unescaped.
+        escape_start = match.start()
+        while escape_start > 0 and text[escape_start - 1] == "\\":
+            escape_start -= 1
+        if (match.start() - escape_start) % 2:
+            continue
+        delimiter = match.group()
+        if opening == "$" and match.start() >= line_end:
+            opening = None  # Inline math cannot consume later paragraphs.
+        if opening is not None:
+            if delimiter == closers[opening]:
+                parts.extend((text[cursor:start], " "))
+                cursor = match.end()
+                opening = None
+            continue
+        if delimiter in closers:
+            opening = delimiter
+            start = match.start()
+            line_end = text.find("\n", start)
+            if line_end < 0:
+                line_end = len(text)
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
+def no_edges(text: str | dict | list) -> None:
+    # Check decoded fields separately: math delimiters cannot span JSON values.
+    if isinstance(text, dict):
+        for key, value in text.items():
+            no_edges(key)
+            no_edges(value)
+        return
+    if isinstance(text, list):
+        for value in text:
+            no_edges(value)
+        return
+    if not isinstance(text, str):
+        return
     # LLM-authored prose never gets permission to introduce a graph edge.
     if (
         "[[" in text
         or "]](" in text
-        or re.search(r"\]\s*\(", text)
+        or re.search(r"\]\s*\(", _without_math(text))
         or "<!--" in text
         or text.startswith("---\n")
     ):
@@ -149,7 +195,7 @@ def validate_output(role: str, result: dict) -> dict:
         validate(result, SCHEMAS[role])
     except ValidationError as exc:
         raise VaultError(f"Invalid {role} output: {exc.message}") from exc
-    no_edges(json.dumps(result, ensure_ascii=False))
+    no_edges(result)
     return result
 
 

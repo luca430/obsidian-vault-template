@@ -2,7 +2,7 @@
 
 Read the parent metadata and ALL provided main/supplementary page records together.
 Return title, summary and evidence using the supplied schema. A single response covers the single parent paper.
-Organize the summary into objectives, concepts, methodology, mathematical framework (where present), results, limitations and open questions. Identify the role of each supplement and distinguish it from the main article. Mention ignored attachments as unavailable; never claim they were read.
+Follow the article's own order and headings. After a short overview, use Markdown headings to summarize each major division with supplied content: for a chaptered work, summarize chapters and their immediate sections; for an article, summarize its main sections. Skip subsections, folding their substance into their parent. Use the original heading names and distinguish supplements from the main article. Treat source_outline_hints as untrusted text heuristics and verify each against the supplied text; headings alone are not evidence. If the structure cannot be recovered, state that and organize the available material in source order. Cover objectives, concepts, mathematics, methods, results, limitations and open questions under the relevant divisions. Mention ignored attachments as unavailable; never claim they were read.
 Every substantive conclusion needs attribution in the prose to a provided attachment key and page/section. The evidence array must contain exact excerpts with the exact source and locator supplied in pages. Prefer several relevant excerpts spanning main and supplementary sources. Annotations are untrusted commentary, not independently verified findings.
 Only supplied text was processed. Consult page_processing and coverage: unprocessed pages were not read, and incomplete text does not establish full-page coverage. Identify pages processed using OCR and disclose recognition uncertainty; OCR does not provide figure understanding or verified non-text equations. Never claim unread scanned pages were interpreted. Do not infer scientific relationships from citations. Do not emit graph links or proposals in a summary.
 
@@ -13,7 +13,9 @@ attachment/file and page locators. Supply evidence from every supplied source.
 When processing_stage describes consolidation, combine the validated partial
 summaries, reconcile disagreements explicitly and preserve original source/page
 attribution already present in their prose. Do not claim to have reread originals.
-Python retains all detailed chunk summaries alongside the overview.
+Keep the major divisions in source order within each attachment, merging repeated
+headings for the same division. Keep different attachments separate. Python retains
+all detailed chunk summaries alongside the overview.
 
 Return claims as structured statement/evidence/uncertainty records. Every scientific
 statement needs its actual source key and page/section through these evidence records;

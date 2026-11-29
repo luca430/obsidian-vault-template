@@ -87,6 +87,7 @@ class Button {
 class Toggle {
   constructor(private el: Element) {}
   setValue(value: boolean): this { this.el.checked = value; return this; }
+  setDisabled(value: boolean): this { this.el.disabled = value; return this; }
   onChange(callback: (value: boolean) => void): this {
     this.el.events.set('change', () => callback(this.el.checked)); return this;
   }
@@ -108,6 +109,7 @@ export class Setting {
   setName(value: string): this { this.el.createEl('label',{text:value}); return this; }
   setDesc(value: string): this { this.el.createEl('p',{text:value}); return this; }
   addText(callback:(control:TextControl)=>void):this { callback(new TextControl(this.el.createEl('input'))); return this; }
+  addTextArea(callback:(control:TextControl)=>void):this { callback(new TextControl(this.el.createEl('textarea'))); return this; }
   addDropdown(callback:(control:DropdownControl)=>void):this { callback(new DropdownControl(this.el.createEl('select'))); return this; }
   addButton(callback: (button: Button) => void): this { callback(new Button(this.el.createEl('button'))); return this; }
   addToggle(callback: (toggle: Toggle) => void): this { callback(new Toggle(this.el.createEl('input'))); return this; }

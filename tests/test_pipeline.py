@@ -185,10 +185,18 @@ def test_personal_note_changes_trigger_reasoning_but_are_preserved(vault):
 
 def test_manuscript_incremental_includes_math_and_missing_source(vault):
     root, source, z, agent, pipeline = vault
+    from research_vault.agents import validate_output
+
+    original_run = agent.run
+
+    def validated_run(role, payload):
+        return validate_output(role, original_run(role, payload))
+
+    agent.run = validated_run
     main = source / "main.tex"
     child = source / "methods.tex"
     main.write_text("Objective: synthetic study.\\input{methods}")
-    child.write_text("Mathematics: $E=mc^2$.")
+    child.write_text("\\chapter{Foundations}\n\\section{Methods}\n\\subsection{Details}\nMathematics: $[f](x)$.")
     work = {
         "id": "draft1",
         "title": "Draft",
@@ -198,14 +206,18 @@ def test_manuscript_incremental_includes_math_and_missing_source(vault):
         "source_path": str(main),
     }
     (root / "works.yaml").write_text(yaml.safe_dump({"works": [work]}))
-    pipeline.sync()
+    assert pipeline.sync()["complete"]
     assert "\\input" in main.read_text()
-    assert "$E=mc^2$" in (root / "My Work/draft1.md").read_text()
+    assert "$[f](x)$" in (root / "My Work/draft1.md").read_text()
+    payload = next(p for role, p in agent.calls if role == "manuscript")
+    assert [(entry["heading"], entry["level"]) for entry in payload["source_outline_hints"]] == [
+        ("Foundations", 1), ("Methods", 2),
+    ]
     before = len(agent.calls)
     pipeline.sync()
     assert len(agent.calls) == before
-    child.write_text("Mathematics: $E=mc^2$. Additional term.")
-    pipeline.sync()
+    child.write_text("Mathematics: $[f](x)$. Additional term.")
+    assert pipeline.sync()["complete"]
     assert sum(r == "manuscript" for r, _ in agent.calls) == 2
     main.unlink()
     pipeline.sync()

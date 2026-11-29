@@ -8,7 +8,7 @@ from collections import Counter
 
 from .agents import fits, payload_budget, validate_note_evidence, validate_output, validate_summary
 from .cancellation import check_cancelled
-from .chunking import section_chunks
+from .chunking import outline, section_chunks
 from .inference_errors import (
     AllowanceExhausted,
     ContextExhausted,
@@ -525,6 +525,9 @@ class Processor:
         pages = payload["pages"]
         if not pages:
             raise VaultError("No processable document text; unprocessed pages were not read")
+        headings = outline(pages)
+        if headings and size(headings) <= payload_budget(self.config, role) // 8:
+            payload = {**payload, "source_outline_hints": headings}
         if fits(self.config, role, payload) and size(pages) <= self.config.processing(
             "chunk_chars"
         ):
@@ -532,7 +535,7 @@ class Processor:
             validate_summary(result, pages)
             return result
         # Preserve all metadata/annotations as labeled records if it cannot accompany every chunk.
-        header = {k: v for k, v in payload.items() if k != "pages"}
+        header = {k: v for k, v in payload.items() if k not in {"pages", "source_outline_hints"}}
         if size(header) > max(512, payload_budget(self.config, role) // 4):
             pages = pages + [
                 {
@@ -542,6 +545,8 @@ class Processor:
                 }
             ]
             header = {}
+        if "source_outline_hints" in payload:
+            header["source_outline_hints"] = payload["source_outline_hints"]
         header = {
             **header,
             "processing_stage": "chunk: preserve mathematics, assumptions, results and limitations; partial document only",
@@ -555,7 +560,7 @@ class Processor:
             raise VaultError("No processable document text")
         return self.combine(role, chunks)
 
-    def combine(self, role, chunks):
+    def combine(self, role, chunks, *, attachment_labels=None):
         """Consolidate summaries, retaining every original claim and its exact provenance."""
         if len(chunks) == 1:
             return chunks[0]
@@ -570,6 +575,7 @@ class Processor:
                     "source": f"chunk-{i + 1}",
                     "locator": "validated partial summary",
                     "text": item["summary"],
+                    **({"attachment": attachment_labels[i]} if attachment_labels and depth == 0 else {}),
                 }
                 for i, item in enumerate(level)
             ]
@@ -577,7 +583,7 @@ class Processor:
             for batch in self.batches(
                 role,
                 {
-                    "processing_stage": "consolidation: reconcile supplied partial summaries; retain uncertainty and source attribution"
+                    "processing_stage": "consolidation: follow the original document order within each source; reconcile overlaps and retain uncertainty and source attribution"
                 },
                 records,
             ):
@@ -592,12 +598,18 @@ class Processor:
             level = reduced
         if len(level) != 1:
             raise VaultError("Consolidation depth exceeded; completed chunks remain cached")
+        detail_title = (
+            "Detailed attachment summaries"
+            if attachment_labels
+            else "Detailed partial summaries (all chunks retained)"
+        )
+        labels = attachment_labels or [f"Chunk {i + 1}" for i in range(len(chunks))]
         result = {
             "title": level[0]["title"],
             "summary": "Consolidated overview from partial summaries; inspect the original-source statements and detailed evidence below.\n\n"
             + level[0]["summary"]
-            + "\n\n## Detailed partial summaries (all chunks retained)\n\n"
-            + "\n\n".join(f"### Chunk {i + 1}\n{c['summary']}" for i, c in enumerate(chunks)),
+            + f"\n\n## {detail_title}\n\n"
+            + "\n\n".join(f"### {label}\n\n{c['summary']}" for label, c in zip(labels, chunks)),
             "evidence": [e for chunk in chunks for e in chunk["evidence"]],
         }
         result["claims"] = [claim for chunk in chunks for claim in chunk["claims"]]

@@ -9,6 +9,7 @@ import { Element, Modal, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import Plugin, { COMMANDS, ResearchView, ResearchSettingTab } from '../src/main';
 import { AgentSettingsEditor, AgentSettingsModal } from '../src/agent-settings';
 import { ACTION_ARGS, Runner, capture, prepare, Spawn } from '../src/execution';
+import { ProjectSettingsModal } from '../src/project-settings';
 import { OutputParser, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
 import { defaults, defaultPython, loadSettings } from '../src/settings';
 
@@ -758,6 +759,48 @@ test('settings CLI arguments accept only a private request ID, never model text 
   const command = await prepare('/vault', native, 'linux', 'saveAgentSettings', neverSpawn, noCheck, { settingsRequestId: id });
   assert.deepEqual(command.args.slice(-4), ['settings', 'save', '--request-id', id]);
   await assert.rejects(prepare('/vault', native, 'linux', 'saveAgentSettings', neverSpawn, noCheck, { settingsRequestId: '../bad' }), /Invalid agent settings/);
+});
+
+test('sync options send only supported flags and reject detached dry runs', async () => {
+  const options = { mode: 'startup', retry: true, background: true, dryRun: false, provider: 'claude' } as const;
+  const command = await prepare('/vault', native, 'linux', 'sync', neverSpawn, noCheck, { syncOptions: options });
+  assert.deepEqual(command.args.slice(-6), ['sync', '--startup', '--retry', '--background', '--provider', 'claude']);
+  await assert.rejects(prepare('/vault', native, 'linux', 'sync', neverSpawn, noCheck, {
+    syncOptions: { ...options, dryRun: true },
+  }), /Background runs cannot be dry runs/);
+});
+
+test('project setup can list collections before config.yaml exists', async () => {
+  const command = await prepare('/vault', native, 'linux', 'projectSettings', neverSpawn, async file => {
+    assert.ok(!file.endsWith('config.yaml'));
+  }, { library: 'groups/123' });
+  assert.deepEqual(command.args.slice(-4), ['settings', 'project', '--library', 'groups/123']);
+  await assert.rejects(prepare('/vault', native, 'linux', 'projectSettings', neverSpawn, noCheck, { library: '--help' }), /Enter a Zotero library/);
+});
+
+test('project setup stages a collection and personal work until Save', async () => {
+  const plugin = new Plugin();
+  let saved: Record<string, unknown> | undefined;
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: '', include_subcollections: false },
+    collection_library: 'users/0', collections: [{ key: 'COLLECT1', name: 'My Group / Papers' }],
+    source_roots: [], works: [],
+  };
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => report, async request => { saved = request; return report; });
+  modal.open();
+  const root = modal.contentEl;
+  assert.equal(field(root, 'Collection').options.COLLECT1, 'My Group / Papers (COLLECT1)');
+  choose(root, 'Collection', 'COLLECT1');
+  choose(root, 'Authorized source folders', '/work sources\n');
+  tree(root).find(node => node.text === 'Add work')!.events.get('click')!();
+  choose(root, 'Work ID', 'work-1');
+  choose(root, 'Title', 'Draft');
+  choose(root, 'Source file', '/work sources/draft.tex');
+  assert.equal(saved, undefined);
+  await tree(root).find(node => node.text === 'Save project settings')!.events.get('click')!();
+  assert.deepEqual(saved?.zotero, { library: 'users/0', collection_key: 'COLLECT1', include_subcollections: false });
+  assert.deepEqual(saved?.source_roots, ['/work sources']);
+  assert.deepEqual(saved?.works, [{ id: 'work-1', title: 'Draft', document_type: 'manuscript', status: 'draft', source_type: 'latex', source_path: '/work sources/draft.tex' }]);
 });
 
 test('editing consolidation retains linking inheritance without sharing mutable retry settings', async () => {

@@ -79,7 +79,7 @@ class Config:
     provider_override: str | None = None
 
     @classmethod
-    def load(cls, root: Path, *, data_override=None) -> Config:
+    def load(cls, root: Path, *, data_override=None, allow_unconfigured=False) -> Config:
         root = root.resolve()
         data = load_yaml(inside(root, "config.yaml")) if data_override is None else data_override
         for field in ("zotero", "codex", "claude", "llm", "attachments", "processing", "ocr"):
@@ -100,7 +100,7 @@ class Config:
             or url.fragment
         ):
             raise VaultError("Zotero base_url must be a loopback HTTP /api/ URL")
-        if not KEY.fullmatch(str(z.get("collection_key", ""))):
+        if not allow_unconfigured and not KEY.fullmatch(str(z.get("collection_key", ""))):
             raise VaultError("Set zotero.collection_key to an eight-character Zotero key")
         if not re.fullmatch(r"(?:users|groups)/\d+", z.get("library", "users/0")):
             raise VaultError("library must be users/0, users/<id>, or groups/<id>")
@@ -343,7 +343,7 @@ class Config:
 
     @property
     def zotero(self) -> dict:
-        return self.data["zotero"]
+        return self.data.get("zotero", {})
 
     @property
     def identity(self) -> str:
@@ -369,7 +369,9 @@ class Config:
 
     def works(self) -> list[dict]:
         path = inside(self.root, "works.yaml")
-        works = load_yaml(path).get("works", []) if path.exists() else []
+        return self.validate_works(load_yaml(path).get("works", []) if path.exists() else [])
+
+    def validate_works(self, works):
         if not isinstance(works, list):
             raise VaultError("works must be a list")
         seen = set()

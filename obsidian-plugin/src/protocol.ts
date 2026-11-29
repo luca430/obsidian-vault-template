@@ -94,6 +94,7 @@ export interface Snapshot {
   agentUsage?: RecordValue;
   taskCounts?: RecordValue;
   resumeInstructions?: string;
+  backgroundStatus?: string;
   processed?: number;
   remaining?: number;
   skipped?: number;
@@ -123,6 +124,9 @@ export function statusDetails(snapshot: Snapshot, value: RecordValue): void {
   if (isRecord(value.pending)) snapshot.pending = value.pending;
   if ('last_success' in value) snapshot.lastSuccess = typeof value.last_success === 'string' ? value.last_success : undefined;
   if (isRecord(value.progress)) progress(snapshot, value.progress);
+  const background = Array.isArray(value.background_runs) ? value.background_runs[0] : undefined;
+  snapshot.backgroundStatus = isRecord(background) && typeof background.status === 'string'
+    ? background.status : undefined;
   if (isRecord(value.last_report) && typeof value.last_report.cache_hits === 'number') {
     snapshot.cacheHits = value.last_report.cache_hits;
   }

@@ -97,7 +97,7 @@ def proposal(kind: str, payload: dict, registry: dict, notes: dict[str, str], ch
             # An old duplicate closure must not suppress a new review if the edge disappears.
             return proposal(kind, {**payload, "revised_from": pid}, registry, notes, changes)
         return pid
-    no_edges(json.dumps(payload, ensure_ascii=False))
+    no_edges(payload)
     path = f"Reviews/{KINDS[kind]}/{pid}.md"
     meta = {"id": pid, "kind": kind, "proposed_at": now(), "status": "pending", **payload}
     if kind == "removal":

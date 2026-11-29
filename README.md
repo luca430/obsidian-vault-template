@@ -368,7 +368,11 @@ retains definitions, assumptions and explanatory context. Recognized LaTeX/displ
 math spans stay together when they fit; over-budget expressions are split only
 with an explicit uncertainty warning. Validated partial summaries are consolidated hierarchically.
 The resulting note keeps **all detailed chunk summaries and source evidence**
-alongside the overview. A failed chunk leaves its attachment incomplete; successful chunks remain cached.
+alongside the overview. Summaries follow the source's major divisions, up to
+two levels, with subsections folded into their parent. Heading detection uses the
+available LaTeX or extracted PDF text. When the hierarchy is unclear, the summary
+uses the available text in source order and reports the limitation. A failed chunk
+leaves its attachment incomplete; successful chunks remain cached.
 If parent consolidation fails, validated attachment claims remain available in a
 partial note, and consolidation is retried. Summarization is still interpretive: complete text
 coverage is not proof that an LLM preserved every scientific detail. Inspect the
@@ -652,7 +656,7 @@ No Shell Commands, Local Runner or Open in Terminal plugin is required.
 
 ### Enable and configure
 
-After setting up Python dependencies and local `config.yaml` as above:
+After setting up Python dependencies:
 
 1. Open this project directory as an Obsidian vault.
 2. In **Settings → Community plugins**, turn off Restricted mode if you accept
@@ -663,6 +667,12 @@ After setting up Python dependencies and local `config.yaml` as above:
    Obsidian's filesystem adapter, regardless of the active note or working directory.
    Choose the environment below. Blank Python/script settings use project-relative
    defaults; no shell activation is needed.
+4. Open **Project Setup** in settings or the sidebar. With Zotero open and its
+   local API enabled, choose a collection by name, parent path and key. The first
+   save can create `config.yaml`. Register personal LaTeX or PDF works here and
+   list the source folders containing their files, includes and bibliographies.
+   This edits the registry, not the originals. An initialized vault remains tied
+   to its collection and subcollection scope.
 
 | Installation | Execution environment | Default Python |
 | --- | --- | --- |
@@ -705,6 +715,8 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 | Command | Python operation |
 | --- | --- |
 | Research: Sync | `sync`, incremental |
+| Research: Resume Sync | The same incremental `sync`; continues eligible work using saved progress |
+| Research: Sync Options | Choose incremental, full or bounded startup mode, dry run, retry, background, and a provider override |
 | Research: Full Sync | `sync --full`, after a warning and confirmation |
 | Research: Dry Run | `sync --dry-run`, inspect changes without authentication, inference or research writes |
 | Research: Interrupt Sync | Cooperatively stop the current plugin sync; record Failed and retain completed work |
@@ -715,16 +727,19 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 | Research: Open Review Queue | Search pending links, claim drafts, removals and revisions |
 | Research: Open Review History | Search approved and rejected review records |
 | Research: Review Readiness | Ready approvals, stale diffs, refresh actions and concept consolidation candidates |
+| Research: Project Setup | Choose the Zotero collection and register personal works |
 
 Click the **microscope ribbon icon** or **Settings → Research Vault → Open sidebar**
 to open the Research Vault sidebar. The ribbon can be disabled in settings (reload
-the plugin after changing it). The sidebar has Sync, Dry Run Sync, Interrupt Sync, Apply Reviews, Doctor, Refresh
-Status and navigation buttons. **Open sidebar automatically** is optional.
+the plugin after changing it). The sidebar groups **Synchronization**, **Reviews**,
+and **Setup and diagnostics**. **Retry Failed Work** runs `sync --retry`.
+**Open sidebar automatically** is optional.
 
 Run Doctor, then Dry Run, then Sync manually for your first run. Processing runs
 asynchronously in a finite child process; Obsidian remains responsive. The plugin
-keeps that process attached for progress and its real exit code, so it does **not**
-add `--background`. Terminal `--background` remains supported independently.
+keeps that process attached for progress and its real exit code. Choose **Run in
+background** in Sync Options to detach it, then use **Refresh Status** to check the
+run. The sidebar's Interrupt button applies to runs attached to the plugin.
 
 The sidebar displays idle/running/completed/incomplete/failed status, the last
 reported stage, processed/remaining/failed/skipped document counts, cache hits,

@@ -6,13 +6,15 @@ import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { AgentSettingsEditor, AgentSettingsModal } from './agent-settings';
-import { Action, ReviewSelection, Runner } from './execution';
+import { Action, ReviewSelection, Runner, SyncOptions } from './execution';
+import { ProjectSettingsModal } from './project-settings';
 import { RecordValue, isRecord, outcome, redact, statusDetails } from './protocol';
 import { ResearchSettings, defaultPython, loadSettings } from './settings';
 
 export const VIEW_TYPE = 'research-vault-sidebar';
 export const COMMANDS = [
   ['sync', 'Research: Sync'], ['full', 'Research: Full Sync'],
+  ['sync-options', 'Research: Sync Options'], ['resume', 'Research: Resume Sync'],
   ['dry', 'Research: Dry Run'], ['apply', 'Research: Apply Reviews'],
   ['interrupt', 'Research: Interrupt Sync'],
   ['status', 'Research: Status'], ['doctor', 'Research: Doctor'],
@@ -20,7 +22,36 @@ export const COMMANDS = [
   ['review-history', 'Research: Open Review History'],
   ['review-readiness', 'Research: Review Readiness'],
   ['agent-settings', 'Research: Agent Settings'],
+  ['project-settings', 'Research: Project Setup'],
 ] as const;
+
+class SyncOptionsModal extends Modal {
+  constructor(app: App, private start: (options: SyncOptions) => void) { super(app); }
+  onOpen(): void {
+    const el = this.contentEl;
+    const options: SyncOptions = { mode: 'sync', dryRun: false, retry: false, background: false, provider: '' };
+    el.createEl('h2', { text: 'Sync options' });
+    new Setting(el).setName('Sync mode').addDropdown(input => input
+      .addOption('sync', 'Incremental / resume').addOption('full', 'Full reprocess').addOption('startup', 'Bounded startup mode')
+      .setValue(options.mode).onChange(value => { options.mode = value as SyncOptions['mode']; }));
+    new Setting(el).setName('Provider for this run').addDropdown(input => input
+      .addOption('', 'Use each agent’s settings').addOption('codex', 'Codex').addOption('claude', 'Claude')
+      .setValue(options.provider).onChange(value => { options.provider = value as SyncOptions['provider']; }));
+    new Setting(el).setName('Retry unchanged failures').setDesc('Try tasks that reached their retry limit or have a persistent extraction limitation.')
+      .addToggle(input => input.onChange(value => { options.retry = value; }));
+    new Setting(el).setName('Dry run').setDesc('Preview the work without inference or research writes.')
+      .addToggle(input => input.onChange(value => { options.dryRun = value; }));
+    new Setting(el).setName('Run in background').setDesc('Launch a detached sync. Use Refresh Status or the dashboard to check its progress.')
+      .addToggle(input => input.onChange(value => { options.background = value; }));
+    new Setting(el).addButton(button => button.setButtonText('Run').setCta().onClick(() => {
+      if (options.background && options.dryRun) {
+        new Notice('Choose either Dry run or Run in background.'); return;
+      }
+      this.close(); this.start(options);
+    }));
+  }
+  onClose(): void { this.contentEl.empty(); }
+}
 
 class ConfirmModal extends Modal {
   constructor(app: App, private title: string, private message: string, private proceed: () => void, private details?: string) { super(app); }
@@ -184,12 +215,12 @@ export class ResearchView extends ItemView {
       ['Cache hits', state.cacheHits], ['Pending conceptual links', state.pending?.link],
       ['Pending claim drafts', state.pending?.claim], ['Pending removals', state.pending?.removal],
       ['Pending revisions', state.pending?.revision], ['Last successful sync', state.lastSuccess],
+      ['Latest background sync', state.backgroundStatus],
       ['Pending concept decisions', state.pending?.consolidation],
     ]) {
       stats.createEl('dt', { text: String(label) });
       stats.createEl('dd', { text: typeof value === 'number' || typeof value === 'string' ? redact(String(value)) : 'Not reported' });
     }
-    const controls = el.createDiv({ cls: 'research-vault-controls' });
     if (state.resumeInstructions) el.createEl('p', { text: state.resumeInstructions });
     if (state.taskCounts) el.createEl('p', { text: `Tasks: ${Object.entries(state.taskCounts).map(([name, count]) => `${name}: ${count}`).join(' · ')}` });
     if (state.agentUsage && Object.keys(state.agentUsage).length) {
@@ -198,17 +229,34 @@ export class ResearchView extends ItemView {
         if (isRecord(usage)) el.createEl('p', { text: `${agent}: ${usage.requests ?? 0} requests, ${usage.cache_hits ?? 0} cache hits, ${usage.failures ?? 0} failures, ${usage.deferred ?? 0} deferred. Tokens: ${JSON.stringify(usage.tokens ?? {})}` });
       }
     }
-    for (const [action, label] of [['sync', 'Sync'], ['dry', 'Dry Run Sync'], ['apply', 'Apply Reviews'], ['doctor', 'Doctor'], ['status', 'Refresh Status']] as const) {
-      const button = controls.createEl('button', { text: label });
-      button.disabled = this.plugin.runner.busy;
-      button.addEventListener('click', () => this.plugin.request(action));
-    }
+    const group = (label: string) => {
+      el.createEl('h3', { text: label });
+      return el.createDiv({ cls: 'research-vault-controls' });
+    };
+    const button = (parent: HTMLElement, label: string, click: () => void, disabled = this.plugin.runner.busy) => {
+      const control = parent.createEl('button', { text: label });
+      control.disabled = disabled;
+      control.addEventListener('click', click);
+    };
+    const controls = group('Synchronization');
+    button(controls, 'Sync', () => this.plugin.request('sync'));
+    button(controls, 'Resume Sync', () => this.plugin.request('sync'));
+    button(controls, 'Dry Run Sync', () => this.plugin.request('dry'));
+    button(controls, 'Retry Failed Work', () => this.plugin.runSync({ mode: 'sync', retry: true, dryRun: false, background: false, provider: '' }));
+    button(controls, 'Sync Options', () => this.plugin.openSyncOptions());
     const stop = controls.createEl('button', { text: 'Interrupt Sync' });
     stop.disabled = !this.plugin.runner.canInterrupt;
     stop.addEventListener('click', () => { void this.interrupt(); });
-    controls.createEl('button', { text: 'Open Review Queue' }).addEventListener('click', () => this.plugin.openReviews());
-    controls.createEl('button', { text: 'Review History' }).addEventListener('click', () => this.plugin.openReviews(true));
-    controls.createEl('button', { text: 'Open Dashboard' }).addEventListener('click', () => { void this.plugin.openDashboard(); });
+    const reviews = group('Reviews');
+    button(reviews, 'Apply Reviews', () => this.plugin.request('apply'));
+    button(reviews, 'Open Review Queue', () => { void this.plugin.openReviews(); }, false);
+    button(reviews, 'Review History', () => { void this.plugin.openReviews(true); });
+    const setup = group('Setup and diagnostics');
+    button(setup, 'Project Setup', () => { void this.plugin.openProjectSettings(); });
+    button(setup, 'Agent Settings', () => { void this.plugin.openAgentSettings(); });
+    button(setup, 'Doctor', () => this.plugin.request('doctor'));
+    button(setup, 'Refresh Status', () => this.plugin.request('status'));
+    button(setup, 'Open Dashboard', () => { void this.plugin.openDashboard(); }, false);
     el.createEl('h3', { text: 'Warnings and errors' });
     if (!state.diagnostics.length) el.createEl('p', { text: 'No diagnostics reported for this command.' });
     for (const diagnostic of state.diagnostics) el.createEl('pre', { text: diagnostic, cls: 'research-vault-diagnostic' });
@@ -239,6 +287,9 @@ export default class ResearchVaultPlugin extends Plugin {
         else if (id === 'reviews') this.openReviews();
         else if (id === 'review-history') this.openReviews(true);
         else if (id === 'agent-settings') void this.openAgentSettings();
+        else if (id === 'project-settings') void this.openProjectSettings();
+        else if (id === 'sync-options') this.openSyncOptions();
+        else if (id === 'resume') this.request('sync');
         else if (id === 'review-readiness') void this.previewReviews();
         else if (id === 'interrupt') void this.runner.interrupt().catch(error => new Notice(`Cannot interrupt synchronization: ${redact(String(error))}`));
         else this.request(id);
@@ -285,6 +336,19 @@ export default class ResearchVaultPlugin extends Plugin {
     } else void this.execute(action);
   }
 
+  openSyncOptions(): void {
+    new SyncOptionsModal(this.app, options => this.runSync(options)).open();
+  }
+
+  runSync(options: SyncOptions): void {
+    if (this.runner.busy) { new Notice('A Research Vault command is already running.'); return; }
+    const start = () => { void this.execute('sync', false, { syncOptions: options }); };
+    if (options.mode === 'full' && !options.dryRun) {
+      new ConfirmModal(this.app, 'Full synchronization',
+        'This reprocesses the collection and can involve substantial LLM usage. Continue?', start).open();
+    } else start();
+  }
+
   async previewReviews(proposalIds?: string[]): Promise<void> {
     if (!proposalIds) {
       const report = await this.execute('readiness', true);
@@ -304,7 +368,7 @@ export default class ResearchVaultPlugin extends Plugin {
       deferred_approvals: Array.isArray(preview.skipped) ? preview.skipped.length : 0,
     }, null, 2));
     if (details.length > 32000) {
-      new Notice('The approval preview is too large for this dialog. Review and apply using the terminal CLI.');
+      new Notice('The approval preview is too large for this dialog. Reopen Reviews and select fewer approvals.');
       return;
     }
     new ConfirmModal(this.app, 'Apply reviewed decisions',
@@ -339,7 +403,7 @@ export default class ResearchVaultPlugin extends Plugin {
         statusDetails(this.runner.snapshot, result);
         if (isRecord(result.last_report)) this.runner.snapshot.status = outcome(0, result.last_report);
         else this.runner.snapshot.status = 'idle';
-      } else if (['sync', 'full', 'startup', 'apply', 'refresh', 'consolidate'].includes(action) && !this.runner.disposed) {
+      } else if (['sync', 'full', 'startup', 'apply', 'refresh', 'consolidate'].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
         // Ask Python for authoritative pending counts and last_success; never read
         // or interpret state.json/review approval rules in TypeScript.
         const finished = { ...this.runner.snapshot };
@@ -359,7 +423,9 @@ export default class ResearchVaultPlugin extends Plugin {
       }
       this.scheduleRender();
       if (!this.runner.disposed && (this.runner.snapshot.status === 'failed' || (this.settings.notifications && (!quiet || action === 'startup')))) {
-        new Notice(`Research Vault ${action}: ${this.runner.snapshot.status}. See the sidebar for details.`);
+        new Notice(selection?.syncOptions?.background && this.runner.snapshot.status === 'completed'
+          ? 'Research Vault background sync launched. Use Refresh Status to check it.'
+          : `Research Vault ${action}: ${this.runner.snapshot.status}. See the sidebar for details.`);
       }
       return result;
     } catch (error) {
@@ -409,6 +475,16 @@ export default class ResearchVaultPlugin extends Plugin {
     if (report && !this.runner.disposed) new AgentSettingsModal(this.app, report, request => this.saveAgentConfiguration(request), () => this.execute('agentSettings', true)).open();
   }
   async saveAgentConfiguration(request: RecordValue): Promise<RecordValue | undefined> {
+    return this.saveConfiguration('saveAgentSettings', request);
+  }
+  async openProjectSettings(): Promise<void> {
+    const report = await this.execute('projectSettings', true);
+    if (!report || this.runner.snapshot.status !== 'completed' || this.runner.disposed) return;
+    new ProjectSettingsModal(this.app, report,
+      library => this.execute('projectSettings', true, { library }),
+      request => this.saveConfiguration('saveProjectSettings', request)).open();
+  }
+  private async saveConfiguration(action: 'saveAgentSettings' | 'saveProjectSettings', request: RecordValue): Promise<RecordValue | undefined> {
     if (this.runner.busy) throw new Error('Wait for the current command before saving settings.');
     if (!(this.app.vault.adapter instanceof FileSystemAdapter)) throw new Error('A local filesystem vault is required.');
     const root = this.app.vault.adapter.getBasePath();
@@ -420,7 +496,10 @@ export default class ResearchVaultPlugin extends Plugin {
     const file = path.join(directory, `settings-request-${id}.json`);
     await fs.writeFile(file, JSON.stringify(request), { flag: 'wx' });
     try {
-      const result = await this.execute('saveAgentSettings', false, { settingsRequestId: id });
+      const result = await this.execute(action, false, { settingsRequestId: id });
+      if (!result && this.runner.snapshot.status === 'failed') {
+        throw new Error(this.runner.snapshot.diagnostics.at(-1) || 'Could not save settings. See the sidebar.');
+      }
       return result && this.runner.snapshot.status === 'completed' ? result : undefined;
     } finally { await fs.unlink(file).catch(() => undefined); }
   }
@@ -432,6 +511,8 @@ export class ResearchSettingTab extends PluginSettingTab {
   display(): void {
     const el = this.containerEl; el.empty();
     el.createEl('h2', { text: 'Research Vault' });
+    new Setting(el).setName('Zotero collection and personal works').setDesc('Choose a verified collection and register manuscripts, PDFs, and their source folders.')
+      .addButton(button => button.setButtonText('Project setup').onClick(() => this.plugin.openProjectSettings()));
     const agents = el.createDiv();
     new Setting(agents).setName('Agent-specific models and reasoning').setDesc('Check CLI login status, then select provider, model and intensity for each agent here.').addButton(button => button.setButtonText('Load agent settings').onClick(async () => {
       button.setDisabled(true);
@@ -440,7 +521,7 @@ export class ResearchSettingTab extends PluginSettingTab {
         if (report && !this.plugin.runner.disposed) new AgentSettingsEditor(agents, report, request => this.plugin.saveAgentConfiguration(request), () => this.plugin.execute('agentSettings', true));
       } finally { button.setDisabled(false); }
     }));
-    el.createEl('p', { text: 'Runs trusted local Python code. Zotero and LLM settings stay in config.yaml. Save settings before starting a command.' });
+    el.createEl('h3', { text: 'Execution and interface' });
     const settings = this.plugin.settings;
     new Setting(el).setName('Execution environment').setDesc('Windows defaults to WSL; Linux defaults to Native. The virtual environment must match the selected environment.')
       .addDropdown(dropdown => dropdown.addOption('native', 'Native').addOption('wsl', 'WSL')

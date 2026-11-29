@@ -508,10 +508,11 @@ class Pipeline:
         for work in registered:
             key = work["id"]
             old = state["works"].get(key, {})
-            for name in old.get("files", {}):
-                self.config.authorized(
-                    name
-                )  # Revoked include authorization must never be bypassed.
+            # A replacement source will be read and its own includes checked below.
+            current_source = self.config.authorized(work["source_path"])
+            if old.get("source") == str(current_source):
+                for name in old.get("files", {}):
+                    self.config.authorized(name)  # Revoked include access invalidates reuse.
             try:
                 files = old.get("files", {})
                 unchanged = (
@@ -537,7 +538,7 @@ class Pipeline:
                         .get("retry_policy", {})
                         .get("max_attempts", self.config.processing("max_retry_attempts"))
                     )
-                    and old.get("source") == str(self.config.authorized(work["source_path"]))
+                    and old.get("source") == str(current_source)
                     and files
                     and all(file_hash(self.config.authorized(p)) == h for p, h in files.items())
                     and (f"My Work/{key}.md" in notes or old.get("claim_review"))
@@ -1473,7 +1474,7 @@ class Pipeline:
     def process_paper(self, key, item, old, processor, state):
         """Checkpoint each attachment independently, then consolidate only available evidence."""
         attachment_states = old.setdefault("attachment_processing", {})
-        pages, summaries, errors, unavailable = [], [], {}, {}
+        pages, summaries, labels, errors, unavailable = [], [], [], {}, {}
         for attachment in item["attachments"]:
             attachment_key = attachment["key"]
             if attachment["classification"] == "ignore":
@@ -1538,6 +1539,7 @@ class Pipeline:
                 if file_hash(path) != attachment["sha256"]:
                     raise VaultError("PDF changed while summarizing; retry sync")
                 summaries.append(result)
+                labels.append(f"{attachment['classification'].capitalize()} attachment {attachment_key}")
                 entry.update(
                     completeness="partial" if issue else "complete",
                     summary="complete",
@@ -1569,7 +1571,7 @@ class Pipeline:
             )
             return None, pages, errors, unavailable
         try:
-            result = processor.combine("literature", summaries)
+            result = processor.combine("literature", summaries, attachment_labels=labels)
         except (AuthenticationError, AllowanceExhausted, OperationDeferred, RateLimited):
             raise
         except (VaultError, OSError) as exc:
@@ -1578,7 +1580,7 @@ class Pipeline:
             result = {
                 "title": summaries[0]["title"],
                 "summary": "Parent consolidation incomplete; validated attachment summaries follow.\n\n"
-                + "\n\n".join(s["summary"] for s in summaries),
+                + "\n\n".join(f"### {label}\n\n{s['summary']}" for label, s in zip(labels, summaries)),
                 "evidence": [e for s in summaries for e in s["evidence"]],
                 "claims": [c for s in summaries for c in s["claims"]],
             }

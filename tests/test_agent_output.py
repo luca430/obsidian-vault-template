@@ -1,0 +1,113 @@
+from copy import deepcopy
+
+import pytest
+from conftest import link
+
+from research_vault.agents import no_edges, validate_output
+from research_vault.consolidations import validate_suggestion
+from research_vault.reviews import proposal
+from research_vault.storage import VaultError, frontmatter
+
+
+@pytest.mark.parametrize("role", ["literature", "manuscript"])
+@pytest.mark.parametrize(
+    "math",
+    [
+        "$[f](x)$",
+        "$$\n[f](x)\n$$",
+        r"\([f](x)\)",
+        "\\[\n[f](x)\n\\]",
+        r"$[f](x) + \$1$",
+        r"\$5 and $[f](x)$",
+        r"\\$[f](x)$",
+    ],
+)
+def test_summaries_allow_function_application_in_math(role, math):
+    evidence = [{"source": "SYNTH001", "locator": "page 1", "quote": math}]
+    result = {
+        "title": "Synthetic summary",
+        "summary": f"The source defines {math}.",
+        "evidence": evidence,
+        "claims": [{"statement": math, "evidence": evidence, "uncertainty": "Unverified."}],
+    }
+    original = deepcopy(result)
+
+    assert validate_output(role, result) == original
+    assert result == original
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[note](Concepts/note.md)",
+        "![image](image.png)",
+        "[note] \n (target)",
+        "$[f](x)$ and [note](target)",
+        "[$x$](target)",
+        "$[f](x)",
+        "$$[f](x)",
+        r"\([f](x)",
+        r"\[[f](x)",
+        r"\$[note](target)\$",
+        r"\\([note](target)\\)",
+        "$\n[note](target)\n$",
+        "$[[note]]$",
+        "$$<!-- managed:end -->$$",
+        "---\nkind: concept\n---",
+    ],
+)
+def test_links_and_reserved_syntax_remain_forbidden(text):
+    with pytest.raises(VaultError, match="links or reserved"):
+        no_edges(text)
+
+
+@pytest.mark.parametrize("opener,closer", [("$", "$"), ("$$", "$$"), (r"\(", r"\)")])
+def test_math_cannot_mask_links_in_a_different_json_field(opener, closer):
+    result = {
+        "revisions": [
+            {
+                "note": "My Notes/synthetic.md",
+                "reason": opener,
+                "suggestion": "[note](Concepts/note.md)",
+                "evidence": [{"note": "My Notes/synthetic.md", "quote": closer}],
+            }
+        ]
+    }
+    with pytest.raises(VaultError, match="links or reserved"):
+        validate_output("synthesis", result)
+
+
+def test_decoded_frontmatter_is_rejected_in_nested_output():
+    result = {"links": [link()]}
+    result["links"][0]["target_concept"]["body"] = "---\nkind: concept\n---"
+    with pytest.raises(VaultError, match="links or reserved"):
+        validate_output("linking", result)
+
+
+def test_math_survives_pending_review_serialization():
+    math = r"\([f](x)\)"
+    note = "My Notes/synthetic.md"
+    payload = {"note": note, "reason": math, "suggestion": math, "evidence": []}
+    registry, changes = {}, {}
+
+    pid = proposal("revision", payload, registry, {note: math}, changes)
+
+    meta, _ = frontmatter(changes[registry[pid]["path"]])
+    assert meta["status"] == "pending"
+    assert meta["suggestion"] == math
+
+
+def test_consolidation_evidence_accepts_math_delimiters():
+    math = r"\([f](x)\)"
+    notes = {"Concepts/first.md": math, "Concepts/second.md": math}
+    result = {
+        "operation": "keep-separate",
+        "canonical": None,
+        "explanation": math,
+        "distinctions": "Different assumptions require review.",
+        "evidence": [{"note": note, "quote": math} for note in notes],
+        "links": [],
+    }
+    members = [{"path": note, "existing": True} for note in notes]
+
+    validate_suggestion(result, members, notes)

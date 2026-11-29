@@ -5,15 +5,60 @@ from __future__ import annotations
 import re
 
 HEADING = re.compile(
-    r"(?m)^(?:\\(?:sub)*section\*?\{[^\n}]+\}|#{1,6} [^\n]+|"
+    r"(?m)^(?:[ \t]*\\(?:part|chapter|(?:sub)*section)\*?(?:\[[^\n\]]*\])?\{[^\n}]+\}|#{1,6} [^\n]+|"
     r"(?:\d+(?:\.\d+)*\.?\s+)[A-Z][^\n]{1,100}|"
     r"(?:Abstract|Introduction|Methods|Methodology|Results|Discussion|Conclusions?|"
     r"Assumptions|Definitions|Limitations|Appendix)[^\n]{0,80})$"
+)
+MAJOR_LATEX = re.compile(r"(?m)^[ \t]*\\(part|chapter|section)\*?(?:\[[^\n\]]*\])?\{([^\n{}]+)\}")
+MAJOR_TEXT = re.compile(
+    r"(?m)^[ \t]*(?:(?P<chapter>(?i:part|chapter)[ \t]+(?:\d+|[IVXLCDM]+)\b[^\n]{0,100})|"
+    r"(?P<numbered>\d+(?P<second>\.\d+)?[.)]?[ \t]+[A-Z][^\n]{0,100})|"
+    r"(?P<common>(?i:abstract|introduction|background|methods?|methodology|results|"
+    r"discussion|conclusions?|limitations|appendix)(?:[ \t]+[A-Z0-9]+)?))[ \t]*$"
 )
 MATH = re.compile(
     r"\$\$.*?\$\$|\\\[.*?\\\]|\\begin\{(equation\*?|align\*?|gather\*?)\}.*?\\end\{\1\}|(?<!\$)\$(?!\$).*?(?<!\$)\$(?!\$)",
     re.S,
 )
+
+
+def outline(pages):
+    """Extract heading hints from text, without changing original evidence records."""
+    resolved = [p for p in pages if p["locator"] == "resolved LaTeX"]
+    if resolved:
+        pages = resolved
+    latex_divisions = [
+        (p, kind, title) for p in pages for kind, title in MAJOR_LATEX.findall(p["text"])
+    ]
+    if latex_divisions:
+        order = [
+            kind
+            for kind in ("part", "chapter", "section")
+            if any(division[1] == kind for division in latex_divisions)
+        ]
+        return [
+            {
+                "source": p["source"],
+                "locator": p["locator"],
+                "level": order.index(kind) + 1,
+                "heading": title,
+            }
+            for p, kind, title in latex_divisions
+            if kind in order[:2]
+        ]
+    divisions = [(p, m) for p in pages for m in MAJOR_TEXT.finditer(p["text"])]
+    has_chapters = any(m["chapter"] for _, m in divisions)
+    return [
+        {
+            "source": p["source"],
+            "locator": p["locator"],
+            "level": 2 if has_chapters and not m["chapter"] else 1,
+            "heading": m[0].strip(),
+        }
+        for p, m in divisions
+        if has_chapters or not m["second"]
+    ]
 
 
 def sections(record):

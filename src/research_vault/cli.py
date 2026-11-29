@@ -82,8 +82,11 @@ def main(argv: list[str] | None = None) -> int:
     settings = commands.add_parser(
         "settings", help="Inspect or explicitly update agent settings without inference"
     )
-    settings.add_argument("action", choices=["show", "save"])
+    settings.add_argument("action", choices=["show", "save", "project", "save-project"])
     settings.add_argument("--request-id")
+    settings.add_argument(
+        "--library", help="List Zotero collections for this library in project settings"
+    )
     commands.add_parser("status")
     commands.add_parser("doctor")
     args = parser.parse_args(argv)
@@ -115,6 +118,22 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     try:
+        if args.command == "settings" and args.action in {"project", "save-project"}:
+            from .project_settings import inspect_project, load_project_config, save_project
+            from .storage import read_json
+
+            root = args.vault.resolve()
+            if args.action == "project":
+                result = inspect_project(load_project_config(root), args.library)
+            else:
+                if not args.request_id or not re.fullmatch(r"[a-f0-9]{32}", args.request_id):
+                    raise VaultError("Invalid settings request identifier")
+                path = inside(root, f".pipeline/settings-request-{args.request_id}.json")
+                with lock(root):
+                    result = save_project(load_project_config(root), read_json(path))
+                path.unlink(missing_ok=True)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
         config = Config.load(args.vault)
         if args.command == "sync" and args.provider:
             config = config.with_provider(args.provider)

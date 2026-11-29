@@ -13,9 +13,20 @@ export const ACTION_ARGS = {
   readiness: ['review', 'status'], refresh: ['review', 'refresh'], consolidate: ['concepts', 'suggest'],
   history: ['review', 'history'],
   agentSettings: ['settings', 'show'], saveAgentSettings: ['settings', 'save'],
+  projectSettings: ['settings', 'project'], saveProjectSettings: ['settings', 'save-project'],
 } as const;
 export type Action = keyof typeof ACTION_ARGS;
-export interface ReviewSelection { proposalIds?: string[]; planToken?: string; id?: string; memberPaths?: string[]; controlId?: string; settingsRequestId?: string }
+export interface SyncOptions {
+  mode: 'sync' | 'full' | 'startup';
+  dryRun: boolean;
+  retry: boolean;
+  background: boolean;
+  provider: '' | 'codex' | 'claude';
+}
+export interface ReviewSelection {
+  proposalIds?: string[]; planToken?: string; id?: string; memberPaths?: string[];
+  controlId?: string; settingsRequestId?: string; library?: string; syncOptions?: SyncOptions;
+}
 export interface Command { executable: string; args: string[]; options: SpawnOptions }
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 export const nodeSpawn: Spawn = (command, args, options) => spawn(command, args, options);
@@ -95,9 +106,24 @@ export async function prepare(
   const venvConfig = api.join(api.dirname(bin), 'pyvenv.cfg');
   let isVenv = false;
   const args = ['-u', script, '--vault', root, ...ACTION_ARGS[action]];
-  if (action === 'saveAgentSettings') {
-    if (!selection?.settingsRequestId || !/^[a-f0-9]{32}$/.test(selection.settingsRequestId)) throw new Error('Invalid agent settings request.');
+  if (action === 'saveAgentSettings' || action === 'saveProjectSettings') {
+    if (!selection?.settingsRequestId || !/^[a-f0-9]{32}$/.test(selection.settingsRequestId)) throw new Error('Invalid agent settings or project settings request.');
     args.push('--request-id', selection.settingsRequestId);
+  }
+  if (selection?.library !== undefined) {
+    if (action !== 'projectSettings' || !/^(users|groups)\/\d+$/.test(selection.library)) throw new Error('Enter a Zotero library such as users/0 or groups/123.');
+    args.push('--library', selection.library);
+  }
+  const sync = selection?.syncOptions;
+  if (sync) {
+    if (action !== 'sync' || !['sync', 'full', 'startup'].includes(sync.mode) || !['', 'codex', 'claude'].includes(sync.provider)) throw new Error('Invalid sync options.');
+    if (sync.background && (sync.dryRun || selection?.controlId)) throw new Error('Background runs cannot be dry runs or interrupted from Obsidian.');
+    if (sync.mode === 'full') args.push('--full');
+    if (sync.mode === 'startup') args.push('--startup');
+    if (sync.dryRun) args.push('--dry-run');
+    if (sync.retry) args.push('--retry');
+    if (sync.background) args.push('--background');
+    if (sync.provider) args.push('--provider', sync.provider);
   }
   if (selection?.controlId) {
     if (!['sync', 'full', 'startup', 'dry'].includes(action) || !/^[a-f0-9]{32}$/.test(selection.controlId)) throw new Error('Invalid sync control identifier.');
@@ -118,7 +144,8 @@ export async function prepare(
     if (action !== 'apply' || !/^[a-f0-9]{64}$/.test(selection.planToken)) throw new Error('Invalid review preview token.');
     args.push('--plan-token', selection.planToken);
   }
-  const required = [[python, true], [script, false], [api.join(root, 'config.yaml'), false]] as const;
+  const required: [string, boolean][] = [[python, true], [script, false]];
+  if (action !== 'projectSettings' && action !== 'saveProjectSettings') required.push([api.join(root, 'config.yaml'), false]);
   if (settings.mode === 'native') {
     for (const [file, executable] of required) {
       try { await checkFile(file, executable); }
@@ -201,7 +228,7 @@ export class Runner {
     if (this.disposed) throw new Error('Research Vault is unloaded.');
     if (this.busy || activeVaults.has(key)) throw new Error('A Research Vault command is already running in this vault.');
     activeVaults.add(key); this.busy = true;
-    if (['sync', 'full', 'startup', 'dry'].includes(action)) {
+    if (['sync', 'full', 'startup', 'dry'].includes(action) && !selection?.syncOptions?.background) {
       this.control = { vault, id: randomBytes(16).toString('hex'), interrupted: false };
       selection = { ...selection, controlId: this.control.id };
     }
@@ -249,7 +276,9 @@ export class Runner {
         if (isRecord(result.task_status)) this.snapshot.taskCounts = result.task_status;
         this.snapshot.resumeInstructions = typeof result.resume_instructions === 'string' ? result.resume_instructions : undefined;
       }
-      this.snapshot.stage = `${action}: ${this.snapshot.status}`;
+      this.snapshot.stage = selection?.syncOptions?.background && code === 0
+        ? 'Background sync launched' : `${action}: ${this.snapshot.status}`;
+      if (selection?.syncOptions?.background && typeof result?.status === 'string') this.snapshot.backgroundStatus = result.status;
       if (!result) this.log('No final JSON report was available; inspect logs and run Research: Status.', settings.maxLogLines);
       if (result) {
         for (const field of ['warnings', 'blocking_errors', 'document_errors', 'graph_error', 'reasoning_error', 'provider_interruptions', 'resume_instructions', 'usage_by_agent', 'task_status', 'failed', 'skipped', 'partial'] as const) {
