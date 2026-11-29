@@ -668,11 +668,13 @@ After setting up Python dependencies:
    Choose the environment below. Blank Python/script settings use project-relative
    defaults; no shell activation is needed.
 4. Open **Project Setup** in settings or the sidebar. With Zotero open and its
-   local API enabled, choose a collection by name, parent path and key. The first
-   save can create `config.yaml`. Register personal LaTeX or PDF works here and
+   local API enabled, click **Load collections** and choose one by name, parent
+   path and key. Save the collection before synchronizing. The first save can
+   create `config.yaml`. Register personal LaTeX or PDF works here and
    list the source folders containing their files, includes and bibliographies.
-   This edits the registry, not the originals. An initialized vault remains tied
-   to its collection and subcollection scope.
+   **Save personal works** and **Save agent settings** are available before Zotero
+   setup or while Zotero is closed. An initialized vault remains tied to its
+   collection and subcollection scope.
 
 | Installation | Execution environment | Default Python |
 | --- | --- | --- |

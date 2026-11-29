@@ -403,6 +403,7 @@ export default class ResearchVaultPlugin extends Plugin {
         statusDetails(this.runner.snapshot, result);
         if (isRecord(result.last_report)) this.runner.snapshot.status = outcome(0, result.last_report);
         else this.runner.snapshot.status = 'idle';
+        if (result.status === 'needs_setup') this.runner.snapshot.stage = 'Project setup required';
       } else if (['sync', 'full', 'startup', 'apply', 'refresh', 'consolidate'].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
         // Ask Python for authoritative pending counts and last_success; never read
         // or interpret state.json/review approval rules in TypeScript.
@@ -478,7 +479,7 @@ export default class ResearchVaultPlugin extends Plugin {
     return this.saveConfiguration('saveAgentSettings', request);
   }
   async openProjectSettings(): Promise<void> {
-    const report = await this.execute('projectSettings', true);
+    const report = await this.execute('projectSettings', true, { localSetup: true });
     if (!report || this.runner.snapshot.status !== 'completed' || this.runner.disposed) return;
     new ProjectSettingsModal(this.app, report,
       library => this.execute('projectSettings', true, { library }),

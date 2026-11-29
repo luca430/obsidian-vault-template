@@ -778,6 +778,14 @@ test('project setup can list collections before config.yaml exists', async () =>
   await assert.rejects(prepare('/vault', native, 'linux', 'projectSettings', neverSpawn, noCheck, { library: '--help' }), /Enter a Zotero library/);
 });
 
+test('opening project setup, agent settings and status does not require config.yaml', async () => {
+  const check = async (file: string) => { assert.ok(!file.endsWith('config.yaml')); };
+  const setup = await prepare('/vault', native, 'linux', 'projectSettings', neverSpawn, check, { localSetup: true });
+  assert.deepEqual(setup.args.slice(-3), ['settings', 'project', '--no-collections']);
+  await prepare('/vault', native, 'linux', 'agentSettings', neverSpawn, check);
+  await prepare('/vault', native, 'linux', 'status', neverSpawn, check);
+});
+
 test('project setup stages a collection and personal work until Save', async () => {
   const plugin = new Plugin();
   let saved: Record<string, unknown> | undefined;
@@ -801,6 +809,23 @@ test('project setup stages a collection and personal work until Save', async () 
   assert.deepEqual(saved?.zotero, { library: 'users/0', collection_key: 'COLLECT1', include_subcollections: false });
   assert.deepEqual(saved?.source_roots, ['/work sources']);
   assert.deepEqual(saved?.works, [{ id: 'work-1', title: 'Draft', document_type: 'manuscript', status: 'draft', source_type: 'latex', source_path: '/work sources/draft.tex' }]);
+});
+
+test('personal works save independently of an unconfigured collection', async () => {
+  const plugin = new Plugin();
+  let saved: Record<string, unknown> | undefined;
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: 'REPLACE_ME', include_subcollections: false },
+    source_roots: [], works: [],
+  };
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => { throw new Error('Unexpected Zotero lookup'); },
+    async request => { saved = request; return { ...report, plan_token: 'b'.repeat(64) }; });
+  modal.open();
+  const root = modal.contentEl;
+  await tree(root).find(node => node.text === 'Save personal works')!.events.get('click')!();
+  assert.deepEqual(saved, { plan_token: 'a'.repeat(64), source_roots: [], works: [] });
+  await tree(root).find(node => node.text === 'Save personal works')!.events.get('click')!();
+  assert.equal(saved?.plan_token, 'b'.repeat(64));
 });
 
 test('editing consolidation retains linking inheritance without sharing mutable retry settings', async () => {

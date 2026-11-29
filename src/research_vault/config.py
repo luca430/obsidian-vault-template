@@ -81,7 +81,10 @@ class Config:
     @classmethod
     def load(cls, root: Path, *, data_override=None, allow_unconfigured=False) -> Config:
         root = root.resolve()
-        data = load_yaml(inside(root, "config.yaml")) if data_override is None else data_override
+        data = data_override
+        if data is None:
+            path = inside(root, "config.yaml")
+            data = {} if allow_unconfigured and not path.exists() else load_yaml(path)
         for field in ("zotero", "codex", "claude", "llm", "attachments", "processing", "ocr"):
             if not isinstance(data.get(field, {}), dict):
                 raise VaultError(f"{field} must be a mapping")

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from .cancellation import cancellation
-from .config import PROVIDERS, Config
+from .config import KEY, PROVIDERS, Config
 from .execution import finish, launch, running
 from .pipeline import Pipeline
 from .storage import VaultError, atomic, inside, lock, now, recover
@@ -85,6 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     settings.add_argument("action", choices=["show", "save", "project", "save-project"])
     settings.add_argument("--request-id")
     settings.add_argument(
+        "--no-collections", action="store_true", help="Open project setup without contacting Zotero"
+    )
+    settings.add_argument(
         "--library", help="List Zotero collections for this library in project settings"
     )
     commands.add_parser("status")
@@ -118,44 +121,50 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     try:
-        if args.command == "settings" and args.action in {"project", "save-project"}:
-            from .project_settings import inspect_project, load_project_config, save_project
+        if args.command == "settings":
+            from .project_settings import inspect_project, save_project
+            from .settings_service import inspect_settings, save_settings
             from .storage import read_json
 
             root = args.vault.resolve()
-            if args.action == "project":
-                result = inspect_project(load_project_config(root), args.library)
+            if args.action == "show":
+                result = inspect_settings(
+                    Config.load(root, allow_unconfigured=True), check_providers=True
+                )
+            elif args.action == "project":
+                result = inspect_project(
+                    Config.load(root, allow_unconfigured=True),
+                    args.library,
+                    list_collections=not args.no_collections,
+                )
             else:
                 if not args.request_id or not re.fullmatch(r"[a-f0-9]{32}", args.request_id):
                     raise VaultError("Invalid settings request identifier")
                 path = inside(root, f".pipeline/settings-request-{args.request_id}.json")
                 with lock(root):
-                    result = save_project(load_project_config(root), read_json(path))
+                    config = Config.load(root, allow_unconfigured=True)
+                    save = save_project if args.action == "save-project" else save_settings
+                    result = save(config, read_json(path))
                 path.unlink(missing_ok=True)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
-        config = Config.load(args.vault)
+        config = Config.load(args.vault, allow_unconfigured=args.command == "status")
+        if args.command == "status" and not KEY.fullmatch(
+            str(config.zotero.get("collection_key", ""))
+        ):
+            print(
+                json.dumps(
+                    {
+                        "status": "needs_setup",
+                        "resume_instructions": "Choose a Zotero collection in Research Vault Project Setup before synchronizing.",
+                    },
+                    indent=2,
+                )
+            )
+            return 0
         if args.command == "sync" and args.provider:
             config = config.with_provider(args.provider)
-        pipeline = Pipeline(
-            config,
-            progress=progress,
-        )
-        if args.command == "settings":
-            from .settings_service import inspect_settings, save_settings
-            from .storage import read_json
-
-            if args.action == "show":
-                result = inspect_settings(config, check_providers=True)
-            else:
-                if not args.request_id or not re.fullmatch(r"[a-f0-9]{32}", args.request_id):
-                    raise VaultError("Invalid settings request identifier")
-                path = inside(config.root, f".pipeline/settings-request-{args.request_id}.json")
-                with lock(config.root):
-                    result = save_settings(config, read_json(path))
-                path.unlink(missing_ok=True)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-            return 0
+        pipeline = Pipeline(config, progress=progress)
         dry = getattr(args, "dry_run", False)
 
         def synchronize():

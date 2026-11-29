@@ -519,6 +519,7 @@ async function prepare(vault, settings, platform, action, launch = nodeSpawn, ch
     if (action !== "projectSettings" || !/^(users|groups)\/\d+$/.test(selection.library)) throw new Error("Enter a Zotero library such as users/0 or groups/123.");
     args.push("--library", selection.library);
   }
+  if (action === "projectSettings" && selection?.localSetup) args.push("--no-collections");
   const sync = selection?.syncOptions;
   if (sync) {
     if (action !== "sync" || !["sync", "full", "startup"].includes(sync.mode) || !["", "codex", "claude"].includes(sync.provider)) throw new Error("Invalid sync options.");
@@ -550,7 +551,9 @@ async function prepare(vault, settings, platform, action, launch = nodeSpawn, ch
     args.push("--plan-token", selection.planToken);
   }
   const required = [[python, true], [script, false]];
-  if (action !== "projectSettings" && action !== "saveProjectSettings") required.push([api.join(root, "config.yaml"), false]);
+  if (!["status", "projectSettings", "saveProjectSettings", "agentSettings", "saveAgentSettings"].includes(action)) {
+    required.push([api.join(root, "config.yaml"), false]);
+  }
   if (settings.mode === "native") {
     for (const [file, executable] of required) {
       try {
@@ -755,6 +758,7 @@ var Runner = class {
 // src/project-settings.ts
 var import_obsidian2 = require("obsidian");
 var text = (value) => typeof value === "string" ? value : "";
+var validCollectionKey = /^[A-Z0-9]{8}$/;
 var workFields = [
   ["id", "Work ID", "A stable identifier such as draft-2026. Changing an ID registers a different work."],
   ["title", "Title", "Name shown in the personal works registry."],
@@ -803,7 +807,8 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
       });
     }));
     const choices = Array.isArray(this.catalog.collections) ? this.catalog.collections.filter(isRecord) : [];
-    const selected = text(this.zotero.collection_key);
+    const key = text(this.zotero.collection_key);
+    const selected = validCollectionKey.test(key) ? key : "";
     const sameLibrary = this.catalog.collection_library === this.zotero.library;
     new import_obsidian2.Setting(el).setName("Collection").setDesc("Collections are shown with their parent folders and Zotero keys.").addDropdown((input) => {
       input.addOption("", "Choose a collection");
@@ -842,25 +847,31 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     new import_obsidian2.Setting(el).addButton((button) => button.setButtonText("Add work").setDisabled(this.busy).onClick(() => {
       this.works.push({ id: "", title: "", document_type: "manuscript", status: "draft", source_type: "latex", source_path: "" });
       this.render();
-    })).addButton((button) => button.setButtonText("Save project settings").setCta().setDisabled(this.busy).onClick(async () => {
-      if (this.library !== this.zotero.library || !this.zotero.collection_key) {
-        new import_obsidian2.Notice("Load the collections for this library and choose one before saving.");
+    })).addButton((button) => button.setButtonText("Save personal works").setDisabled(this.busy).onClick(() => this.persist(false))).addButton((button) => button.setButtonText("Save project settings").setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
+  }
+  async persist(includeCollection) {
+    if (includeCollection) {
+      if (this.library !== this.zotero.library || !validCollectionKey.test(text(this.zotero.collection_key))) {
+        new import_obsidian2.Notice("Choose a Zotero collection, or use Save personal works to save the registry on its own.");
         return;
       }
-      await this.run(async () => {
-        if (await this.save({
-          plan_token: this.report.plan_token,
-          zotero: this.zotero,
-          source_roots: this.roots.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
-          works: this.works
-        })) {
-          new import_obsidian2.Notice("Research Vault project settings saved.");
-          this.close();
-        }
+    }
+    await this.run(async () => {
+      const result = await this.save({
+        plan_token: this.report.plan_token,
+        ...includeCollection ? { zotero: this.zotero } : {},
+        source_roots: this.roots.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+        works: this.works
       });
-    }));
+      if (!result) return;
+      this.report = { ...this.report, ...result };
+      this.savedWorks = new Set(this.works);
+      new import_obsidian2.Notice(includeCollection ? "Research Vault project settings saved." : "Personal works saved.");
+      if (includeCollection) this.close();
+    });
   }
   async run(operation) {
+    if (this.busy) return;
     this.busy = true;
     this.render();
     try {
@@ -1382,6 +1393,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
         statusDetails(this.runner.snapshot, result);
         if (isRecord(result.last_report)) this.runner.snapshot.status = outcome(0, result.last_report);
         else this.runner.snapshot.status = "idle";
+        if (result.status === "needs_setup") this.runner.snapshot.stage = "Project setup required";
       } else if (["sync", "full", "startup", "apply", "refresh", "consolidate"].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
         const finished = { ...this.runner.snapshot };
         try {
@@ -1454,7 +1466,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
     return this.saveConfiguration("saveAgentSettings", request);
   }
   async openProjectSettings() {
-    const report = await this.execute("projectSettings", true);
+    const report = await this.execute("projectSettings", true, { localSetup: true });
     if (!report || this.runner.snapshot.status !== "completed" || this.runner.disposed) return;
     new ProjectSettingsModal(
       this.app,

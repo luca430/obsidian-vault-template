@@ -25,7 +25,7 @@ export interface SyncOptions {
 }
 export interface ReviewSelection {
   proposalIds?: string[]; planToken?: string; id?: string; memberPaths?: string[];
-  controlId?: string; settingsRequestId?: string; library?: string; syncOptions?: SyncOptions;
+  controlId?: string; settingsRequestId?: string; library?: string; localSetup?: boolean; syncOptions?: SyncOptions;
 }
 export interface Command { executable: string; args: string[]; options: SpawnOptions }
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -114,6 +114,7 @@ export async function prepare(
     if (action !== 'projectSettings' || !/^(users|groups)\/\d+$/.test(selection.library)) throw new Error('Enter a Zotero library such as users/0 or groups/123.');
     args.push('--library', selection.library);
   }
+  if (action === 'projectSettings' && selection?.localSetup) args.push('--no-collections');
   const sync = selection?.syncOptions;
   if (sync) {
     if (action !== 'sync' || !['sync', 'full', 'startup'].includes(sync.mode) || !['', 'codex', 'claude'].includes(sync.provider)) throw new Error('Invalid sync options.');
@@ -145,7 +146,9 @@ export async function prepare(
     args.push('--plan-token', selection.planToken);
   }
   const required: [string, boolean][] = [[python, true], [script, false]];
-  if (action !== 'projectSettings' && action !== 'saveProjectSettings') required.push([api.join(root, 'config.yaml'), false]);
+  if (!['status', 'projectSettings', 'saveProjectSettings', 'agentSettings', 'saveAgentSettings'].includes(action)) {
+    required.push([api.join(root, 'config.yaml'), false]);
+  }
   if (settings.mode === 'native') {
     for (const [file, executable] of required) {
       try { await checkFile(file, executable); }

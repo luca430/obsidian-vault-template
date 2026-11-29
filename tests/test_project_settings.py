@@ -4,7 +4,7 @@ import pytest
 
 from research_vault.cli import main
 from research_vault.config import Config
-from research_vault.project_settings import inspect_project, load_project_config, save_project
+from research_vault.project_settings import inspect_project, save_project
 from research_vault.storage import VaultError
 from research_vault.zotero import Zotero
 
@@ -65,11 +65,49 @@ def test_project_setup_bootstraps_config_and_registers_work_through_cli(tmp_path
     assert not (folder / "state.json").exists()
 
 
+def test_personal_works_can_be_loaded_and_saved_before_zotero_setup(vault, monkeypatch, capsys):
+    root, source, *_ = vault
+    config = root / "config.yaml"
+    before = config.read_text().replace("COLLECT1", "REPLACE_ME")
+    config.write_text(before)
+    manuscript = source / "draft.tex"
+    manuscript.write_text("Synthetic draft.")
+
+    def unexpected_zotero_call(*_):
+        pytest.fail("Personal work setup must not contact Zotero")
+
+    monkeypatch.setattr(Zotero, "listing", unexpected_zotero_call)
+    args = ["--vault", str(root), "settings"]
+    assert main([*args, "project", "--no-collections"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    request = {
+        "plan_token": report["plan_token"],
+        "source_roots": report["source_roots"],
+        "works": [
+            {
+                "id": "draft",
+                "title": "Draft",
+                "document_type": "manuscript",
+                "status": "draft",
+                "source_type": "latex",
+                "source_path": str(manuscript),
+            }
+        ],
+    }
+    folder = root / ".pipeline"
+    folder.mkdir(exist_ok=True)
+    request_id = "b" * 32
+    (folder / f"settings-request-{request_id}.json").write_text(json.dumps(request))
+    assert main([*args, "save-project", "--request-id", request_id]) == 0
+    assert Config.load(root, allow_unconfigured=True).works() == request["works"]
+    assert config.read_text() == before
+
+
 def test_unverified_collection_and_stale_settings_cannot_save(vault, catalog):
     root, *_ = vault
     path = root / "config.yaml"
     path.write_text(path.read_text().replace("COLLECT1", "REPLACE_ME"))
-    cfg = load_project_config(root)
+    cfg = Config.load(root, allow_unconfigured=True)
     report = inspect_project(cfg)
     request = {k: report[k] for k in ("plan_token", "zotero", "source_roots", "works")}
     request["zotero"]["collection_key"] = "UNKNOWN1"

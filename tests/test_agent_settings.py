@@ -161,6 +161,42 @@ def test_settings_cli_returns_auth_and_model_choices(vault, catalog, monkeypatch
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("with_placeholder", [False, True])
+def test_agent_settings_cli_does_not_require_zotero_setup(
+    vault, catalog, monkeypatch, capsys, with_placeholder
+):
+    root, *_ = vault
+    mock_runtimes(vault, monkeypatch)
+    config = root / "config.yaml"
+    if with_placeholder:
+        config.write_text(
+            "zotero:\n  collection_key: REPLACE_ME\n# Réglages locaux\n", encoding="utf-8"
+        )
+    else:
+        config.unlink()
+    cli = ["--vault", str(root)]
+    assert main([*cli, "status"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "needs_setup"
+    assert main([*cli, "settings", "show"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert not config.exists() or with_placeholder
+    assert report["providers"]["codex"]["authenticated"]
+    request = {
+        "plan_token": report["plan_token"],
+        "agents": {"linking": {"provider": "claude", "model": "sonnet"}},
+    }
+    request_id = "a" * 32
+    staging = root / ".pipeline"
+    staging.mkdir(exist_ok=True)
+    (staging / f"settings-request-{request_id}.json").write_text(json.dumps(request))
+    assert main([*cli, "settings", "save", "--request-id", request_id]) == 0
+    assert Config.load(root, allow_unconfigured=True).runtime("linking")[0] == "claude"
+    if with_placeholder:
+        assert "REPLACE_ME\n# Réglages locaux" in config.read_text(encoding="utf-8")
+    assert main([*cli, "sync", "--dry-run"]) == 1
+    assert "Set zotero.collection_key" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("content", ["[]", "{partial", '{"models": null}'])
 def test_missing_or_incomplete_model_cache_keeps_configured_models(
     catalog, tmp_path, monkeypatch, content
