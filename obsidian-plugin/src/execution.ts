@@ -4,7 +4,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { randomBytes } from 'node:crypto';
 import { ResearchSettings, defaultPython } from './settings';
-import { OutputParser, RecordValue, Snapshot, isRecord, outcome, progress, redact } from './protocol';
+import { OutputParser, RecordValue, Snapshot, isRecord, outcome, progress, redact, updateTimeoutAgents } from './protocol';
 
 export const ACTION_ARGS = {
   sync: ['sync'], full: ['sync', '--full'], dry: ['sync', '--dry-run'],
@@ -277,7 +277,10 @@ export class Runner {
       if (result) {
         if (isRecord(result.usage_by_agent)) this.snapshot.agentUsage = result.usage_by_agent;
         if (isRecord(result.task_status)) this.snapshot.taskCounts = result.task_status;
-        this.snapshot.resumeInstructions = typeof result.resume_instructions === 'string' ? result.resume_instructions : undefined;
+        if ('resume_instructions' in result) {
+          this.snapshot.resumeInstructions = typeof result.resume_instructions === 'string' ? result.resume_instructions : undefined;
+        }
+        updateTimeoutAgents(this.snapshot, result);
       }
       this.snapshot.stage = selection?.syncOptions?.background && code === 0
         ? 'Background sync launched' : `${action}: ${this.snapshot.status}`;

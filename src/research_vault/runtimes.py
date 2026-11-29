@@ -99,8 +99,10 @@ class ClaudeCode(CLIAdapter):
         staging.mkdir(parents=True)
         self.last_metadata["staging"] = staging.relative_to(self.config.root).as_posix()
         # Instructions stay on disk to avoid Windows argument-length limits; data goes to stdin.
-        atomic(staging / "instructions.txt", prompt_prefix(self.config, role))
-        atomic(staging / "input.txt", json.dumps(payload, ensure_ascii=False))
+        instructions = prompt_prefix(self.config, role)
+        source = json.dumps(payload, ensure_ascii=False)
+        atomic(staging / "instructions.txt", instructions)
+        atomic(staging / "input.txt", source)
         atomic(staging / "schema.json", json.dumps(SCHEMAS[role]))
         command = [
             *self.command_prefix(),
@@ -130,6 +132,10 @@ class ClaudeCode(CLIAdapter):
             str(staging / "instructions.txt"),
         ]
         settings = self.settings(role)
+        timeout = settings.get("timeout_seconds", 600)
+        self.last_metadata.update(
+            input_chars=len(instructions) + len(source), timeout_seconds=timeout
+        )
         self.validate_model(role)
         if settings.get("reasoning_effort"):
             command.extend(["--effort", settings["reasoning_effort"]])
@@ -138,12 +144,12 @@ class ClaudeCode(CLIAdapter):
         try:
             process = run_process(
                 command,
-                input=json.dumps(payload, ensure_ascii=False),
+                input=source,
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 cwd=staging,
-                timeout=settings.get("timeout_seconds", 600),
+                timeout=timeout,
                 env={
                     **self.environment(),
                     **(
@@ -158,7 +164,9 @@ class ClaudeCode(CLIAdapter):
                     ),
                 },
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            raise self.timeout_failure(role, staging, exc) from exc
+        except OSError as exc:
             raise VaultError(f"Claude Code {role} execution failed: {exc}") from exc
         atomic(staging / "stderr.txt", process.stderr)
         atomic(staging / "response.json", process.stdout)

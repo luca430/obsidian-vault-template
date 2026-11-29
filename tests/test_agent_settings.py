@@ -152,6 +152,21 @@ def test_save_healthy_provider_preserves_unchanged_signed_out_profiles(vault, ca
     assert Config.load(vault[0]).runtime("literature")[0] == "codex"
 
 
+def test_timeout_only_save_works_when_provider_login_is_unavailable(vault, catalog, monkeypatch):
+    mock_runtimes(vault, monkeypatch, unauthenticated=("codex",))
+    report = save_settings(
+        catalog,
+        {
+            "plan_token": inspect_settings(catalog)["plan_token"],
+            "agents": {"manuscript": {"timeout_seconds": 1800}},
+        },
+    )
+    assert report["providers"]["codex"]["authenticated"] is False
+    assert report["resolved_agents"]["manuscript"]["timeout_seconds"] == 1800
+    assert Config.load(vault[0]).runtime("manuscript")[1]["timeout_seconds"] == 1800
+    assert Config.load(vault[0]).runtime("literature") == catalog.runtime("literature")
+
+
 def test_settings_cli_returns_auth_and_model_choices(vault, catalog, monkeypatch, capsys):
     _, calls = mock_runtimes(vault, monkeypatch)
     assert main(["--vault", str(vault[0]), "settings", "show"]) == 0

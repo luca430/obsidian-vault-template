@@ -357,13 +357,25 @@ def test_timeout_reports_provider_and_keeps_failure_metadata(vault, monkeypatch,
     runner, _ = mock_runtimes(vault, monkeypatch)
 
     def timeout(command, **kwargs):
-        raise subprocess.TimeoutExpired(command, 1)
+        raise subprocess.TimeoutExpired(
+            command, 1, output=b"Private partial output", stderr="Private diagnostic"
+        )
 
     monkeypatch.setattr("research_vault.runtimes.subprocess.run", timeout)
-    with pytest.raises(VaultError, match="execution failed"):
+    from research_vault.inference_errors import InferenceTimeout
+
+    with pytest.raises(
+        InferenceTimeout, match=r"linking request timed out after 1 seconds"
+    ) as failure:
         runner.run_provider("linking", {"notes": {}}, provider)
     assert runner.last_metadata["provider"] == provider
     assert runner.last_metadata["validation_status"] == "failed"
+    assert runner.last_metadata["input_chars"] > 0
+    stage = vault[0] / runner.last_metadata["staging"]
+    assert (stage / "partial-stdout.txt").read_bytes() == b"Private partial output"
+    assert (stage / "stderr.txt").read_text(encoding="utf-8") == "Private diagnostic"
+    assert "Private" not in str(failure.value)
+    assert ".pipeline" not in str(failure.value)
 
 
 def test_doctor_optional_missing_provider_is_not_blocking_but_required_one_is(vault, monkeypatch):

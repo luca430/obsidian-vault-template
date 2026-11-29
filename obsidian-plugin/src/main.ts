@@ -5,7 +5,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { AgentSettingsEditor, AgentSettingsModal } from './agent-settings';
+import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal, roles } from './agent-settings';
 import { Action, ReviewSelection, Runner, SyncOptions } from './execution';
 import { ProjectSettingsModal } from './project-settings';
 import { RecordValue, isRecord, outcome, redact, statusDetails } from './protocol';
@@ -243,6 +243,9 @@ export class ResearchView extends ItemView {
     button(controls, 'Resume Sync', () => this.plugin.request('sync'));
     button(controls, 'Dry Run Sync', () => this.plugin.request('dry'));
     button(controls, 'Retry Failed Work', () => this.plugin.runSync({ mode: 'sync', retry: true, dryRun: false, background: false, provider: '' }));
+    for (const role of state.timeoutAgents ?? []) {
+      if (roles.includes(role)) button(controls, `Adjust ${role} timeout`, () => { void this.plugin.openAgentTimeout(role); });
+    }
     button(controls, 'Sync Options', () => this.plugin.openSyncOptions());
     const stop = controls.createEl('button', { text: 'Interrupt Sync' });
     stop.disabled = !this.plugin.runner.canInterrupt;
@@ -474,6 +477,12 @@ export default class ResearchVaultPlugin extends Plugin {
   async openAgentSettings(): Promise<void> {
     const report = await this.execute('agentSettings', true);
     if (report && !this.runner.disposed) new AgentSettingsModal(this.app, report, request => this.saveAgentConfiguration(request), () => this.execute('agentSettings', true)).open();
+  }
+  async openAgentTimeout(role: string): Promise<void> {
+    const report = await this.execute('agentSettings', true);
+    if (report && this.runner.snapshot.status === 'completed' && !this.runner.disposed) {
+      new AgentTimeoutModal(this.app, role, report, request => this.saveAgentConfiguration(request)).open();
+    }
   }
   async saveAgentConfiguration(request: RecordValue): Promise<RecordValue | undefined> {
     return this.saveConfiguration('saveAgentSettings', request);

@@ -142,6 +142,8 @@ function statusDetails(snapshot, value) {
   if (isRecord(value.usage_by_agent)) snapshot.agentUsage = value.usage_by_agent;
   if (isRecord(value.task_status)) snapshot.taskCounts = value.task_status;
   snapshot.resumeInstructions = typeof value.resume_instructions === "string" ? value.resume_instructions : void 0;
+  if (isRecord(value.last_report)) updateTimeoutAgents(snapshot, value.last_report);
+  else updateTimeoutAgents(snapshot, value);
   if (typeof value.status === "string") snapshot.syncStatus = value.status;
   if (isRecord(value.pending)) snapshot.pending = value.pending;
   if ("last_success" in value) snapshot.lastSuccess = typeof value.last_success === "string" ? value.last_success : void 0;
@@ -151,6 +153,10 @@ function statusDetails(snapshot, value) {
   if (isRecord(value.last_report) && typeof value.last_report.cache_hits === "number") {
     snapshot.cacheHits = value.last_report.cache_hits;
   }
+}
+function updateTimeoutAgents(snapshot, report) {
+  if (!Array.isArray(report.inference_metadata)) return;
+  snapshot.timeoutAgents = [...new Set(report.inference_metadata.filter(isRecord).filter((row) => row.error_type === "inference_timeout" && !row.evaluation_only && !row.cached).map((row) => row.role).filter((role) => typeof role === "string"))];
 }
 
 // src/agent-settings.ts
@@ -369,6 +375,60 @@ var AgentSettingsModal = class extends import_obsidian.Modal {
   }
   onOpen() {
     new AgentSettingsEditor(this.contentEl, this.report, this.save, this.refresh, () => this.close());
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+function configuredTimeout(report, role) {
+  const profile = isRecord(report.resolved_agents) ? report.resolved_agents[role] : void 0;
+  return isRecord(profile) ? Number(profile.timeout_seconds ?? 600) : void 0;
+}
+var AgentTimeoutModal = class extends import_obsidian.Modal {
+  constructor(app, role, report, save) {
+    super(app);
+    this.role = role;
+    this.report = report;
+    this.save = save;
+  }
+  onOpen() {
+    const el = this.contentEl;
+    const current = configuredTimeout(this.report, this.role);
+    if (current === void 0 || !roles.includes(this.role)) {
+      el.createEl("p", { text: "Could not read the saved timeout for this agent." });
+      return;
+    }
+    let input = String(current);
+    el.createEl("h2", { text: `Adjust ${this.role} timeout` });
+    new import_obsidian.Setting(el).setName("Timeout in seconds").setDesc(`Current saved timeout is ${current} seconds.`).addText((control) => control.setValue(input).onChange((value) => {
+      input = value;
+    }));
+    new import_obsidian.Setting(el).addButton((button) => button.setButtonText("Save timeout").setCta().onClick(async () => {
+      const value = Number(input);
+      if (!/^\d+$/.test(input.trim()) || !Number.isSafeInteger(value) || value < 1) {
+        new import_obsidian.Notice("Enter a positive whole number of seconds.");
+        return;
+      }
+      button.setDisabled(true);
+      try {
+        const agents = isRecord(this.report.agents) ? this.report.agents : {};
+        const original = agents[this.role] ?? (this.role === "consolidation" ? agents.linking : void 0);
+        const profile = isRecord(original) ? original : typeof original === "string" ? { provider: original } : {};
+        const saved = await this.save({
+          plan_token: this.report.plan_token,
+          agents: { ...agents, [this.role]: { ...profile, timeout_seconds: value } }
+        });
+        if (!isRecord(saved) || configuredTimeout(saved, this.role) !== value) {
+          throw new Error("The saved timeout could not be verified. Reopen this dialog to check it.");
+        }
+        new import_obsidian.Notice(`${this.role} timeout saved as ${value} seconds. Use Retry Failed Work when ready.`);
+        this.close();
+      } catch (error) {
+        new import_obsidian.Notice(redact(String(error)).slice(0, 500));
+      } finally {
+        button.setDisabled(false);
+      }
+    }));
   }
   onClose() {
     this.contentEl.empty();
@@ -720,7 +780,10 @@ var Runner = class {
       if (result) {
         if (isRecord(result.usage_by_agent)) this.snapshot.agentUsage = result.usage_by_agent;
         if (isRecord(result.task_status)) this.snapshot.taskCounts = result.task_status;
-        this.snapshot.resumeInstructions = typeof result.resume_instructions === "string" ? result.resume_instructions : void 0;
+        if ("resume_instructions" in result) {
+          this.snapshot.resumeInstructions = typeof result.resume_instructions === "string" ? result.resume_instructions : void 0;
+        }
+        updateTimeoutAgents(this.snapshot, result);
       }
       this.snapshot.stage = selection?.syncOptions?.background && code === 0 ? "Background sync launched" : `${action}: ${this.snapshot.status}`;
       if (selection?.syncOptions?.background && typeof result?.status === "string") this.snapshot.backgroundStatus = result.status;
@@ -1197,6 +1260,11 @@ var ResearchView = class extends import_obsidian3.ItemView {
     button(controls, "Resume Sync", () => this.plugin.request("sync"));
     button(controls, "Dry Run Sync", () => this.plugin.request("dry"));
     button(controls, "Retry Failed Work", () => this.plugin.runSync({ mode: "sync", retry: true, dryRun: false, background: false, provider: "" }));
+    for (const role of state.timeoutAgents ?? []) {
+      if (roles.includes(role)) button(controls, `Adjust ${role} timeout`, () => {
+        void this.plugin.openAgentTimeout(role);
+      });
+    }
     button(controls, "Sync Options", () => this.plugin.openSyncOptions());
     const stop = controls.createEl("button", { text: "Interrupt Sync" });
     stop.disabled = !this.plugin.runner.canInterrupt;
@@ -1461,6 +1529,12 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
   async openAgentSettings() {
     const report = await this.execute("agentSettings", true);
     if (report && !this.runner.disposed) new AgentSettingsModal(this.app, report, (request) => this.saveAgentConfiguration(request), () => this.execute("agentSettings", true)).open();
+  }
+  async openAgentTimeout(role) {
+    const report = await this.execute("agentSettings", true);
+    if (report && this.runner.snapshot.status === "completed" && !this.runner.disposed) {
+      new AgentTimeoutModal(this.app, role, report, (request) => this.saveAgentConfiguration(request)).open();
+    }
   }
   async saveAgentConfiguration(request) {
     return this.saveConfiguration("saveAgentSettings", request);

@@ -15,7 +15,13 @@ from jsonschema import ValidationError, validate
 
 from .cancellation import run_process
 from .config import Config
-from .inference_errors import AuthenticationError, InvalidModel, InvalidOutput, provider_error
+from .inference_errors import (
+    AuthenticationError,
+    InferenceTimeout,
+    InvalidModel,
+    InvalidOutput,
+    provider_error,
+)
 from .paths import is_wsl
 from .storage import VaultError, atomic, digest, file_hash, inside, now
 
@@ -401,6 +407,14 @@ class CLIAdapter:
     def _run(self, role: str, payload: dict) -> dict:
         raise NotImplementedError
 
+    def timeout_failure(self, role, staging, exc):
+        # Timeouts can occur after the CLI emits progress. Keep that output private
+        # and never treat a partial response as a completed scientific result.
+        for name, data in (("partial-stdout.txt", exc.output), ("stderr.txt", exc.stderr)):
+            if data:
+                atomic(staging / name, data)
+        return InferenceTimeout(f"{self.label} {role} request timed out after {exc.timeout} seconds")
+
 
 class Codex(CLIAdapter):
     provider = "codex"
@@ -440,6 +454,8 @@ class Codex(CLIAdapter):
         atomic(schema_path, json.dumps(SCHEMAS[role]))
         prompt = prompt_prefix(self.config, role) + source
         atomic(staging / "input.txt", prompt)
+        timeout = int(settings.get("timeout_seconds", 600))
+        self.last_metadata.update(input_chars=len(prompt), timeout_seconds=timeout)
         command = [
             *self.command_prefix(),
             "--ask-for-approval",
@@ -485,9 +501,11 @@ class Codex(CLIAdapter):
                 encoding="utf-8",
                 capture_output=True,
                 cwd=staging,
-                timeout=int(settings.get("timeout_seconds", 600)),
+                timeout=timeout,
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except subprocess.TimeoutExpired as exc:
+            raise self.timeout_failure(role, staging, exc) from exc
+        except OSError as exc:
             raise VaultError(f"Codex {role} execution failed: {exc}") from exc
         atomic(staging / "stderr.txt", process.stderr)
         for line in getattr(process, "stdout", "").splitlines():

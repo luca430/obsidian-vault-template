@@ -123,7 +123,13 @@ def provider_choices(config):
 def validate_changed_profiles(previous, proposed, providers):
     for role in ROLES:
         provider, settings = proposed.runtime(role)
-        if previous.runtime(role) == (provider, settings):
+        old_provider, old_settings = previous.runtime(role)
+        if provider == old_provider and all(
+            old_settings.get(key) == settings.get(key)
+            for key in (old_settings.keys() | settings.keys()) - {"timeout_seconds"}
+        ):
+            # Timeout is a local process limit. A failed login check should not
+            # prevent changing it for the existing provider and model.
             continue
         if not providers[provider]["authenticated"]:
             raise VaultError(

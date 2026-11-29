@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Element, Modal, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import Plugin, { COMMANDS, ResearchView, ResearchSettingTab } from '../src/main';
-import { AgentSettingsEditor, AgentSettingsModal } from '../src/agent-settings';
+import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal } from '../src/agent-settings';
 import { ACTION_ARGS, Runner, capture, prepare, Spawn } from '../src/execution';
 import { ProjectSettingsModal } from '../src/project-settings';
 import { OutputParser, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
@@ -685,6 +685,37 @@ test('agent settings editor stages dependent provider/model/intensity overrides 
   assert.equal(captured!.plan_token, 'a'.repeat(64));
   assert.ok(!('consolidation' in (captured!.agents as object)));
   plugin.onunload();
+});
+
+test('timeout recovery opens the failed agent and confirms the persisted timeout without syncing', async () => {
+  const plugin = new Plugin();
+  const snapshot = plugin.runner.snapshot;
+  statusDetails(snapshot, { last_report: { inference_metadata: [
+    { error_type: 'inference_timeout', role: 'manuscript' },
+    { error_type: 'inference_timeout', role: 'manuscript' },
+    { error_type: 'inference_timeout', role: 'literature', evaluation_only: true },
+  ] } });
+  assert.deepEqual(snapshot.timeoutAgents, ['manuscript']);
+  const view = new ResearchView(new WorkspaceLeaf(), plugin);
+  const calls: string[] = [];
+  const report = { ...pickerReport(), agents: { manuscript: { reasoning_effort: 'high' }, linking: 'claude' },
+    resolved_agents: { manuscript: { provider: 'codex', timeout_seconds: 600 } } };
+  plugin.execute = async action => { calls.push(action); snapshot.status = 'completed'; return report; };
+  plugin.saveAgentConfiguration = async request => {
+    calls.push('saveAgentSettings');
+    assert.deepEqual(request.agents, { manuscript: { reasoning_effort: 'high', timeout_seconds: 1800 }, linking: 'claude' });
+    return { ...report, resolved_agents: { manuscript: { provider: 'codex', timeout_seconds: 1800 } } };
+  };
+  view.render();
+  await tree(view.contentEl).find(node => node.text === 'Adjust manuscript timeout')!.events.get('click')!();
+  const modal = Modal.opened.at(-1);
+  assert.ok(modal instanceof AgentTimeoutModal);
+  const root = modal.contentEl;
+  assert.equal(field(root, 'Timeout in seconds').value, '600');
+  choose(root, 'Timeout in seconds', '1800');
+  await tree(root).find(node => node.text === 'Save timeout')!.events.get('click')!();
+  assert.deepEqual(calls, ['agentSettings', 'saveAgentSettings']);
+  assert.ok(Notice.messages.at(-1)?.includes('1800 seconds'));
 });
 
 test('provider switch updates model list and never transfers the previous model or effort', async () => {

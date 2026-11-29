@@ -1,4 +1,6 @@
+import hashlib
 import json
+import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
@@ -156,6 +158,38 @@ def test_cancellation_terminates_waiting_runtime(tmp_path):
             [sys.executable, "-c", program, str(marker)], capture_output=True, text=True, timeout=60
         )
     assert not marker.exists()
+
+
+def test_cancellable_runtime_timeout_keeps_partial_output(tmp_path):
+    program = (
+        "import sys, time; print('progress', flush=True); "
+        "print('diagnostic', file=sys.stderr, flush=True); time.sleep(30)"
+    )
+    with pytest.raises(subprocess.TimeoutExpired) as failure, cancellation(tmp_path / "cancel"):
+        run_process([sys.executable, "-c", program], capture_output=True, text=True, timeout=2)
+    assert failure.value.stdout.strip() == "progress"
+    assert failure.value.stderr.strip() == "diagnostic"
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_cancellable_runtime_delivers_large_input_after_first_poll(tmp_path, binary):
+    text = "exact input λ\r\n" * 160_000
+    payload = text.encode("utf-8")
+    program = (
+        "import hashlib, sys, time; time.sleep(0.75); "
+        "print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())"
+    )
+    with cancellation(tmp_path / "cancel"):
+        result = run_process(
+            [sys.executable, "-c", program],
+            input=payload if binary else text,
+            capture_output=True,
+            timeout=5,
+            **({} if binary else {"text": True, "encoding": "utf-8"}),
+        )
+    output = result.stdout.decode("ascii") if binary else result.stdout
+    assert result.returncode == 0
+    assert output.strip() == hashlib.sha256(payload).hexdigest()
 
 
 def test_new_paper_and_one_personal_edit_only_reason_about_changed_notes(vault):

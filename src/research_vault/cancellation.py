@@ -3,6 +3,7 @@
 import os
 import signal
 import subprocess
+import tempfile
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -38,29 +39,43 @@ def run_process(command, **kwargs):
         return subprocess.run(command, **kwargs)
     check_cancelled()
     timeout = kwargs.pop("timeout", None)
-    input_text = kwargs.pop("input", None)
+    input_data = kwargs.pop("input", None)
     capture = kwargs.pop("capture_output", False)
     if capture:
         kwargs.update(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if input_text is not None:
-        kwargs["stdin"] = subprocess.PIPE
     started = time.monotonic()
     if os.name != "nt":
         kwargs["start_new_session"] = True
-    process = subprocess.Popen(command, **kwargs)
+    if input_data is None:
+        process = subprocess.Popen(command, **kwargs)
+    else:
+        # A timed communicate(input=...) can leave a pipe only partly written.
+        # Later polls may never resume those writes. Give the child a complete,
+        # seekable stdin stream and poll only its stdout and stderr pipes.
+        text_input = isinstance(input_data, str)
+        options = (
+            {"encoding": kwargs.get("encoding"), "errors": kwargs.get("errors"), "newline": ""}
+            if text_input
+            else {}
+        )
+        with tempfile.TemporaryFile(mode="w+" if text_input else "w+b", **options) as stdin:
+            stdin.write(input_data)
+            stdin.seek(0)
+            kwargs["stdin"] = stdin
+            process = subprocess.Popen(command, **kwargs)
+    expired = None
+    partial = None
     try:
-        first = True
         while True:
             check_cancelled()
             if timeout is not None and time.monotonic() - started >= timeout:
-                raise subprocess.TimeoutExpired(command, timeout)
+                expired = subprocess.TimeoutExpired(command, timeout)
+                raise expired
             try:
-                stdout, stderr = process.communicate(
-                    input=input_text if first else None, timeout=0.25
-                )
+                stdout, stderr = process.communicate(timeout=0.25)
                 return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
-            except subprocess.TimeoutExpired:
-                first = False
+            except subprocess.TimeoutExpired as exc:
+                partial = exc
     finally:
         if process.poll() is None:
             if os.name == "nt":
@@ -86,7 +101,7 @@ def run_process(command, **kwargs):
                 except ProcessLookupError:
                     pass
             try:
-                process.communicate(timeout=2)
+                stdout, stderr = process.communicate(timeout=2)
             except subprocess.TimeoutExpired:
                 if os.name != "nt":
                     try:
@@ -95,4 +110,17 @@ def run_process(command, **kwargs):
                         pass
                 else:
                     process.kill()
-                process.communicate()
+                stdout, stderr = process.communicate()
+            if expired is not None:
+                expired.output = stdout
+                expired.stderr = stderr
+        elif expired is not None:
+            try:
+                expired.output, expired.stderr = process.communicate(timeout=0.25)
+            except subprocess.TimeoutExpired as exc:
+                expired.output = (
+                    exc.output if exc.output is not None else getattr(partial, "output", None)
+                )
+                expired.stderr = (
+                    exc.stderr if exc.stderr is not None else getattr(partial, "stderr", None)
+                )

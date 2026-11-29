@@ -9,6 +9,7 @@ from research_vault.inference_errors import (
     AllowanceExhausted,
     AuthenticationError,
     ContextExhausted,
+    InferenceTimeout,
     InvalidModel,
     InvalidOutput,
     OperationDeferred,
@@ -39,6 +40,7 @@ def test_allowance_mid_sync_resumes_first_unfinished_without_repeating_success(v
     first = pipeline.sync()
     assert first["status"] == "incomplete_resumable"
     assert first["provider_interruptions"] == {"codex": "codex: usage allowance exhausted"}
+    assert "allowance to reset" in first["resume_instructions"]
     assert pipeline.state()["papers"]["PAPER001"]["status"] == "successful"
     assert pipeline.state()["papers"]["PAPER002"]["status"] == "deferred"
     assert pipeline.state()["papers"]["PAPER003"]["status"] == "deferred"
@@ -417,6 +419,28 @@ def test_agent_retry_policy_controls_document_retries(vault):
     assert sum(role == "literature" for role, _ in agent.calls) == 4
     pipeline.sync()
     assert sum(role == "literature" for role, _ in agent.calls) == 4
+
+
+def test_timeout_guidance_does_not_defer_provider_or_repeat_success(vault):
+    _, _, _, agent, pipeline = vault
+    add_paper(vault, "PAPER001")
+    add_paper(vault, "PAPER002")
+
+    def time_out(role, payload):
+        if role == "literature" and payload.get("item_key") == "PAPER001":
+            raise InferenceTimeout("Codex literature request timed out")
+
+    agent.callback = time_out
+    report = pipeline.sync()
+    assert not report["complete"]
+    assert report["provider_interruptions"] == {}
+    assert "Adjust timeout" in report["resume_instructions"]
+    assert "allowance" not in report["resume_instructions"]
+    assert any(op.get("error_type") == "inference_timeout" for op in report["inference_metadata"])
+    assert pipeline.state()["papers"]["PAPER002"]["status"] == "successful"
+    agent.callback = None
+    assert pipeline.sync()["complete"]
+    assert sum(p.get("item_key") == "PAPER002" for _, p in agent.calls) == 1
 
 
 def test_corrected_profile_resumes_failed_task_without_full(vault):

@@ -94,6 +94,7 @@ export interface Snapshot {
   agentUsage?: RecordValue;
   taskCounts?: RecordValue;
   resumeInstructions?: string;
+  timeoutAgents?: string[];
   backgroundStatus?: string;
   processed?: number;
   remaining?: number;
@@ -120,6 +121,8 @@ export function statusDetails(snapshot: Snapshot, value: RecordValue): void {
   if (isRecord(value.usage_by_agent)) snapshot.agentUsage = value.usage_by_agent;
   if (isRecord(value.task_status)) snapshot.taskCounts = value.task_status;
   snapshot.resumeInstructions = typeof value.resume_instructions === 'string' ? value.resume_instructions : undefined;
+  if (isRecord(value.last_report)) updateTimeoutAgents(snapshot, value.last_report);
+  else updateTimeoutAgents(snapshot, value);
   if (typeof value.status === 'string') snapshot.syncStatus = value.status;
   if (isRecord(value.pending)) snapshot.pending = value.pending;
   if ('last_success' in value) snapshot.lastSuccess = typeof value.last_success === 'string' ? value.last_success : undefined;
@@ -130,4 +133,11 @@ export function statusDetails(snapshot: Snapshot, value: RecordValue): void {
   if (isRecord(value.last_report) && typeof value.last_report.cache_hits === 'number') {
     snapshot.cacheHits = value.last_report.cache_hits;
   }
+}
+
+export function updateTimeoutAgents(snapshot: Snapshot, report: RecordValue): void {
+  if (!Array.isArray(report.inference_metadata)) return;
+  snapshot.timeoutAgents = [...new Set(report.inference_metadata.filter(isRecord)
+    .filter(row => row.error_type === 'inference_timeout' && !row.evaluation_only && !row.cached)
+    .map(row => row.role).filter((role): role is string => typeof role === 'string'))];
 }

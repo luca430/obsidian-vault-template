@@ -17,7 +17,7 @@ from .agents import (
 from .cancellation import check_cancelled
 from .config import ROLES, Config
 from .identities import literature_path
-from .inference_errors import AllowanceExhausted, OperationDeferred, RateLimited
+from .inference_errors import AllowanceExhausted, InferenceTimeout, OperationDeferred, RateLimited
 from .notes import bibliography, diagnostics, impact, read_notes, summary_content, update_note
 from .operations import OperationStore
 from .paths import environment
@@ -1335,6 +1335,28 @@ class Pipeline:
             or outstanding
         )
         state["warnings"] = warnings
+        resume = None
+        if not complete:
+            steps = []
+            if AllowanceExhausted.code in processor.blocked_errors.values():
+                steps.append("Wait for the provider allowance to reset.")
+            if RateLimited.code in processor.blocked_errors.values():
+                steps.append("Wait until the rate-limited request is eligible again.")
+            if any(
+                row.get("error_type") == InferenceTimeout.code and not row.get("evaluation_only")
+                for row in processor.operations
+            ):
+                steps.append(
+                    "Use Adjust timeout in the Research Vault sidebar, or lower Reasoning intensity "
+                    "for the affected agent in Agent Settings."
+                )
+            if not steps:
+                steps.append("Resolve the reported problem before retrying.")
+            steps.append(
+                "Run Sync to resume. If attempts are exhausted, use Retry Failed Work "
+                "(sync --retry). Completed tasks are retained."
+            )
+            resume = " ".join(steps)
         if complete:
             state["last_success"] = now()
         self.save(state)
@@ -1361,11 +1383,7 @@ class Pipeline:
                 r for r in processor.tasks.records.values() if r["status"] == "deferred"
             ],
             provider_interruptions=processor.blocked_providers,
-            resume_instructions=(
-                "After the provider allowance resets or the reported problem is fixed, run Sync (or startup synchronization). Completed tasks are retained; --full is not required."
-                if not complete
-                else None
-            ),
+            resume_instructions=resume,
             pending_claim_reviews=counts(self.merged_reviews(state, {}), state["proposals"])[
                 "claim"
             ],

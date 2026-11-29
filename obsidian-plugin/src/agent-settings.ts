@@ -1,7 +1,7 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
-import { RecordValue, isRecord } from './protocol';
+import { RecordValue, isRecord, redact } from './protocol';
 
-const roles = ['literature', 'manuscript', 'concepts', 'linking', 'synthesis', 'maintenance', 'consolidation'];
+export const roles = ['literature', 'manuscript', 'concepts', 'linking', 'synthesis', 'maintenance', 'consolidation'];
 const labels: Record<string, string> = { codex: 'Codex', claude: 'Claude Code' };
 const providerDefault = '__provider_default__';
 type Save = (request: RecordValue) => Promise<RecordValue | boolean | undefined>;
@@ -178,5 +178,49 @@ export class AgentSettingsEditor {
 export class AgentSettingsModal extends Modal {
   constructor(app: App, private report: RecordValue, private save: Save, private refresh?: Refresh) { super(app); }
   onOpen(): void { new AgentSettingsEditor(this.contentEl, this.report, this.save, this.refresh, () => this.close()); }
+  onClose(): void { this.contentEl.empty(); }
+}
+
+function configuredTimeout(report: RecordValue, role: string): number | undefined {
+  const profile = isRecord(report.resolved_agents) ? report.resolved_agents[role] : undefined;
+  return isRecord(profile) ? Number(profile.timeout_seconds ?? 600) : undefined;
+}
+
+export class AgentTimeoutModal extends Modal {
+  constructor(app: App, private role: string, private report: RecordValue, private save: Save) { super(app); }
+  onOpen(): void {
+    const el = this.contentEl;
+    const current = configuredTimeout(this.report, this.role);
+    if (current === undefined || !roles.includes(this.role)) {
+      el.createEl('p', { text: 'Could not read the saved timeout for this agent.' });
+      return;
+    }
+    let input = String(current);
+    el.createEl('h2', { text: `Adjust ${this.role} timeout` });
+    new Setting(el).setName('Timeout in seconds').setDesc(`Current saved timeout is ${current} seconds.`)
+      .addText(control => control.setValue(input).onChange(value => { input = value; }));
+    new Setting(el).addButton(button => button.setButtonText('Save timeout').setCta().onClick(async () => {
+      const value = Number(input);
+      if (!/^\d+$/.test(input.trim()) || !Number.isSafeInteger(value) || value < 1) {
+        new Notice('Enter a positive whole number of seconds.'); return;
+      }
+      button.setDisabled(true);
+      try {
+        const agents = isRecord(this.report.agents) ? this.report.agents : {};
+        const original = agents[this.role] ?? (this.role === 'consolidation' ? agents.linking : undefined);
+        const profile = isRecord(original) ? original : typeof original === 'string' ? { provider: original } : {};
+        const saved = await this.save({
+          plan_token: this.report.plan_token,
+          agents: { ...agents, [this.role]: { ...profile, timeout_seconds: value } },
+        });
+        if (!isRecord(saved) || configuredTimeout(saved, this.role) !== value) {
+          throw new Error('The saved timeout could not be verified. Reopen this dialog to check it.');
+        }
+        new Notice(`${this.role} timeout saved as ${value} seconds. Use Retry Failed Work when ready.`);
+        this.close();
+      } catch (error) { new Notice(redact(String(error)).slice(0, 500)); }
+      finally { button.setDisabled(false); }
+    }));
+  }
   onClose(): void { this.contentEl.empty(); }
 }

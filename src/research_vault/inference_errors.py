@@ -26,6 +26,11 @@ class RateLimited(InferenceError):
     retryable = True
 
 
+class InferenceTimeout(InferenceError):
+    code = "inference_timeout"
+    retryable = True
+
+
 class ContextExhausted(InferenceError):
     code = "context_exhausted"
 

@@ -96,6 +96,11 @@ retry_after_seconds). Authentication, unavailable model/effort, context exhausti
 and invalid/incomplete output remain separate diagnostics. Correct the cause and
 resume; `sync --retry` explicitly overrides exhausted retry ceilings/cooldowns.
 Scientific tasks never silently use a cheaper model on exhaustion.
+An inference timeout records the request limit and any partial transport output
+in private staging. Use the sidebar's **Adjust timeout** button for the failed
+agent to view and save its timeout. You can also change its **Reasoning
+intensity** in Agent Settings. Saving settings does not start a run. Use
+**Retry Failed Work** in the plugin or `sync --retry` when ready.
 
 Startup has a finite new-inference budget (`startup_max_operations`, default 20)
 in addition to its document budget. Deferred graph operations resume on subsequent
