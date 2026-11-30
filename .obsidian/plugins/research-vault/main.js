@@ -1123,8 +1123,14 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
       this.render();
     }
   }
-  render() {
+  /** Rebuild the window; keep the scroll position unless the list itself changes (tab switch). */
+  render(keepScroll = true) {
     const el = this.contentEl;
+    const scroll = keepScroll ? el.scrollTop : 0;
+    this.build(el);
+    el.scrollTop = scroll;
+  }
+  build(el) {
     el.empty();
     this.dropdowns.clear();
     el.createEl("h2", { text: "Reviews" });
@@ -1139,7 +1145,7 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
       const button = bar.createEl("button", { text: label, cls: tab.id === this.tab ? "mod-cta" : "" });
       button.addEventListener("click", () => {
         this.tab = tab.id;
-        this.render();
+        this.render(false);
       });
     });
     const current = TABS.find((tab) => tab.id === this.tab) ?? TABS[0];

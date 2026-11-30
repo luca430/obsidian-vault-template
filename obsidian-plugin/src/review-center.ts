@@ -140,8 +140,15 @@ export class ReviewCenterModal extends Modal {
     if (report) { this.reset(report); this.render(); }
   }
 
-  render(): void {
+  /** Rebuild the window; keep the scroll position unless the list itself changes (tab switch). */
+  render(keepScroll = true): void {
     const el = this.contentEl;
+    const scroll = keepScroll ? el.scrollTop : 0;
+    this.build(el);
+    el.scrollTop = scroll;
+  }
+
+  private build(el: HTMLElement): void {
     el.empty();
     this.dropdowns.clear();
     el.createEl('h2', { text: 'Reviews' });
@@ -154,7 +161,7 @@ export class ReviewCenterModal extends Modal {
       const chosen = this.chosenIn(tab.id);
       const label = `${index + 1}. ${tab.label} (${counts[tab.id]})${chosen ? ` · ${chosen} chosen` : ''}${tab.id === next && counts[tab.id] ? ' · next' : ''}`;
       const button = bar.createEl('button', { text: label, cls: tab.id === this.tab ? 'mod-cta' : '' });
-      button.addEventListener('click', () => { this.tab = tab.id; this.render(); });
+      button.addEventListener('click', () => { this.tab = tab.id; this.render(false); });
     });
     const current = TABS.find(tab => tab.id === this.tab) ?? TABS[0];
     el.createEl('p', { text: current.hint });

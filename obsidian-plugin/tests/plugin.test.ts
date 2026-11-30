@@ -996,6 +996,17 @@ test('choices stay in the window until one Apply runs them all', async () => {
   assert.ok(walk(el).some(e => e.text === 'No choices yet.'));  // Fresh choices after the batch.
 });
 
+test('choosing keeps the scroll position; switching tabs returns to the top', async () => {
+  const { host } = fakeHost(reviewReport);
+  const window = new ReviewCenterModal(new App(), host, reviewReport(), 'revisions'); window.open();
+  const el = window.contentEl;
+  el.scrollTop = 420;
+  pick(el, 0, 'done');
+  assert.equal(el.scrollTop, 420);
+  click(el, '3. Links (1)');
+  assert.equal(el.scrollTop, 0);
+});
+
 test('a drafted rewrite can be changed before it is applied', async () => {
   const drafted = () => {
     const report = reviewReport();
