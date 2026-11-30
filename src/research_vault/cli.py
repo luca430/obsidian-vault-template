@@ -92,6 +92,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     commands.add_parser("status")
     commands.add_parser("doctor")
+    init = commands.add_parser(
+        "init",
+        help="Install missing per-vault files (Home.md, Obsidian settings, config.yaml, "
+        "works.yaml); never overwrites existing files",
+    )
+    init.add_argument("--collection", help="Zotero collection key for a new config.yaml")
+    init.add_argument("--library", help="Zotero library for a new config.yaml (default users/0)")
+    init.add_argument(
+        "--provider", choices=PROVIDERS, help="Default provider for a new config.yaml"
+    )
     args = parser.parse_args(argv)
     if args.command == "apply" and args.ready and args.proposal:
         parser.error("Choose --ready or explicit --proposal IDs")
@@ -121,6 +131,20 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     try:
+        if args.command == "init":
+            from .starter import initialize
+
+            try:
+                result = initialize(
+                    args.vault,
+                    collection=args.collection,
+                    library=args.library,
+                    provider=args.provider,
+                )
+            except ValueError as exc:
+                raise VaultError(str(exc)) from exc
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
         if args.command == "settings":
             from .project_settings import inspect_project, save_project
             from .settings_service import inspect_settings, save_settings

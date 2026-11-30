@@ -55,6 +55,7 @@ from .sources import (
     page_coverage,
     usable_pages,
 )
+from .starter import home_template
 from .storage import (
     VaultError,
     atomic,
@@ -222,7 +223,9 @@ class Pipeline:
 
     def dashboard(self, state: dict, reviews: dict, error: str | None = None) -> str:
         path = inside(self.root, "Home.md")
-        text = path.read_text(encoding="utf-8")
+        # Home.md is per-vault and untracked; a vault without one starts from the
+        # starter copy, and the next commit writes it with the current dashboard.
+        text = path.read_text(encoding="utf-8") if path.exists() else home_template(self.root)
         pending = counts(reviews, state["proposals"])
         lines = [
             f"Last successful synchronization: {state['last_success'] or 'never'}",

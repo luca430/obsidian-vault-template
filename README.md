@@ -43,26 +43,51 @@ installation modes. CI is configured for Linux and Windows. macOS is expected to
 work with the Linux-style commands but has not been integration-tested here.
 Obsidian mobile is unsupported because this workflow executes local programs.
 
-First, click **Use this template → Create a new repository** on GitHub. Choose a
-name for your project and its visibility. Copy that new repository's clone URL.
-Replace `YOUR_ACCOUNT/YOUR_PROJECT` below with it.
+**One vault per project.** Each research project is its own vault folder: a Git
+clone of this repository, plus that project's configuration, notes and state, which
+Git ignores. Keep **one** copy of this repository as the tool (on GitHub or only
+locally). Create vaults from it, and update them from it with `git pull`. Nothing
+in a vault is meant to be pushed, so a GitHub repository per project is unnecessary;
+back up vault folders with your own backup tool (see
+[Git, privacy and template updates](#git-privacy-and-template-updates)).
+
+Create a vault with `scripts/new_project.py`, run by the Python of the system that
+will run the pipeline: Windows Python for a native Windows setup, WSL's Python for
+the WSL setup. The script:
+
+- clones this checkout (committed files only) and points the vault's `origin` at
+  this checkout's remote, so `git pull` in the vault fetches tool updates;
+- installs the per-vault files `Home.md`, Obsidian's settings, `config.yaml` and
+  `works.yaml` (never overwriting existing files);
+- preselects the plugin's execution mode (WSL for a vault on the Windows filesystem
+  created from WSL, native otherwise);
+- creates `.venv` and installs the package.
+
+It refuses an existing non-empty folder. Pass `--collection KEY` to set the Zotero
+collection now, or choose it later in the plugin's **Project Setup**. Pass
+`--provider claude` to make Claude Code the default provider. Run
+`scripts/new_project.py --help` for all options.
+
+Without the script, the same steps are: `git clone` this repository into the vault
+folder, create `.venv`, install with `pip install -e '.[dev]'`, then run
+`scripts/research.py init` with the vault's Python. `init` accepts the same
+`--collection`, `--library` and `--provider` options and is safe to repeat; it
+restores missing per-vault files and keeps existing ones.
 
 ### Linux / bash
 
 ```bash
-git clone https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
-cd YOUR_PROJECT
-python3 -m venv .venv
-.venv/bin/python -m pip install -e '.[dev]'
-cp config.example.yaml config.yaml
-cp works.example.yaml works.yaml
+# Once: get the tool.
+git clone https://github.com/YOUR_ACCOUNT/research-vault-template.git ~/code/research-vault-template
+# Per project:
+python3 ~/code/research-vault-template/scripts/new_project.py ~/Vaults/my-project --collection ABCD1234
+cd ~/Vaults/my-project
 npm install -g @openai/codex
 codex login
 codex login status
 ```
 
-Edit `config.yaml`, replace `REPLACE_ME` with your collection key, and enable the
-Zotero local API as described below. Keep Zotero running. Then:
+Enable the Zotero local API as described below and keep Zotero running. Then:
 
 ```bash
 .venv/bin/python scripts/research.py doctor
@@ -79,18 +104,17 @@ and Codex together. For the split desktop/WSL configuration, use the next sectio
 Install Python with the Python launcher and Node.js LTS first.
 
 ```powershell
-git clone https://github.com/YOUR_ACCOUNT/YOUR_PROJECT.git
-Set-Location YOUR_PROJECT
-py -3 -m venv .venv
-& .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-Copy-Item config.example.yaml config.yaml
-Copy-Item works.example.yaml works.yaml
+# Once: get the tool.
+git clone https://github.com/YOUR_ACCOUNT/research-vault-template.git $HOME\code\research-vault-template
+# Per project:
+py -3 $HOME\code\research-vault-template\scripts\new_project.py $HOME\Obsidian\Vaults\my-project --collection ABCD1234
+Set-Location $HOME\Obsidian\Vaults\my-project
 npm.cmd install -g @openai/codex
 codex.cmd login
 codex.cmd login status
 ```
 
-After editing `config.yaml` and enabling Zotero's API:
+After enabling Zotero's API:
 
 ```powershell
 & .\.venv\Scripts\python.exe scripts\research.py doctor
@@ -114,14 +138,20 @@ Node/Codex**, and one vault on the Windows filesystem (visible inside WSL under
 Linux virtual environment. Choose a WSL distribution and use it consistently.
 
 1. Install/update WSL2 using [Microsoft's WSL installation guide](https://learn.microsoft.com/windows/wsl/install).
-   Keep Obsidian and Zotero installed on Windows. Clone your new project with Git
-   inside WSL into a Windows directory; open that same directory as a Windows
-   Obsidian vault. Use `wslpath -u 'YOUR_WINDOWS_VAULT_DIRECTORY'` to find its Linux
-   path, then `cd` there. This setup intentionally keeps the vault on Windows for
-   the desktop apps; filesystem operations can be slower than Linux-local storage.
-2. Inside that directory in WSL, run the Linux quick-start commands from
-   `python3 -m venv .venv` onward. Install Linux Node/Codex, then run `codex login`
-   **inside that distribution**. A Windows Codex login or npm shim is insufficient.
+   Keep Obsidian and Zotero installed on Windows. Inside WSL, keep the tool checkout
+   (for example under `~/code`) and create each vault on the Windows filesystem,
+   giving the Windows path directly; the script translates it with `wslpath`:
+
+   ```bash
+   python3 ~/code/research-vault-template/scripts/new_project.py 'C:\Users\YOU\Obsidian\Vaults\my-project'
+   cd /mnt/c/Users/YOU/Obsidian/Vaults/my-project
+   ```
+
+   Open that same folder as a Windows Obsidian vault. The plugin is preset to WSL
+   mode with this distribution. This setup intentionally keeps the vault on Windows
+   for the desktop apps; filesystem operations can be slower than Linux-local storage.
+2. The script already created the Linux `.venv`. Install Linux Node/Codex, then run
+   `codex login` **inside that distribution**. A Windows Codex login or npm shim is insufficient.
    Check `command -v python3`, `command -v node` and `command -v codex`; Node/Codex
    must be Linux executables. The adapter rejects Windows `.exe`/`.cmd`/`.bat`
    Codex launchers in WSL and stages Codex in a Linux-visible vault directory.
@@ -150,8 +180,8 @@ Linux virtual environment. Choose a WSL distribution and use it consistently.
    Set `zotero.base_url: http://127.0.0.1:23119/api/` if localhost resolves to an
    unsuitable address. Connection refusal/403 remains blocking: check mirrored
    mode, Windows Zotero's API setting and firewall policy. No API key is needed.
-5. Enable the bundled **Research Vault** plugin and select **WSL** under its
-   settings, as described below. Use the distribution where you installed Python
+5. Enable the bundled **Research Vault** plugin; its settings already select
+   **WSL** (check them as described below). Use the distribution where you installed Python
    and the agent CLIs. Run **Research: Doctor** from Obsidian before enabling
    optional startup synchronization.
 
@@ -432,13 +462,13 @@ pick another model for that agent in the plugin.
 ## Open the empty vault
 
 In a fresh Obsidian installation choose **Open folder as vault**, then select the
-cloned repository folder itself. Open `Home.md`. It is the dashboard and daily
+vault folder created by `scripts/new_project.py`. Open `Home.md`. It is the dashboard and daily
 workflow guide. The research folders start empty; no example papers or scientific
 conclusions are installed. You can begin writing Markdown in `My Notes/` before
 configuring automation.
 
-The `.obsidian` directory contains portable core settings and the bundled Research
-Vault plugin. No community plugin is enabled automatically. Obsidian's automatic link rewriting is
+The `.obsidian` directory contains portable core settings (installed from
+`.vault-defaults/obsidian/`) and the bundled Research Vault plugin. No community plugin is enabled automatically. Obsidian's automatic link rewriting is
 turned off so deleting a generated note cannot silently change personal notes.
 Keep that setting off when using the pipeline's removal workflow.
 
@@ -446,7 +476,8 @@ Keep that setting off when using the pipeline's removal workflow.
 
 ```text
 research-vault-template/
-├── Home.md                   Dashboard; separate generated and editable areas
+├── Home.md                   Dashboard; generated and editable areas (per vault, untracked)
+├── .vault-defaults/          Starter Home.md and Obsidian settings for new vaults
 ├── AGENTS.md                 Common scientific integrity and permission rules
 ├── config.example.yaml       Copy to ignored config.yaml
 ├── works.example.yaml        Copy to ignored works.yaml
@@ -1009,8 +1040,8 @@ To deploy a plugin update into an existing vault such as **vault-thermothing**:
 Local plugin `data.json`, development dependencies, dist output and generated
 research remain ignored. The three bundled distribution files are explicitly
 included by `.gitignore` and the Python source-distribution manifest. GitHub's
-**Use this template** therefore carries a ready-to-enable plugin to each new
-independent project without user-specific settings.
+Every vault cloned from this repository therefore carries a ready-to-enable plugin
+without user-specific settings.
 
 ## Scientific graph and node colors
 
@@ -1026,7 +1057,7 @@ delete notes, establish scientific equivalence or create any relationships.
 Use Obsidian's core **Graph view: Open graph view** command. Open its settings
 (cog icon) to customize **Filters** and **Groups**. In an existing vault, configure
 the following through that UI, or back up its `.obsidian/graph.json` and copy the
-template preset while Obsidian is closed. Copying the preset replaces existing
+preset `.vault-defaults/obsidian/graph.json` to `.obsidian/graph.json` while Obsidian is closed. Copying the preset replaces existing
 graph preferences; other Obsidian settings and notes do not need replacement.
 To preserve custom graph layout/physics settings, change only the filters and
 groups in the UI. In **Filters → Search files**, enter:
@@ -1433,6 +1464,7 @@ The wrapper script selects its own vault directory, even when called from elsewh
 | `apply` | Deterministically apply validated user decisions |
 | `status` | Report counts, last success, warnings and pending transaction status |
 | `doctor` | Check config, packages, Zotero snapshot, native PDF page coverage, OCR availability, source authorization and both LLM runtimes' versions/login/flags |
+| `init [--collection KEY] [--library LIB] [--provider P]` | Install missing per-vault files (`Home.md`, Obsidian settings, `config.yaml`, `works.yaml`, plugin execution mode); never overwrites |
 
 `Home.md` shows last successful synchronization, processed/active papers, pending
 links/removals/revisions, warnings and errors. Edit only below the generated status
@@ -1475,19 +1507,42 @@ the cause. The next normal mutation recovers an interrupted file transaction fir
 
 ## Git, privacy and template updates
 
-Reusable code, agent instructions, templates, examples and portable Obsidian settings
-are versioned. Actual `config.yaml`, `works.yaml`, `.pipeline`, research notes,
-review queues, source PDFs/TeX/BibTeX and local plugin settings are ignored by default.
-Each new template project initializes with no state or scientific content. Do not
-copy another project's `.pipeline` directory into a new project.
+Reusable code, agent instructions, templates, examples and starter vault files
+are versioned. Everything that differs per vault is ignored: `config.yaml`,
+`works.yaml`, `.pipeline`, research notes, review queues, source PDFs/TeX/BibTeX,
+`Home.md`, Obsidian's settings and local plugin settings. Starter copies of `Home.md`
+and the Obsidian settings live in `.vault-defaults/`. A vault's tracked files
+therefore stay exactly as cloned, which keeps paper deletions (they need a clean
+tracked tree) and `git pull` working. Each new vault starts with no state or
+scientific content. Do not copy another project's `.pipeline` directory into a new
+project.
 
-A GitHub template copy does not automatically receive future template updates.
-Before updating, stop running pipeline commands, back up the entire vault including
-ignored files and local state, and commit your tracked changes. Add the template
-repository as a read-only upstream remote and inspect a diff on an update branch.
-Selectively merge/cherry-pick code, tests, agent rules and documentation; preserve
-local configuration, state, research folders, Home's user section and review history.
-Run the synthetic tests, doctor and a dry run before normal sync. Relevant instruction/algorithm changes invalidate their own stage contracts; changed
+**Updating a vault.** A vault created by `scripts/new_project.py` is a clone whose
+`origin` is the tool repository. To update: stop running pipeline commands, back up
+the entire vault including ignored files and local state, then run `git pull` in the
+vault. Reinstall the package (`python -m pip install -e '.[dev]'` with the vault's
+Python), run `scripts/research.py init` to add any new starter files, then run the
+synthetic tests, doctor and a dry run before a normal sync. If you changed tracked
+files in a vault, commit them first and resolve any merge conflict.
+
+**Vaults created before `.vault-defaults/` existed** still track `Home.md` and
+Obsidian's settings. In a clone of this repository, stop tracking them before the
+first pull so Git keeps your copies:
+
+```bash
+git rm --cached Home.md .obsidian/app.json .obsidian/core-plugins.json .obsidian/graph.json
+git commit -m "Stop tracking per-vault files"
+git pull
+```
+
+A vault made with GitHub's **Use this template** has unrelated history and cannot
+simply pull. Either create a new vault with `scripts/new_project.py` and move the
+ignored per-vault files across (`config.yaml`, `works.yaml`, `.pipeline/`,
+`Home.md`, `.obsidian/`, the research folders and `Reviews/`), or add the tool
+repository as a read-only upstream remote and merge selectively: code, tests, agent
+rules and documentation, preserving local configuration, state, research folders,
+Home's user section and review history. Run the synthetic tests, doctor and a dry
+run before normal sync. Relevant instruction/algorithm changes invalidate their own stage contracts; changed
 downstream scientific inputs are reconsidered.
 State-schema changes must have an explicit migration; incompatible schemas fail.
 Avoid a blind reset, copying an upstream Home.md over your dashboard or force-adding
@@ -1553,9 +1608,10 @@ git push -u origin main
 If the checkout already has a Git repository/remote, inspect `git status` and
 `git remote -v` and reuse it instead of adding a duplicate origin. Review the staged
 files to ensure there are no actual sources, local settings, caches or credentials.
-In GitHub **Settings → General**, enable **Template repository**. A new project can
-then choose **Use this template**, clone its own repository and follow the quick
-start. GitHub hosting is optional for local pipeline use.
+Create project vaults from a checkout of this repository with
+`scripts/new_project.py` (see the quick start); each vault pulls updates from this
+repository. GitHub's **Template repository** setting is not needed for that.
+GitHub hosting is optional for local pipeline use.
 
 ## Validation and current limits
 

@@ -298,8 +298,9 @@ collection, manuscript or personal research note was added to this template.
 - A clean Git repository plus verified local ZIP is required for deletion. Backups
   are local, ignored by Git and need an independent backup strategy. Local OS locks
   do not coordinate multiple computers or cloud-synchronized replicas.
-- The wheel contains the Python implementation; use the complete GitHub template
-  (or source distribution) for vault folders, scripts, saved roles and configuration.
+- The wheel contains the Python implementation; create vaults from a complete
+  checkout with `scripts/new_project.py` (or a source distribution plus
+  `scripts/research.py init`) for vault folders, scripts, saved roles and configuration.
 
 ## Additional live execution checks
 

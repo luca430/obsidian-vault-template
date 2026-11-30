@@ -1,0 +1,129 @@
+"""Per-vault starter files, `init`, and the new-project script."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import REPO
+
+from research_vault.cli import main
+from research_vault.config import Config
+from research_vault.starter import STARTER_FILES, home_template, initialize
+
+GIT = ["git", "-c", "user.name=Synthetic", "-c", "user.email=synthetic@example.invalid"]
+
+
+def starter_vault(root: Path) -> Path:
+    """The tracked files a fresh clone contains that setup needs."""
+    root.mkdir(parents=True)
+    for name in ("config.example.yaml", "works.example.yaml", ".gitignore"):
+        shutil.copy(REPO / name, root / name)
+    shutil.copytree(REPO / ".vault-defaults", root / ".vault-defaults")
+    plugin = root / ".obsidian/plugins/research-vault"
+    plugin.mkdir(parents=True)
+    shutil.copy(REPO / ".obsidian/plugins/research-vault/manifest.json", plugin)
+    return root
+
+
+def test_starter_files_are_shipped_and_not_tracked_in_place():
+    for target, source in STARTER_FILES.items():
+        assert (REPO / ".vault-defaults" / source).is_file()
+    ignored = subprocess.run(
+        ["git", "check-ignore", *STARTER_FILES], cwd=REPO, capture_output=True, text=True
+    )
+    if ignored.returncode == 128:
+        pytest.skip("not a Git checkout")
+    assert set(ignored.stdout.split()) == set(STARTER_FILES)
+
+
+def test_dashboard_starts_from_the_starter_home_when_missing(vault):
+    root, _, _, _, pipeline = vault
+    (root / "Home.md").unlink()
+    shutil.copytree(REPO / ".vault-defaults", root / ".vault-defaults")
+    pipeline.sync()
+    home = (root / "Home.md").read_text(encoding="utf-8")
+    assert "Processed papers: 0" in home and "## Daily workflow" in home
+    (root / "Home.md").unlink()
+    shutil.rmtree(root / ".vault-defaults")
+    assert "<!-- dashboard:start -->" in home_template(root)
+    pipeline.sync()
+    assert "Processed papers: 0" in (root / "Home.md").read_text(encoding="utf-8")
+
+
+def test_init_installs_missing_files_and_never_overwrites(tmp_path):
+    root = starter_vault(tmp_path / "vault")
+    result = initialize(root, collection="ABCD1234", library="groups/42", provider="claude")
+    assert set(result["created"]) == {
+        *STARTER_FILES,
+        "config.yaml",
+        "works.yaml",
+        ".obsidian/plugins/research-vault/data.json",
+    }
+    assert result["collection_configured"] and result["plugin_mode"] == "native"
+    config = Config.load(root)
+    assert config.zotero["collection_key"] == "ABCD1234"
+    assert config.zotero["library"] == "groups/42"
+    assert config.runtime("linking")[0] == "claude"
+    plugin = json.loads((root / ".obsidian/plugins/research-vault/data.json").read_text())
+    assert plugin == {"mode": "native"}
+    (root / "Home.md").write_text("My own dashboard notes", encoding="utf-8")
+    again = initialize(root, collection="ZZZZ9999")
+    assert again["created"] == []
+    assert (root / "Home.md").read_text(encoding="utf-8") == "My own dashboard notes"
+    assert Config.load(root).zotero["collection_key"] == "ABCD1234"
+    for bad in ({"collection": "short"}, {"library": "nobody"}, {"provider": "other"}):
+        with pytest.raises(ValueError):
+            initialize(root, **bad)
+
+
+def test_init_without_a_collection_leaves_setup_to_the_plugin(tmp_path, capsys):
+    root = starter_vault(tmp_path / "vault")
+    assert main(["--vault", str(root), "init"]) == 0
+    assert json.loads(capsys.readouterr().out)["collection_configured"] is False
+    assert main(["--vault", str(root), "status"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "needs_setup"
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="Git is required")
+def test_new_project_clones_points_origin_upstream_and_keeps_git_clean(tmp_path):
+    source = starter_vault(tmp_path / "template")
+    shutil.copytree(REPO / "scripts", source / "scripts")
+    shutil.copytree(REPO / "src", source / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    subprocess.run([*GIT, "init", "-q"], cwd=source, check=True)
+    subprocess.run([*GIT, "add", "-A"], cwd=source, check=True)
+    subprocess.run([*GIT, "commit", "-q", "-m", "template"], cwd=source, check=True)
+    upstream = "https://example.invalid/research-vault.git"
+    subprocess.run([*GIT, "remote", "add", "origin", upstream], cwd=source, check=True)
+    target = tmp_path / "Vaults" / "my project"
+    command = [
+        sys.executable,
+        str(source / "scripts/new_project.py"),
+        str(target),
+        "--skip-install",
+        "--collection",
+        "ABCD1234",
+    ]
+    done = subprocess.run(command, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert "Next steps" in done.stdout
+    remote = subprocess.run(
+        ["git", "remote", "get-url", "origin"], cwd=target, capture_output=True, text=True
+    )
+    assert remote.stdout.strip() == upstream
+    assert (target / "Home.md").exists() and (target / ".obsidian/graph.json").exists()
+    assert Config.load(target).zotero["collection_key"] == "ABCD1234"
+    # Paper deletions need a clean tracked tree: setup must not dirty it.
+    dirty = subprocess.run(
+        ["git", "status", "--porcelain", "--untracked-files=no"],
+        cwd=target,
+        capture_output=True,
+        text=True,
+    )
+    assert dirty.stdout == ""
+    again = subprocess.run(command, capture_output=True, text=True)
+    assert again.returncode != 0 and "not an empty folder" in again.stderr

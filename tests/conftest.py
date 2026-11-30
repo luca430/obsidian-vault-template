@@ -121,8 +121,8 @@ class FakeAgent:
 def vault(tmp_path):
     root = tmp_path / "vault"
     root.mkdir()
-    for name in ["AGENTS.md", "Home.md"]:
-        shutil.copy(REPO / name, root / name)
+    shutil.copy(REPO / "AGENTS.md", root / "AGENTS.md")
+    shutil.copy(REPO / ".vault-defaults/Home.md", root / "Home.md")
     shutil.copytree(REPO / "agents", root / "agents")
     for folder in [
         "Literature",

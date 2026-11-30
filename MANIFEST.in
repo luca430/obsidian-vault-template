@@ -1,10 +1,11 @@
-include README.md LICENSE AGENTS.md Home.md config.example.yaml works.example.yaml .gitignore
+include README.md LICENSE AGENTS.md config.example.yaml works.example.yaml .gitignore
 recursive-include agents *.md
 recursive-include Templates *.md
 recursive-include scripts *.py
 recursive-include tests *.py
 recursive-include docs *.md
-include .obsidian/app.json .obsidian/core-plugins.json .obsidian/graph.json
+include .vault-defaults/Home.md
+recursive-include .vault-defaults/obsidian *.json
 include .obsidian/plugins/research-vault/manifest.json
 include .obsidian/plugins/research-vault/main.js .obsidian/plugins/research-vault/styles.css
 include obsidian-plugin/package.json obsidian-plugin/package-lock.json

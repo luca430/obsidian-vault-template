@@ -27,10 +27,10 @@ Reviews/Revisions/*
 !Reviews/Revisions/.gitkeep
 Reviews/Concepts/*
 !Reviews/Concepts/.gitkeep
+# Per-vault files the pipeline or Obsidian rewrite; pristine copies live in
+# .vault-defaults/ and are installed where missing (scripts/research.py init).
+/Home.md
 .obsidian/*
-!.obsidian/app.json
-!.obsidian/core-plugins.json
-!.obsidian/graph.json
 !.obsidian/plugins/
 .obsidian/plugins/*
 !.obsidian/plugins/research-vault/

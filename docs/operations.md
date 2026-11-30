@@ -358,8 +358,9 @@ managed-section renderer in notes.py. Keep marker contracts backward compatible
 or provide a state/note migration. The current state schema is 1.
 
 The installed Python package is not a standalone vault initializer: scripts and
-agent rules must remain in the cloned vault. Use GitHub's template feature for a
-new project, not an arbitrary empty working directory with only the wheel installed.
+agent rules must remain in the cloned vault. Create a new project with
+`scripts/new_project.py` (a Git clone plus `scripts/research.py init`), not an
+arbitrary empty working directory with only the wheel installed.
 
 ## State and cache migration
 
