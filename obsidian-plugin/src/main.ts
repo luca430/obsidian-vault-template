@@ -14,7 +14,7 @@ import { ResearchSettings, defaultPython, loadSettings } from './settings';
 export const VIEW_TYPE = 'research-vault-sidebar';
 export const COMMANDS = [
   ['sync', 'Research: Sync'], ['full', 'Research: Full Sync'],
-  ['sync-options', 'Research: Sync Options'], ['resume', 'Research: Resume Sync'],
+  ['sync-options', 'Research: Sync Options'],
   ['dry', 'Research: Dry Run'], ['apply', 'Research: Apply Reviews'],
   ['interrupt', 'Research: Interrupt Sync'],
   ['status', 'Research: Status'], ['doctor', 'Research: Doctor'],
@@ -241,7 +241,6 @@ export class ResearchView extends ItemView {
     };
     const controls = group('Synchronization');
     button(controls, 'Sync', () => this.plugin.request('sync'));
-    button(controls, 'Resume Sync', () => this.plugin.request('sync'));
     button(controls, 'Dry Run Sync', () => this.plugin.request('dry'));
     button(controls, 'Retry Failed Work', () => this.plugin.runSync({ mode: 'sync', retry: true, dryRun: false, background: false, provider: '' }));
     for (const role of state.timeoutAgents ?? []) {
@@ -251,6 +250,7 @@ export class ResearchView extends ItemView {
     const stop = controls.createEl('button', { text: 'Interrupt Sync' });
     stop.disabled = !this.plugin.runner.canInterrupt;
     stop.addEventListener('click', () => { void this.interrupt(); });
+    el.createEl('p', { text: 'Sync reuses completed work and resumes eligible unfinished tasks.' });
     const reviews = group('Reviews');
     button(reviews, 'Apply Reviews', () => this.plugin.request('apply'));
     button(reviews, 'Open Review Queue', () => { void this.plugin.openReviews(); }, false);
@@ -293,7 +293,6 @@ export default class ResearchVaultPlugin extends Plugin {
         else if (id === 'agent-settings') void this.openAgentSettings();
         else if (id === 'project-settings') void this.openProjectSettings();
         else if (id === 'sync-options') this.openSyncOptions();
-        else if (id === 'resume') this.request('sync');
         else if (id === 'review-readiness') void this.previewReviews();
         else if (id === 'interrupt') void this.runner.interrupt().catch(error => new Notice(`Cannot interrupt synchronization: ${redact(String(error))}`));
         else this.request(id);

@@ -716,8 +716,7 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 
 | Command | Python operation |
 | --- | --- |
-| Research: Sync | `sync`, incremental |
-| Research: Resume Sync | The same incremental `sync`; continues eligible work using saved progress |
+| Research: Sync | Incremental `sync`; reuses completed work and resumes eligible unfinished tasks |
 | Research: Sync Options | Choose incremental, full or bounded startup mode, dry run, retry, background, and a provider override |
 | Research: Full Sync | `sync --full`, after a warning and confirmation |
 | Research: Dry Run | `sync --dry-run`, inspect changes without authentication, inference or research writes |
