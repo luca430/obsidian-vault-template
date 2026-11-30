@@ -36,6 +36,10 @@ def mock_runtimes(vault, monkeypatch, transform=None, missing=(), unauthenticate
         calls.append((provider, command, kwargs))
         if "--version" in command:
             return subprocess.CompletedProcess(command, 0, provider + "-cli synthetic-1", "")
+        if ClaudeCode.probe_option in command:
+            # By default the parser rejects a flag that --help does not list.
+            unknown = f"error: unknown option '{command[1]}'"
+            return subprocess.CompletedProcess(command, 1, "", unknown)
         if "--help" in command:
             adapter = Codex if provider == "codex" else ClaudeCode
             return subprocess.CompletedProcess(command, 0, " ".join(adapter.required_flags), "")
@@ -413,6 +417,32 @@ def test_doctor_reports_unsafe_or_obsolete_cli_flags(vault, monkeypatch):
     monkeypatch.setattr("research_vault.runtimes.subprocess.run", obsolete)
     record = runner.diagnostics()["claude"]
     assert "--safe-mode" in record["configuration_error"]
+
+
+def test_flags_hidden_from_help_are_confirmed_by_the_cli_parser(vault, monkeypatch):
+    runner, _ = mock_runtimes(vault, monkeypatch)
+    original = subprocess.run
+    probes = []
+
+    def hidden(command, **kwargs):
+        if Path(command[0]).name == "claude" and "--help" in command:
+            listed = [f for f in ClaudeCode.required_flags if f != "--system-prompt-file"]
+            # 2.1.332 mentions the file form only inside another option's description.
+            return subprocess.CompletedProcess(
+                command, 0, " ".join(listed) + " --system-prompt[-file]", ""
+            )
+        if ClaudeCode.probe_option in command:
+            probes.append(command)
+            assert kwargs["stdin"] is subprocess.DEVNULL
+            accepted = command[1] == "--system-prompt-file"
+            unknown = ClaudeCode.probe_option if accepted else command[1]
+            return subprocess.CompletedProcess(command, 1, "", f"error: unknown option '{unknown}'")
+        return original(command, **kwargs)
+
+    monkeypatch.setattr("research_vault.runtimes.subprocess.run", hidden)
+    record = runner.diagnostics()["claude"]
+    assert "configuration_error" not in record, record
+    assert [p[1] for p in probes] == ["--system-prompt-file"]
 
 
 @pytest.mark.parametrize(

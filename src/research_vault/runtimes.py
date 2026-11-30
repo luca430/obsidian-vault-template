@@ -64,6 +64,31 @@ class ClaudeCode(CLIAdapter):
         "--system-prompt-file",
     )
 
+    # Deliberately unknown option used to ask the CLI's parser about a flag.
+    probe_option = "--research-vault-unknown-option-probe"
+
+    def accepts_unlisted_flag(self, prefix: list[str], flag: str) -> bool:
+        """Some releases accept options that --help no longer lists (2.1.332 omits
+        --system-prompt-file). Ask the argument parser itself: it passes over a known
+        flag and stops at the deliberately unknown option that follows, before any
+        prompt is read or a model is contacted."""
+        try:
+            result = subprocess.run(
+                [*prefix, flag, os.devnull, self.probe_option],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                cwd=self.config.root,
+                env=self.environment(),
+                stdin=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        text = result.stdout + result.stderr
+        return (
+            result.returncode != 0 and f"'{self.probe_option}'" in text and f"'{flag}'" not in text
+        )
+
     def environment(self) -> dict:
         # Preserve externally managed credentials and platform PATH; never log environment values.
         return {

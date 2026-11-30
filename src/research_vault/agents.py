@@ -355,6 +355,10 @@ class CLIAdapter:
             )
         return [executable]
 
+    def accepts_unlisted_flag(self, prefix: list[str], flag: str) -> bool:
+        """Whether the CLI accepts a required flag its help text omits; unknown here."""
+        return False
+
     def probe(self) -> dict:
         prefix = self.command_prefix()
         version = subprocess.run(
@@ -368,6 +372,8 @@ class CLIAdapter:
             help_command, capture_output=True, text=True, timeout=15, cwd=self.config.root
         )
         missing = [flag for flag in self.required_flags if flag not in help_result.stdout]
+        if not help_result.returncode:
+            missing = [flag for flag in missing if not self.accepts_unlisted_flag(prefix, flag)]
         if help_result.returncode or missing:
             raise VaultError(f"{self.label} CLI lacks required flags: " + ", ".join(missing))
         return {"command": prefix, "version": self.cli_version, "flags": "ok"}
