@@ -694,3 +694,35 @@ def test_concept_conflict_check_allows_matching_or_deferred_definitions(vault, o
     assert sum(r["applied"] for r in proposals(pipeline, "link").values()) == (
         2 if other_review == "identical" else 1
     )
+
+
+def test_renamed_work_drops_the_unfinished_record_of_its_old_id(vault):
+    root, sources, _, agent, pipeline = vault
+    main = sources / "main.tex"
+    main.write_text("Objective: synthetic study.")
+
+    def register(key):
+        work = {
+            "id": key,
+            "title": "Draft",
+            "document_type": "manuscript",
+            "status": "draft",
+            "source_type": "latex",
+            "source_path": str(main),
+        }
+        (root / "works.yaml").write_text(yaml.safe_dump({"works": [work]}))
+
+    register("Typo")
+    agent.fail_role = "manuscript"
+    assert not pipeline.sync()["complete"]
+    assert pipeline.state()["works"]["Typo"]["status"] == "failed"
+    agent.fail_role = None
+    register("Fixed")
+    result = pipeline.sync()
+    assert result["complete"] and "Typo" not in pipeline.state()["works"]
+    assert any("never summarized" in w for w in pipeline.state()["warnings"])
+    # A summarized work that is later unregistered keeps its record and note.
+    (root / "works.yaml").write_text(yaml.safe_dump({"works": []}))
+    pipeline.sync()
+    assert "Fixed" in pipeline.state()["works"] and (root / "My Work/Fixed.md").exists()
+    assert any("summary was retained" in w for w in pipeline.state()["warnings"])

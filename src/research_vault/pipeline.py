@@ -616,9 +616,24 @@ class Pipeline:
             selection_reasons[f"work:{key}"] = (
                 "source/recipe changed, explicit retry, or unfinished operation"
             )
-        for key in state["works"]:
-            if key not in {w["id"] for w in registered}:
+        for key in list(state["works"]):
+            if key in {w["id"] for w in registered}:
+                continue
+            record = state["works"][key]
+            retained = record.get("status", "successful") == "successful" and notes.get(
+                record.get("note", "")
+            )
+            if retained:
                 warnings.append(f"Work {key} is no longer registered; its summary was retained.")
+            else:
+                # Never summarized (for example a failed attempt before the work was renamed):
+                # nothing is retained, and an unregistered work is never retried, so its record
+                # would otherwise keep every later sync incomplete.
+                del state["works"][key]
+                warnings.append(
+                    f"Work {key} is no longer registered and was never summarized; "
+                    "its unfinished record was dropped."
+                )
         blockers = [
             f"{role}: input limit cannot fit instructions/schema/output reserve plus source context"
             for role in (
