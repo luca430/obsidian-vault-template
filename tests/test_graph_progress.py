@@ -216,6 +216,7 @@ def test_later_batches_reuse_a_pending_concept_instead_of_a_near_duplicate(vault
             "path": "Concepts/mechanism.md",
             "title": "Mechanism",
             "definition": "A scoped scientific mechanism grounded in source evidence.",
+            "proposed_relationships": [{"source": "My Notes/a.md", "relationship": "mechanism"}],
         }
     ]
     state = pipeline.state()

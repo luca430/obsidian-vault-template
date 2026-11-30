@@ -12,6 +12,7 @@ from __future__ import annotations
 import difflib
 from copy import deepcopy
 
+from .agents import no_edges
 from .notes import read_notes
 from .reviews import read_reviews
 from .storage import VaultError, digest, frontmatter, inside, markdown, now
@@ -90,7 +91,7 @@ def diff(name: str, before: str, after: str) -> str:
     )
 
 
-def review_summary(record: dict, notes: dict[str, str]) -> dict:
+def review_summary(record: dict, notes: dict[str, str], pid: str = "") -> dict:
     """What the review window shows for one review, bounded in size."""
     payload, kind = record["payload"], record["kind"]
     if kind == "link":
@@ -106,12 +107,33 @@ def review_summary(record: dict, notes: dict[str, str]) -> dict:
         }
     if kind == "revision":
         draft = record.get("edit_draft")
+        kind = editable_kind(notes, payload["note"])
+        current = (
+            draft
+            and kind is not None
+            and draft["note"] == payload["note"]
+            and digest(notes[payload["note"]]) == draft["note_digest"]
+        )
         return {
             "note": payload["note"],
             "reason": clip(payload["reason"]),
             "suggestion": clip(payload["suggestion"]),
-            "editable": editable_kind(notes, payload["note"]) is not None,
+            "editable": kind is not None,
             "has_draft": bool(draft),
+            # The window shows the rewrite and lets the user change each new passage;
+            # the originals stay in Python and are matched exactly when applied.
+            "draft": {
+                "token": draft_token(pid, draft),
+                "explanation": clip(draft["explanation"]),
+                "persistence": PERSISTENCE[kind],
+                "edits": [
+                    {"original": clip(e["original"]), "replacement": e["replacement"]}
+                    for e in draft["edits"]
+                ],
+            }
+            if current
+            else None,
+            "draft_stale": bool(draft) and not current,
         }
     if kind == "claim":
         return {
@@ -136,6 +158,10 @@ def review_summary(record: dict, notes: dict[str, str]) -> dict:
             "distinctions": clip(payload["distinctions"]),
         }
     return {"note": payload.get("note")}
+
+
+def draft_token(pid: str, draft: dict) -> str:
+    return digest([pid, draft])
 
 
 def active_record(state: dict, pid: str, kinds: set[str] | None = None) -> dict:
@@ -246,7 +272,7 @@ def draft_edit(pipeline, pid: str, again: bool = False) -> dict:
         "explanation": draft["explanation"],
         "persistence": PERSISTENCE[kind],
         "diff": diff(target, notes[target], apply_edits(notes[target], draft["edits"])),
-        "plan_token": digest([pid, draft]),
+        "plan_token": draft_token(pid, draft),
     }
 
 
@@ -255,7 +281,7 @@ def apply_edit(pipeline, pid: str, plan_token: str | None) -> dict:
     draft = record.get("edit_draft")
     if not draft:
         raise VaultError("Draft the edit first")
-    if plan_token != digest([pid, draft]):
+    if plan_token != draft_token(pid, draft):
         raise VaultError("The edit draft changed; review the new draft before applying it")
     notes = read_notes(pipeline.root)
     target = draft["note"]
@@ -265,3 +291,151 @@ def apply_edit(pipeline, pid: str, plan_token: str | None) -> dict:
         pipeline, state, pid, {target: apply_edits(notes[target], draft["edits"])}, "edited"
     )
     return {**result, "note": target}
+
+
+# Choices made in the review window, applied together by one command.
+CHOICES = {
+    "approve": "approved",
+    "reject": "rejected",
+    "pending": "pending",
+    "done": None,
+    "dismiss": "rejected",
+    "rewrite": None,
+    "draft": None,
+    "redraft": None,
+    "refresh": None,
+}
+MAX_CHOICES = 500
+
+
+def read_request(request: object) -> tuple[list[dict], list[dict]]:
+    """Validate the window's request; it is data from the plugin, never instructions."""
+    if not isinstance(request, dict) or set(request) - {"choices", "consolidations"}:
+        raise VaultError("Invalid review request")
+    choices, groups = request.get("choices", []), request.get("consolidations", [])
+    if not isinstance(choices, list) or not isinstance(groups, list):
+        raise VaultError("Invalid review request")
+    if len(choices) + len(groups) > MAX_CHOICES:
+        raise VaultError("Too many review choices in one request")
+    seen = set()
+    for choice in choices:
+        if (
+            not isinstance(choice, dict)
+            or set(choice) - {"id", "action", "token", "replacements"}
+            or not isinstance(choice.get("id"), str)
+            or len(choice["id"]) != 24
+            or any(c not in "0123456789abcdef" for c in choice["id"])
+            or choice.get("action") not in CHOICES
+            or choice["id"] in seen
+        ):
+            raise VaultError("Invalid review choice")
+        seen.add(choice["id"])
+        if choice["action"] == "rewrite":
+            replacements = choice.get("replacements")
+            if not isinstance(choice.get("token"), str) or not (
+                isinstance(replacements, list) and all(isinstance(r, str) for r in replacements)
+            ):
+                raise VaultError("A rewrite needs its draft token and replacement passages")
+    for group in groups:
+        if (
+            not isinstance(group, dict)
+            or set(group) - {"id", "merge"}
+            or not isinstance(group.get("id"), str)
+            or not isinstance(group.get("merge", False), bool)
+        ):
+            raise VaultError("Invalid concept group choice")
+    return choices, groups
+
+
+def rewrite(pid: str, record: dict, choice: dict, notes: dict, changes: dict) -> str:
+    """The reviewed draft's edits, with the user's version of each new passage."""
+    draft = record.get("edit_draft")
+    if not draft or choice["token"] != draft_token(pid, draft):
+        raise VaultError("The rewrite changed after you saw it; review the new draft")
+    target = draft["note"]
+    if editable_kind(notes, target) is None or digest(notes[target]) != draft["note_digest"]:
+        raise VaultError(f"{target} changed after the draft; draft the rewrite again")
+    if len(choice["replacements"]) != len(draft["edits"]):
+        raise VaultError("The rewrite has a different number of passages than its draft")
+    for replacement in choice["replacements"]:
+        # Generated sections never hold links: graph edges come only from approved reviews.
+        no_edges(replacement)
+    edits = [
+        {"original": e["original"], "replacement": r}
+        for e, r in zip(draft["edits"], choice["replacements"])
+    ]
+    # Several rewrites of one note apply in turn; each passage must still occur once.
+    changes[target] = apply_edits(changes.get(target, notes[target]), edits)
+    return target
+
+
+def batch(pipeline, request: object) -> dict:
+    """Apply the window's choices: decisions in one transaction, then requested drafts,
+    refreshes and concept comparisons, then a preview of the approvals to apply."""
+    choices, groups = read_request(request)
+    results = []
+    state = deepcopy(pipeline.state())
+    pipeline.baseline(state)
+    reviews = read_reviews(pipeline.root, state["proposals"])
+    notes = read_notes(pipeline.root)
+    changes, approved = {}, []
+    for choice in choices:
+        pid, action = choice["id"], choice["action"]
+        if action in {"draft", "redraft", "refresh"}:
+            continue
+        try:
+            record = active_record(state, pid)
+            kind = record["kind"]
+            if kind == "removal":
+                raise VaultError("Decide removals in the review note")
+            if (action in {"done", "dismiss", "rewrite"}) != (kind == "revision") and not (
+                kind == "revision" and action == "pending"
+            ):
+                raise VaultError(f"{action} does not apply to a {kind} review")
+            if kind == "revision" and action == "approve":
+                raise VaultError("A revision is marked done, not approved")
+            if action == "approve" and reviews[pid].get("revision") is not None:
+                raise VaultError("This review requests a revision; Sync registers it first")
+            local = dict(changes)
+            outcome = None
+            if action == "rewrite":
+                outcome = "edited"
+                rewrite(pid, record, choice, notes, local)
+            elif action == "done":
+                outcome = "done"
+            set_status(pipeline.root, record, local, "approved" if outcome else CHOICES[action])
+            if outcome:
+                record.update(applied=True, applied_at=now(), revision_outcome=outcome)
+            changes = local
+            if action == "approve":
+                approved.append(pid)
+            results.append({"id": pid, "action": action, "ok": True})
+        except VaultError as exc:
+            results.append({"id": pid, "action": action, "ok": False, "error": str(exc)})
+    if changes or any(r["ok"] for r in results):
+        pipeline.save(state, changes)
+    for choice in choices:
+        pid, action = choice["id"], choice["action"]
+        if action not in {"draft", "redraft", "refresh"}:
+            continue
+        try:
+            if action == "refresh":
+                outcome = pipeline.refresh_review(pid)
+                results.append({"id": pid, "action": action, "ok": True, "result": outcome})
+            else:
+                draft_edit(pipeline, pid, again=action == "redraft")
+                results.append({"id": pid, "action": action, "ok": True})
+        except VaultError as exc:
+            results.append({"id": pid, "action": action, "ok": False, "error": str(exc)})
+    for group in groups:
+        try:
+            pipeline.suggest_consolidation(group["id"], merge=group.get("merge", False))
+            results.append({"id": group["id"], "action": "compare", "ok": True})
+        except VaultError as exc:
+            results.append({"id": group["id"], "action": "compare", "ok": False, "error": str(exc)})
+    report = pipeline.review_status()
+    ready = sorted(set(approved) & set(report["ready_ids"]))
+    preview = pipeline.apply(dry_run=True, proposal_ids=ready) if ready else None
+    if preview:
+        preview.pop("readiness", None)
+    return {"results": results, "preview": preview, "readiness": report}

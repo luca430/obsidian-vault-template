@@ -1112,29 +1112,43 @@ because each step changes notes that later steps depend on:
 
 The window opens on the first tab with work and marks it **next**. The order is a
 suggestion: every tab stays available. Each review shows its content (relationship
-and justification, proposed concept, suggestion, merged definition) with buttons:
+and justification, proposed concept, suggestion, merged definition) and a choice
+menu. **Choosing runs nothing.** Make choices in any tabs, then press **Apply
+choices** at the bottom: one command runs them all, and the window refreshes from
+its result. A choice that fails (for example, a note changed meanwhile) is listed
+at the top of the window; the others still apply.
 
-- **Approve**, **Reject**, **Back to pending.** Python writes only the review's
-  `status`, as if you had edited it in the note. Rejected reviews move to Review
-  History at once.
-- **Preview selected** applies the ready approvals you ticked in the current tab,
-  after showing every changed file, as Apply Reviews always did.
+- **Approve**, **Reject**, **Back to pending.** Python writes the review's `status`,
+  as if you had edited it in the note. Rejected reviews move to Review History.
+  Approvals are then shown in one preview of every changed file; **Apply selected
+  reviews** writes exactly that preview. Reviews you approved earlier start chosen
+  as **Approve and apply**.
+- **Links** are grouped under the concept they point to, with the new concept's
+  definition once and each proposed relationship below it. **Approve all** or
+  **Reject all** sets every relationship of that concept.
 - **Merge** (Concepts tab): you decide that similar concepts are one. The
   consolidation agent drafts the merged definition, keeping the old names as
-  aliases, and the draft appears as a pending merge to approve and apply. **Let
-  the agent compare** asks it instead to choose between merge, keep separate and
-  relate. **Choose concepts** compares concepts with different names.
+  aliases, and the draft appears as a pending merge to approve. **Let the agent
+  compare** asks it instead to choose between merge, keep separate and relate.
+  **Choose concepts** compares concepts with different names.
 - **Done** and **Dismiss** (Revisions tab) record that you handled a revision or
   that you disagree. Neither changes the note.
-- **Draft edit** (Revisions tab, generated notes only): the `editing` agent drafts
-  the exact change for that revision. You see the diff, then **Apply edit**,
-  **Draft again** or close. Apply writes only that diff, only inside the note's
+- **Draft a rewrite** (Revisions tab, generated notes only): the `editing` agent
+  drafts the exact change. After Apply choices, the revision shows each passage's
+  current text and its new text in an editable box. Change the new text if you
+  like, then choose **Apply the rewrite** (editing the text selects it for you) and
+  Apply choices. Python replaces only those passages, only inside the note's
   generated section, and only if the note has not changed since the draft; the
-  revision is then recorded as done. For your own notes (`My Notes/`) there is no
-  draft: **Open note** and **Copy suggestion** help you make the change yourself.
-  An applied edit lasts until the note is generated again: for a paper, when its
-  PDFs or summary settings change; for a manuscript, when its source changes, so
-  correct the manuscript itself when the issue is there.
+  revision is then recorded as done. New text may not contain links: graph links
+  come only from approved link reviews. **Draft a new rewrite** asks for another
+  draft. For your own notes (`My Notes/`) there is no draft: **Open note** and
+  **Copy suggestion** help you make the change yourself. An applied rewrite lasts
+  until the note is generated again: for a paper, when its PDFs or summary settings
+  change; for a manuscript, when its source changes, so correct the manuscript
+  itself when the issue is there.
+
+Choices that run an agent (drafts and concept comparisons) are counted next to the
+Apply button and confirmed before they run.
 
 Removal decisions and link or claim `revision` requests are still made in the
 review note itself, as described below.
@@ -1231,6 +1245,10 @@ path, Python attaches that pending definition, so the reviews share one
 definition and approving them creates a single concept note. This reduces near-duplicates but
 cannot guarantee their absence; the comparison below remains the way to resolve
 the ones that still appear. Pending definitions are context, never evidence.
+Each proposed concept also lists the relationships already proposed to it, so a
+later batch does not repeat one or add a second type for the same source. Reuse is
+only for a concept with the same scope and meaning: each batch is asked to cover
+every concept its own fragment treats substantively, proposing new ones as needed.
 
 Readiness compares both existing concept notes and unapplied concept proposals.
 Conflicting definitions for one target are grouped together. Similar names and
@@ -1520,6 +1538,7 @@ The wrapper script selects its own vault directory, even when called from elsewh
 | `review done ID` | Record a revision as handled; the note is not changed |
 | `review draft-edit ID [--again]` | Ask the `editing` agent for the exact edit for a revision on a generated note; prints the diff and a plan token; writes no note |
 | `review apply-edit ID --plan-token TOKEN` | Write that unchanged draft into the note's generated section and record the revision as done |
+| `review batch --request-id ID` | Apply the review window's choices from `.pipeline/review-request-ID.json` in one run; prints each result, the preview of approvals to apply and the refreshed window contents |
 | `review refresh ID` | Create a pending replacement, close an already represented duplicate, or direct alternative definitions to comparison; no Sync or inference |
 | `concepts candidates` | Read-only duplicate/conflicting concept candidate groups |
 | `concepts suggest GROUP_ID` | Use configured linking inference to create one pending consolidation |

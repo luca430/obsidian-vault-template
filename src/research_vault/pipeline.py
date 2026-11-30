@@ -1780,14 +1780,22 @@ class Pipeline:
             if decision == "rejected":
                 continue
             # Differing definitions for one path are left to consolidation; offer the first.
-            concepts.setdefault(
+            entry = concepts.setdefault(
                 payload["target"],
                 {
                     "path": payload["target"],
                     "title": concept["title"],
                     "definition": concept["body"],
+                    "proposed_relationships": [],
                 },
             )
+            # Later jobs of the same run see what is already proposed, so they do not
+            # repeat a relationship or add a second type for the same source and concept.
+            proposed = {"source": payload["source"], "relationship": payload["relationship"]}
+            if proposed not in entry["proposed_relationships"]:
+                entry["proposed_relationships"].append(proposed)
+        for entry in concepts.values():
+            entry["proposed_relationships"].sort(key=lambda r: (r["source"], r["relationship"]))
         return [concepts[path] for path in sorted(concepts)]
 
     def with_pending_concepts(self, payload: dict, pending: list[dict]) -> dict:

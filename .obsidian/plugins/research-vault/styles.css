@@ -13,3 +13,8 @@
 .research-vault-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 0.75em; }
 .research-vault-review { border-top: 1px solid var(--background-modifier-border); padding-block: 0.5em; }
 .research-vault-review h4 { margin-block: 0.25em; overflow-wrap: anywhere; }
+.research-vault-review-row { padding-inline-start: 0.75em; }
+.research-vault-review-message { color: var(--text-warning); }
+.research-vault-review-footer { position: sticky; bottom: 0; background: var(--background-primary); border-top: 1px solid var(--background-modifier-border); padding-top: 0.5em; z-index: 1; }
+.research-vault-rewrite { border-inline-start: 3px solid var(--interactive-accent); padding-inline-start: 0.75em; margin-block: 0.5em; }
+.research-vault-rewrite-text { width: 100%; min-height: 5em; font-family: var(--font-text); resize: vertical; }

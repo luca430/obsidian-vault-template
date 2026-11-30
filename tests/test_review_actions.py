@@ -185,3 +185,106 @@ def test_requested_merge_refuses_another_operation(vault):
         pipeline.suggest_consolidation(group["id"], merge=True)
     assert seen == ["merge"]
     assert not proposals(pipeline, "consolidation")
+
+
+def drafting(agent, edits):
+    original = agent.run
+
+    def run(role, payload):
+        if role != "editing":
+            return original(role, payload)
+        agent.calls.append((role, deepcopy(payload)))
+        return {"edits": deepcopy(edits), "explanation": "Shortened the coverage statement."}
+
+    agent.run = run
+
+
+def test_batch_applies_window_choices_in_one_run(vault):
+    root, _, _, agent, pipeline = vault
+    revisions = with_revisions(vault)
+    drafting(agent, [{"original": PASSAGE, "replacement": "Figures were not interpreted."}])
+    target = root / LITERATURE
+    before = target.read_text(encoding="utf-8")
+    calls = len(agent.calls)
+
+    # Drafting is a choice too; the draft appears in the returned window contents.
+    result = review_actions.batch(
+        pipeline, {"choices": [{"id": revisions[LITERATURE], "action": "draft"}]}
+    )
+    assert [r["ok"] for r in result["results"]] == [True]
+    assert len(agent.calls) == calls + 1
+    assert target.read_text(encoding="utf-8") == before
+    summary = {i["id"]: i for i in result["readiness"]["items"]}[revisions[LITERATURE]]["summary"]
+    draft = summary["draft"]
+    assert draft["edits"][0]["replacement"] == "Figures were not interpreted."
+
+    # The user changes the new passage and marks the personal-note revision done.
+    result = review_actions.batch(
+        pipeline,
+        {
+            "choices": [
+                {
+                    "id": revisions[LITERATURE],
+                    "action": "rewrite",
+                    "token": draft["token"],
+                    "replacements": ["Figures and tables were not interpreted."],
+                },
+                {"id": revisions[PERSONAL], "action": "done"},
+            ]
+        },
+    )
+    assert all(r["ok"] for r in result["results"]) and result["preview"] is None
+    assert target.read_text(encoding="utf-8") == before.replace(
+        PASSAGE, "Figures and tables were not interpreted."
+    )
+    records = pipeline.state()["proposals"]
+    assert records[revisions[LITERATURE]]["revision_outcome"] == "edited"
+    assert records[revisions[PERSONAL]]["revision_outcome"] == "done"
+    remaining = {i["id"] for i in result["readiness"]["items"]}
+    assert not remaining & set(revisions.values())
+
+
+def test_batch_reports_failed_choices_and_keeps_the_others(vault):
+    root, _, _, agent, pipeline = vault
+    revisions = with_revisions(vault)
+    drafting(agent, [{"original": PASSAGE, "replacement": "Changed."}])
+    review_actions.batch(pipeline, {"choices": [{"id": revisions[LITERATURE], "action": "draft"}]})
+    token = {i["id"]: i for i in pipeline.review_status()["items"]}[revisions[LITERATURE]][
+        "summary"
+    ]["draft"]["token"]
+    choice = {"id": revisions[LITERATURE], "action": "rewrite", "token": token}
+    linked = review_actions.batch(
+        pipeline,
+        {
+            "choices": [
+                {**choice, "replacements": ["See [note](Concepts/x.md)."]},
+                {"id": revisions[PERSONAL], "action": "dismiss"},
+            ]
+        },
+    )
+    assert [r["ok"] for r in linked["results"]] == [False, True]
+    assert "links" in linked["results"][0]["error"]
+    target = root / LITERATURE
+    target.write_text(target.read_text(encoding="utf-8") + "\nMy own addition.\n")
+    stale = review_actions.batch(pipeline, {"choices": [{**choice, "replacements": ["x"]}]})
+    assert not stale["results"][0]["ok"] and "changed after" in stale["results"][0]["error"]
+    summary = {i["id"]: i for i in stale["readiness"]["items"]}[revisions[LITERATURE]]["summary"]
+    assert summary["draft"] is None and summary["draft_stale"]
+    with pytest.raises(VaultError, match="Invalid review choice"):
+        review_actions.batch(pipeline, {"choices": [{"id": "x", "action": "approve"}]})
+
+
+def test_batch_approvals_return_their_preview(vault):
+    root, _, _, agent, pipeline = vault
+    add_paper(vault)
+    agent.links = [link(), link(target="Concepts/other.md")]
+    pipeline.sync()
+    first, second = proposals(pipeline, "link")
+    result = review_actions.batch(
+        pipeline,
+        {"choices": [{"id": first, "action": "approve"}, {"id": second, "action": "reject"}]},
+    )
+    assert result["preview"]["selected_ids"] == [first] and result["preview"]["can_apply"]
+    assert not (root / "Concepts/mechanism.md").exists()  # Nothing applied before the preview.
+    pipeline.apply(proposal_ids=[first], plan_token=result["preview"]["plan_token"])
+    assert (root / "Concepts/mechanism.md").exists()

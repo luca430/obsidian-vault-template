@@ -1,6 +1,6 @@
 import { App, Modal, Notice, Setting, TFile } from 'obsidian';
-import { ReviewSelection } from './execution';
-import { RecordValue, isRecord, redact } from './protocol';
+import type { DropdownComponent } from 'obsidian';
+import { RecordValue, isRecord } from './protocol';
 
 // Tabs follow the order that keeps reviews valid: each step changes notes that the
 // later steps depend on. The order is suggested, never enforced.
@@ -10,21 +10,27 @@ export const TABS = [
   { id: 'concepts', kinds: ['consolidation'], label: 'Concepts',
     hint: 'Merge or separate similar concepts before approving the links that would create them. A merge done now needs no redirect notes.' },
   { id: 'links', kinds: ['link'], label: 'Links',
-    hint: 'Approve or reject links once their concepts are settled. Approved links are applied after a preview of every changed file.' },
+    hint: 'Links are grouped by concept. Approve or reject each relationship once its concept is settled.' },
   { id: 'revisions', kinds: ['revision'], label: 'Revisions',
-    hint: 'Edit notes last: an edit makes pending reviews that quote the note stale. Mark each revision done once handled, or dismiss it.' },
+    hint: 'Edit notes last: an edit makes pending reviews that quote the note stale. Mark a revision done once handled, apply its rewrite, or dismiss it.' },
   { id: 'removals', kinds: ['removal'], label: 'Removals',
     hint: 'Papers that left the collection. Decide each one in its review note.' },
 ] as const;
 export type TabId = typeof TABS[number]['id'];
-export type ReviewAction = 'decide' | 'done' | 'draftEdit' | 'applyEdit' | 'consolidate';
+
+export type ChoiceAction = 'approve' | 'reject' | 'pending' | 'done' | 'dismiss' | 'rewrite' | 'draft' | 'redraft' | 'refresh';
+export interface Choice { action: ChoiceAction; token?: string; replacements?: string[] }
+export type GroupChoice = 'merge' | 'compare';
+// Choices that run an agent when applied; concept groups always do.
+const AGENT_CHOICES: ChoiceAction[] = ['draft', 'redraft'];
 
 export interface ReviewHost {
   busy(): boolean;
   load(): Promise<RecordValue | undefined>;
-  act(action: ReviewAction, selection: ReviewSelection): Promise<RecordValue | undefined>;
-  preview(ids: string[], tab: TabId): void;
-  refresh(id: string): void;
+  /** Run every choice in one command; returns results, the approval preview and fresh window contents. */
+  submit(request: RecordValue): Promise<RecordValue | undefined>;
+  /** Show the preview of approvals and apply it on confirmation, then call done. */
+  applyPreview(preview: RecordValue, done: () => void): void;
   compare(catalog: RecordValue[], tab: TabId): void;
   confirm(title: string, message: string, proceed: () => void, label?: string): void;
   closed(): void;
@@ -51,27 +57,70 @@ export function suggestedTab(report: RecordValue): TabId {
   return TABS.find(tab => counts[tab.id] > 0)?.id ?? 'summaries';
 }
 
+/** The choices offered for one review, in display order. */
+export function choiceOptions(item: RecordValue): [ChoiceAction | '', string][] {
+  const kind = text(item.kind), summary = isRecord(item.summary) ? item.summary : {};
+  if (kind === 'removal') return [];
+  const options: [ChoiceAction | '', string][] = [['', 'Decide later']];
+  if (kind === 'revision') {
+    options.push(['done', 'Done: I handled it'], ['dismiss', 'Dismiss']);
+    if (summary.editable === true) {
+      if (isRecord(summary.draft)) options.push(['rewrite', 'Apply the rewrite'], ['redraft', 'Draft a new rewrite (agent)']);
+      else options.push(['draft', 'Draft a rewrite (agent)']);
+    }
+  } else {
+    options.push(['approve', item.decision === 'approved' ? 'Approve and apply' : 'Approve'], ['reject', 'Reject']);
+    if (item.decision === 'approved') options.push(['pending', 'Back to pending']);
+  }
+  if (item.state === 'needs-revalidation' && item.refreshable === true) options.push(['refresh', 'Refresh this review']);
+  return options;
+}
+
+/** Approved reviews start selected for application; nothing else is chosen for the user. */
+export function defaultChoices(report: RecordValue): Map<string, Choice> {
+  const choices = new Map<string, Choice>();
+  for (const item of records(report.items)) {
+    if (item.decision === 'approved' && choiceOptions(item).some(([option]) => option === 'approve')) choices.set(text(item.id), { action: 'approve' });
+  }
+  return choices;
+}
+
+export function buildRequest(choices: Map<string, Choice>, groups: Map<string, GroupChoice>): RecordValue {
+  return {
+    choices: [...choices].map(([id, choice]) => choice.action === 'rewrite'
+      ? { id, action: 'rewrite', token: choice.token ?? '', replacements: choice.replacements ?? [] }
+      : { id, action: choice.action }),
+    consolidations: [...groups].map(([id, group]) => ({ id, merge: group === 'merge' })),
+  };
+}
+
+export function agentCalls(choices: Map<string, Choice>, groups: Map<string, GroupChoice>): number {
+  return [...choices.values()].filter(choice => AGENT_CHOICES.includes(choice.action)).length + groups.size;
+}
+
+function conceptName(path: string): string {
+  return path.replace(/^Concepts\//, '').replace(/\.md$/, '');
+}
+
 export class ReviewCenterModal extends Modal {
-  private selected = new Set<string>();
-  // Set when the window closes to hand over to another command (preview, refresh, compare).
+  private choices: Map<string, Choice>;
+  private groups = new Map<string, GroupChoice>();
+  // The user's version of each rewrite's new passages, kept across re-renders.
+  private replacements = new Map<string, string[]>();
+  private dropdowns = new Map<string, DropdownComponent>();
+  private footer?: HTMLElement;
+  private messages: string[] = [];
+  private working = false;
+  // Set when the window closes to hand over to another command.
   private handedOff = false;
-  constructor(app: App, private host: ReviewHost, private report: RecordValue, private tab: TabId = suggestedTab(report)) { super(app); }
+  constructor(app: App, private host: ReviewHost, private report: RecordValue, private tab: TabId = suggestedTab(report)) {
+    super(app);
+    this.choices = defaultChoices(report);
+  }
   onOpen(): void { this.render(); }
   onClose(): void { this.contentEl.empty(); if (!this.handedOff) this.host.closed(); }
 
   private handOff(next: () => void): void { this.handedOff = true; this.close(); next(); }
-
-  private async run(action: ReviewAction, selection: ReviewSelection): Promise<RecordValue | undefined> {
-    if (this.host.busy()) { new Notice('A Research Vault command is already running.'); return undefined; }
-    const result = await this.host.act(action, selection);
-    if (result) await this.reload();
-    return result;
-  }
-
-  private async reload(): Promise<void> {
-    const report = await this.host.load();
-    if (report) { this.report = report; this.render(); }
-  }
 
   private openFile(file: string): void {
     const target = this.app.vault.getAbstractFileByPath(file);
@@ -79,53 +128,136 @@ export class ReviewCenterModal extends Modal {
     else new Notice(`${file} is not in this vault.`);
   }
 
+  private reset(report: RecordValue): void {
+    this.report = report;
+    this.choices = defaultChoices(report);
+    this.groups.clear();
+    this.replacements.clear();
+  }
+
+  private async reload(): Promise<void> {
+    const report = await this.host.load();
+    if (report) { this.reset(report); this.render(); }
+  }
+
   render(): void {
     const el = this.contentEl;
     el.empty();
+    this.dropdowns.clear();
     el.createEl('h2', { text: 'Reviews' });
-    el.createEl('p', { text: 'Suggested order: Summaries, Concepts, Links, Revisions. Following it avoids stale reviews; it is not enforced.', cls: 'setting-item-description' });
+    el.createEl('p', { text: 'Choose what to do with each review, in any tab, then press Apply choices: everything runs together. Suggested order: Summaries, Concepts, Links, Revisions.', cls: 'setting-item-description' });
+    for (const message of this.messages) el.createEl('p', { text: message, cls: 'research-vault-review-message' });
     const counts = tabCounts(this.report);
     const next = suggestedTab(this.report);
     const bar = el.createDiv({ cls: 'research-vault-tabs' });
     TABS.forEach((tab, index) => {
-      const label = `${index + 1}. ${tab.label} (${counts[tab.id]})${tab.id === next && counts[tab.id] ? ' · next' : ''}`;
+      const chosen = this.chosenIn(tab.id);
+      const label = `${index + 1}. ${tab.label} (${counts[tab.id]})${chosen ? ` · ${chosen} chosen` : ''}${tab.id === next && counts[tab.id] ? ' · next' : ''}`;
       const button = bar.createEl('button', { text: label, cls: tab.id === this.tab ? 'mod-cta' : '' });
-      button.addEventListener('click', () => { this.tab = tab.id; this.selected.clear(); this.render(); });
+      button.addEventListener('click', () => { this.tab = tab.id; this.render(); });
     });
     const current = TABS.find(tab => tab.id === this.tab) ?? TABS[0];
     el.createEl('p', { text: current.hint });
-    if (current.id === 'concepts') this.renderConcepts(el);
+    const body = el.createDiv({ cls: 'research-vault-review-list' });
+    if (current.id === 'concepts') this.renderConcepts(body);
     const items = records(this.report.items).filter(item => (current.kinds as readonly string[]).includes(text(item.kind)));
-    for (const item of items) this.renderItem(el, item);
+    if (current.id === 'links') this.renderLinks(body, items);
+    else for (const item of items) this.renderItem(body, item);
     if (!items.length && !(current.id === 'concepts' && records(this.report.concept_candidates).length)) {
-      el.createEl('p', { text: 'Nothing to review here.' });
+      body.createEl('p', { text: 'Nothing to review here.' });
     }
-    if (items.some(item => item.state === 'ready')) {
-      new Setting(el).addButton(button => button.setButtonText('Preview selected').setCta().onClick(() => {
-        if (!this.selected.size) { new Notice('Select at least one ready approval.'); return; }
-        const ids = [...this.selected];
-        this.handOff(() => this.host.preview(ids, this.tab));
+    this.footer = el.createDiv({ cls: 'research-vault-review-footer' });
+    this.renderFooter();
+  }
+
+  private chosenIn(tab: TabId): number {
+    const kinds = (TABS.find(t => t.id === tab)?.kinds ?? []) as readonly string[];
+    const ids = new Set(records(this.report.items).filter(item => kinds.includes(text(item.kind))).map(item => text(item.id)));
+    return [...this.choices.keys()].filter(id => ids.has(id)).length + (tab === 'concepts' ? this.groups.size : 0);
+  }
+
+  private renderFooter(): void {
+    const footer = this.footer;
+    if (!footer) return;
+    footer.empty();
+    const total = this.choices.size + this.groups.size;
+    const calls = agentCalls(this.choices, this.groups);
+    footer.createEl('p', { text: total ? `${total} choices${calls ? `, ${calls} of them run an agent` : ''}.` : 'No choices yet.' });
+    new Setting(footer)
+      .addButton(button => button.setButtonText('Close').onClick(() => this.close()))
+      .addButton(button => button.setButtonText(this.working ? 'Working…' : 'Apply choices').setCta().setDisabled(this.working || !total).onClick(() => {
+        if (calls) {
+          this.host.confirm('Apply choices',
+            `${calls} of your choices run an agent (one LLM call each). Drafts and merges appear in this window for you to review; nothing they produce is written until you apply it.`,
+            () => { void this.submit(); }, 'Apply choices');
+        } else void this.submit();
       }));
-    }
+  }
+
+  async submit(): Promise<void> {
+    if (this.working) return;
+    if (this.host.busy()) { new Notice('A Research Vault command is already running.'); return; }
+    this.working = true; this.messages = []; this.renderFooter();
+    try {
+      const result = await this.host.submit(buildRequest(this.choices, this.groups));
+      if (!result) return;
+      const results = records(result.results);
+      const failed = results.filter(r => r.ok !== true);
+      this.messages = failed.map(r => `Not done (${text(r.action)}): ${text(r.error)}`);
+      for (const r of results) {
+        if (isRecord(r.result) && typeof r.result.message === 'string') this.messages.push(r.result.message);
+      }
+      new Notice(`${results.length - failed.length} of ${results.length} choices done.`);
+      if (isRecord(result.readiness)) this.reset(result.readiness);
+      const preview = isRecord(result.preview) ? result.preview : undefined;
+      if (preview && Array.isArray(preview.selected_ids) && preview.selected_ids.length) {
+        this.host.applyPreview(preview, () => { void this.reload(); });
+      }
+    } finally { this.working = false; this.render(); }
+  }
+
+  choose(id: string, action: ChoiceAction | '', item?: RecordValue): void {
+    if (!action) { this.choices.delete(id); return; }
+    if (action === 'rewrite' && item) {
+      const draft = isRecord(item.summary) && isRecord(item.summary.draft) ? item.summary.draft : {};
+      this.choices.set(id, { action, token: text(draft.token), replacements: this.replacementsFor(id, draft) });
+    } else this.choices.set(id, { action });
+  }
+
+  private replacementsFor(id: string, draft: RecordValue): string[] {
+    if (!this.replacements.has(id)) this.replacements.set(id, records(draft.edits).map(edit => text(edit.replacement)));
+    return this.replacements.get(id)!;
+  }
+
+  private choiceControl(setting: Setting, item: RecordValue): void {
+    const id = text(item.id);
+    const options = choiceOptions(item);
+    if (!options.length) return;
+    setting.addDropdown(dropdown => {
+      for (const [value, label] of options) dropdown.addOption(value, label);
+      dropdown.setValue(this.choices.get(id)?.action ?? '');
+      dropdown.onChange(value => { this.choose(id, value as ChoiceAction | '', item); this.render(); });
+      this.dropdowns.set(id, dropdown);
+    });
   }
 
   private renderConcepts(el: HTMLElement): void {
     for (const group of records(this.report.concept_candidates)) {
+      const id = text(group.id);
       const row = el.createDiv({ cls: 'research-vault-review' });
       row.createEl('h4', { text: 'Similar concepts' });
       row.createEl('p', { text: text(group.reason) });
       for (const member of records(group.members)) row.createEl('p', { text: `• ${text(member.path)}` });
-      new Setting(row)
-        .addButton(button => button.setButtonText('Merge').setCta().onClick(() => {
-          this.host.confirm('Merge these concepts',
-            'You decide that these are one concept. The consolidation agent drafts the merged definition (one LLM call). The draft appears here as a pending merge for you to inspect and apply.',
-            () => { void this.run('consolidate', { id: text(group.id), merge: true }); }, 'Draft merge');
-        }))
-        .addButton(button => button.setButtonText('Let the agent compare').onClick(() => {
-          this.host.confirm('Compare these concepts',
-            'The consolidation agent proposes merging, keeping them separate, or relating them (one LLM call). The proposal appears here for your decision.',
-            () => { void this.run('consolidate', { id: text(group.id) }); }, 'Compare');
-        }));
+      new Setting(row).setName('Choice').addDropdown(dropdown => {
+        dropdown.addOption('', 'Decide later');
+        dropdown.addOption('merge', 'Merge: the agent drafts the merged concept');
+        dropdown.addOption('compare', 'Let the agent compare them');
+        dropdown.setValue(this.groups.get(id) ?? '');
+        dropdown.onChange(value => {
+          if (value === 'merge' || value === 'compare') this.groups.set(id, value); else this.groups.delete(id);
+          this.render();
+        });
+      });
     }
     const catalog = records(this.report.concept_catalog);
     if (catalog.length) {
@@ -134,68 +266,104 @@ export class ReviewCenterModal extends Modal {
     }
   }
 
+  /** One card per concept, with each proposed relationship to it. */
+  private renderLinks(el: HTMLElement, items: RecordValue[]): void {
+    const groups = new Map<string, RecordValue[]>();
+    for (const item of items) {
+      const target = isRecord(item.summary) ? text(item.summary.target) : '';
+      groups.set(target, [...(groups.get(target) ?? []), item]);
+    }
+    for (const [target, members] of groups) {
+      const card = el.createDiv({ cls: 'research-vault-review' });
+      card.createEl('h4', { text: conceptName(target) || 'Link' });
+      const concept = members.map(m => isRecord(m.summary) ? m.summary.new_concept : undefined).find(isRecord);
+      if (concept) card.createEl('p', { text: `New concept "${text(concept.title)}": ${text(concept.body)}` });
+      if (members.length > 1) {
+        new Setting(card).setName(`All ${members.length} relationships`).addDropdown(dropdown => {
+          dropdown.addOption('', 'Choose for each').addOption('approve', 'Approve all').addOption('reject', 'Reject all');
+          dropdown.onChange(value => {
+            for (const member of members) {
+              if (value && choiceOptions(member).some(([option]) => option === value)) this.choose(text(member.id), value as ChoiceAction);
+            }
+            this.render();
+          });
+        });
+      }
+      for (const member of members) {
+        const summary = isRecord(member.summary) ? member.summary : {};
+        const row = card.createDiv({ cls: 'research-vault-review-row' });
+        const setting = new Setting(row)
+          .setName(`${text(summary.source)} → ${text(summary.relationship)}`)
+          .setDesc(`${STATES[text(member.state)] ?? text(member.state)}${member.decision === 'approved' ? ' · approved' : ''}. ${text(summary.justification)}`);
+        this.differences(row, member);
+        setting.addButton(button => button.setButtonText('Open note').onClick(() => this.openFile(text(member.path))));
+        this.choiceControl(setting, member);
+      }
+    }
+  }
+
+  private differences(row: HTMLElement, item: RecordValue): void {
+    const differences = records(item.differences);
+    if (!differences.length) return;
+    const details = row.createEl('details');
+    details.createEl('summary', { text: `${STATES[text(item.state)] ?? ''}: ${text(item.reason)}` });
+    for (const difference of differences) {
+      const diff = text(difference.diff) || text(difference.reason);
+      details.createEl('pre', { text: `${text(difference.note)}\n${diff.slice(0, 16000)}`, cls: 'research-vault-diagnostic' });
+    }
+  }
+
   private renderItem(el: HTMLElement, item: RecordValue): void {
-    const id = text(item.id), kind = text(item.kind), summary = isRecord(item.summary) ? item.summary : {};
+    const kind = text(item.kind), summary = isRecord(item.summary) ? item.summary : {};
     const row = el.createDiv({ cls: 'research-vault-review' });
     row.createEl('h4', { text: heading(kind, summary, text(item.path)) });
-    row.createEl('p', { text: `${STATES[text(item.state)] ?? text(item.state)}${item.decision === 'approved' ? ' · approved' : ''}. ${text(item.reason)}` });
+    row.createEl('p', { text: `${STATES[text(item.state)] ?? text(item.state)}${item.decision === 'approved' ? ' · approved' : ''}. ${text(item.reason)}`, cls: 'setting-item-description' });
     describe(row, kind, summary);
-    for (const difference of records(item.differences)) {
-      const diff = text(difference.diff) || text(difference.reason);
-      row.createEl('pre', { text: `${text(difference.note)}\n${diff.slice(0, 16000)}`, cls: 'research-vault-diagnostic' });
-    }
+    this.differences(row, item);
+    if (kind === 'revision') this.renderRewrite(row, item, summary);
     const controls = new Setting(row);
     controls.addButton(button => button.setButtonText('Open review').onClick(() => this.openFile(text(item.path))));
-    if (item.state === 'needs-revalidation' && item.refreshable === true) {
-      controls.addButton(button => button.setButtonText('Refresh review').onClick(() => this.handOff(() => this.host.refresh(id))));
+    if (kind === 'revision') {
+      controls.addButton(button => button.setButtonText('Open note').onClick(() => this.openFile(text(summary.note))));
+      if (summary.editable !== true) {
+        controls.addButton(button => button.setButtonText('Copy suggestion').onClick(() => {
+          void navigator.clipboard.writeText(text(summary.suggestion)).then(() => new Notice('Suggestion copied.'));
+        }));
+      }
     }
-    if (kind === 'revision') { this.revisionControls(controls, id, summary); return; }
-    if (kind === 'removal') return;
-    if (item.decision === 'approved') {
-      controls.addButton(button => button.setButtonText('Back to pending').onClick(() => { void this.run('decide', { id, status: 'pending' }); }));
-    } else {
-      controls.addButton(button => button.setButtonText('Approve').setCta().onClick(() => { void this.run('decide', { id, status: 'approved' }); }));
-    }
-    controls.addButton(button => button.setButtonText('Reject').setWarning().onClick(() => { void this.run('decide', { id, status: 'rejected' }); }));
-    if (item.state === 'ready') {
-      this.selected.add(id);
-      controls.addToggle(toggle => toggle.setValue(true).onChange(value => {
-        if (value) this.selected.add(id); else this.selected.delete(id);
-      }));
-    }
+    this.choiceControl(controls, item);
   }
 
-  private revisionControls(controls: Setting, id: string, summary: RecordValue): void {
-    const note = text(summary.note);
-    controls.addButton(button => button.setButtonText('Done').setCta().onClick(() => { void this.run('done', { id }); }));
-    controls.addButton(button => button.setButtonText('Dismiss').onClick(() => { void this.run('decide', { id, status: 'rejected' }); }));
-    if (summary.editable === true) {
-      controls.addButton(button => button.setButtonText(summary.has_draft === true ? 'Show edit' : 'Draft edit').onClick(() => {
-        const start = () => { void this.draft(id, false); };
-        if (summary.has_draft === true) start();
-        else this.host.confirm('Draft the edit', `The editing agent drafts the change to ${note} (one LLM call). You see the exact diff before anything is written.`, start, 'Draft edit');
-      }));
-    } else {
-      controls.addButton(button => button.setButtonText('Open note').onClick(() => this.openFile(note)));
-      controls.addButton(button => button.setButtonText('Copy suggestion').onClick(() => {
-        void navigator.clipboard.writeText(text(summary.suggestion)).then(() => new Notice('Suggestion copied.'));
-      }));
-    }
-  }
-
-  private async draft(id: string, again: boolean): Promise<void> {
-    if (this.host.busy()) { new Notice('A Research Vault command is already running.'); return; }
-    const result = await this.host.act('draftEdit', again ? { id, again: true } : { id });
-    if (!result || typeof result.plan_token !== 'string') return;
-    await this.reload();
-    new EditDraftModal(this.app, result,
-      () => { void this.run('applyEdit', { id, planToken: String(result.plan_token) }); },
-      () => { void this.draft(id, true); }).open();
+  /** The drafted rewrite: each new passage can be changed before it is applied. */
+  private renderRewrite(row: HTMLElement, item: RecordValue, summary: RecordValue): void {
+    if (summary.draft_stale === true) row.createEl('p', { text: 'The note changed after the rewrite was drafted. Draft a new rewrite to apply one.', cls: 'setting-item-description' });
+    if (!isRecord(summary.draft)) return;
+    const id = text(item.id), draft = summary.draft;
+    const box = row.createDiv({ cls: 'research-vault-rewrite' });
+    box.createEl('p', { text: `Drafted rewrite: ${text(draft.explanation)}` });
+    box.createEl('p', { text: text(draft.persistence), cls: 'setting-item-description' });
+    const replacements = this.replacementsFor(id, draft);
+    records(draft.edits).forEach((edit, index) => {
+      const current = box.createEl('details');
+      current.createEl('summary', { text: `Passage ${index + 1}: current text` });
+      current.createEl('pre', { text: text(edit.original), cls: 'research-vault-diagnostic' });
+      box.createEl('p', { text: `Passage ${index + 1}: new text (you can change it)`, cls: 'setting-item-description' });
+      const area = box.createEl('textarea', { cls: 'research-vault-rewrite-text' });
+      area.value = replacements[index] ?? '';
+      area.addEventListener('input', () => {
+        replacements[index] = area.value;
+        // Changing the new text means you want this rewrite applied.
+        if (this.choices.get(id)?.action !== 'rewrite') {
+          this.choose(id, 'rewrite', item);
+          this.dropdowns.get(id)?.setValue('rewrite');
+          this.renderFooter();
+        }
+      });
+    });
   }
 }
 
 function heading(kind: string, summary: RecordValue, path: string): string {
-  if (kind === 'link') return `${text(summary.source)} → ${text(summary.target)} (${text(summary.relationship)})`;
   if (kind === 'revision' || kind === 'claim' || kind === 'removal') return text(summary.note) || path;
   if (kind === 'consolidation') return `Proposed ${text(summary.operation)}: ${Array.isArray(summary.members) ? summary.members.join(', ') : path}`;
   return path;
@@ -203,10 +371,7 @@ function heading(kind: string, summary: RecordValue, path: string): string {
 
 function describe(row: HTMLElement, kind: string, summary: RecordValue): void {
   const line = (label: string, value: unknown) => { if (text(value)) row.createEl('p', { text: `${label}: ${text(value)}` }); };
-  if (kind === 'link') {
-    line('Justification', summary.justification);
-    if (isRecord(summary.new_concept)) line(`New concept "${text(summary.new_concept.title)}"`, summary.new_concept.body);
-  } else if (kind === 'revision') {
+  if (kind === 'revision') {
     line('Reason', summary.reason); line('Suggestion', summary.suggestion);
     if (summary.editable !== true) row.createEl('p', { text: 'This is your own note: edit it yourself, then mark the revision done.', cls: 'setting-item-description' });
   } else if (kind === 'claim') {
@@ -219,20 +384,4 @@ function describe(row: HTMLElement, kind: string, summary: RecordValue): void {
     }
     line('Explanation', summary.explanation); line('Distinctions', summary.distinctions);
   }
-}
-
-export class EditDraftModal extends Modal {
-  constructor(app: App, private draft: RecordValue, private apply: () => void, private again: () => void) { super(app); }
-  onOpen(): void {
-    const el = this.contentEl;
-    el.createEl('h2', { text: `Edit draft for ${text(this.draft.note)}` });
-    el.createEl('p', { text: text(this.draft.explanation) });
-    el.createEl('p', { text: text(this.draft.persistence), cls: 'setting-item-description' });
-    el.createEl('pre', { text: redact(text(this.draft.diff)), cls: 'research-vault-diagnostic' });
-    new Setting(el)
-      .addButton(button => button.setButtonText('Close').onClick(() => this.close()))
-      .addButton(button => button.setButtonText('Draft again').onClick(() => { this.close(); this.again(); }))
-      .addButton(button => button.setButtonText('Apply edit').setCta().onClick(() => { this.close(); this.apply(); }));
-  }
-  onClose(): void { this.contentEl.empty(); }
 }

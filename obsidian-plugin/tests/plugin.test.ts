@@ -2,16 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { mkdtemp, mkdir, writeFile, chmod, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, chmod, readFile, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Element, Modal, Notice, TFile, WorkspaceLeaf } from 'obsidian';
+import { App, Element, FileSystemAdapter, Modal, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import Plugin, { COMMANDS, ResearchView, ResearchSettingTab } from '../src/main';
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal } from '../src/agent-settings';
 import { ACTION_ARGS, Runner, capture, prepare, Spawn } from '../src/execution';
 import { ProjectSettingsModal } from '../src/project-settings';
-import { suggestedTab, tabCounts } from '../src/review-center';
-import { OutputParser, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
+import { ReviewCenterModal, ReviewHost, suggestedTab, tabCounts } from '../src/review-center';
+import { OutputParser, RecordValue, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
 import { defaults, defaultPython, loadSettings } from '../src/settings';
 
 class Child extends EventEmitter {
@@ -374,57 +374,6 @@ test('preview missing a diff for an affected file cannot apply', async () => {
       changes: ['Concepts/missing.md'], diffs: {} };
   };
   await plugin.previewReviews(['a'.repeat(24)]); assert.equal(Modal.opened.length, 0); plugin.onunload();
-});
-
-test('readiness allows only ready selections and previews them before applying', async () => {
-  const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
-  const actions: { action: string; selection: unknown }[] = [];
-  const ready = 'a'.repeat(24), stale = 'b'.repeat(24);
-  plugin.execute = async (action, _quiet, selection) => {
-    actions.push({ action, selection }); plugin.runner.snapshot.status = 'completed';
-    if (action === 'readiness') return { items: [
-      { id: ready, kind: 'link', decision: 'approved', path: 'Reviews/Links/ready.md', state: 'ready', reason: 'Validated.' },
-      { id: stale, kind: 'link', path: 'Reviews/Links/stale.md', state: 'needs-revalidation', reason: 'Changed definition.', refreshable: true, differences: [{ note: 'Concepts/test.md', diff: '-old\n+new' }] },
-    ] };
-    return { can_apply: true, selected_ids: [ready], plan_token: 'c'.repeat(64), changes: ['Concepts/test.md'],
-      diffs: { 'Concepts/test.md': '+Reviewed definition' } };
-  };
-  await plugin.previewReviews();
-  assert.deepEqual(actions, [{ action: 'readiness', selection: undefined }]);
-  const walk = (el: Element): Element[] => [el, ...el.children.flatMap(walk)];
-  const elements = walk(Modal.opened[0].contentEl);
-  assert.ok(elements.some(el => el.text.includes('Needs refresh')));
-  assert.ok(elements.some(el => el.text.includes('-old\n+new')));
-  assert.equal(elements.filter(el => el.events.has('change')).length, 1);
-  elements.find(el => el.text === 'Preview selected')!.events.get('click')!();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(actions[1], { action: 'preview', selection: { proposalIds: [ready] } });
-  assert.equal(actions.length, 2);
-  Modal.opened[1].contentEl.children.find(el => el.text === 'Apply selected reviews')!.events.get('click')!();
-  assert.deepEqual(actions[2], { action: 'apply', selection: { proposalIds: [ready], planToken: 'c'.repeat(64) } });
-  plugin.onunload();
-});
-
-test('empty selections and changed selected previews cannot apply', async () => {
-  const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
-  const actions: string[] = [];
-  plugin.execute = async action => {
-    actions.push(action); plugin.runner.snapshot.status = 'completed';
-    if (action === 'readiness') return { items: [{ id: 'a'.repeat(24), kind: 'link', decision: 'approved', state: 'ready', path: 'Reviews/Links/a.md' }] };
-    return { can_apply: false, selected_ids: [], plan_token: 'c'.repeat(64) };
-  };
-  await plugin.previewReviews();
-  const walk = (el: Element): Element[] => [el, ...el.children.flatMap(walk)];
-  const elements = walk(Modal.opened[0].contentEl);
-  const toggle = elements.find(el => el.events.has('change'))!;
-  toggle.checked = false; toggle.events.get('change')!();
-  elements.find(el => el.text === 'Preview selected')!.events.get('click')!();
-  assert.deepEqual(actions, ['readiness']);
-  Modal.opened = [];
-  await plugin.previewReviews(['a'.repeat(24)]);
-  assert.equal(Modal.opened.length, 0);
-  assert.deepEqual(actions, ['readiness', 'preview']);
-  plugin.onunload();
 });
 
 test('review refresh opens its new pending file without synchronization or apply', async () => {
@@ -991,6 +940,25 @@ const walk = (el: Element): Element[] => [el, ...el.children.flatMap(walk)];
 const click = (root: Element, label: string, index = 0) => walk(root).filter(el => el.text === label)[index]!.events.get('click')!();
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+// A window host that records what the window asks for, without Python.
+function fakeHost(report: () => RecordValue, reply?: (request: RecordValue) => RecordValue) {
+  const calls: { kind: string; value?: unknown }[] = [];
+  const host: ReviewHost = {
+    busy: () => false,
+    load: async () => { calls.push({ kind: 'load' }); return report(); },
+    submit: async request => { calls.push({ kind: 'submit', value: request }); return reply ? reply(request) : { results: [], preview: null, readiness: report() }; },
+    applyPreview: (preview, done) => { calls.push({ kind: 'preview', value: preview }); done(); },
+    compare: () => { calls.push({ kind: 'compare' }); },
+    confirm: (_title, _message, proceed) => { calls.push({ kind: 'confirm' }); proceed(); },
+    closed: () => { calls.push({ kind: 'closed' }); },
+  };
+  return { host, calls };
+}
+const pick = (root: Element, index: number, value: string) => {
+  const select = walk(root).filter(el => Object.keys(el.options).length)[index]!;
+  select.value = value; select.events.get('change')!();
+};
+
 test('the review window orders tabs as suggested and opens the first tab with work', async () => {
   assert.equal(suggestedTab(reviewReport()), 'concepts');
   assert.deepEqual(tabCounts(reviewReport()), { summaries: 0, concepts: 1, links: 1, revisions: 2, removals: 0 });
@@ -1001,65 +969,99 @@ test('the review window orders tabs as suggested and opens the first tab with wo
   const window = Modal.opened[0].contentEl;
   const tabs = walk(window).filter(el => /^\d\. /.test(el.text)).map(el => el.text);
   assert.deepEqual(tabs, ['1. Summaries (0)', '2. Concepts (1) · next', '3. Links (1)', '4. Revisions (2)', '5. Removals (0)']);
-  assert.ok(walk(window).some(el => el.text === 'Merge'));
+  assert.ok(walk(window).some(el => Object.values(el.options).includes('Merge: the agent drafts the merged concept')));
   click(window, '3. Links (1)');
-  assert.ok(walk(window).some(el => el.text === 'My Notes/a.md → Concepts/X.md (method)'));
+  assert.ok(walk(window).some(el => el.text === 'X'));  // Links are grouped under their concept.
+  assert.ok(walk(window).some(el => el.text === 'My Notes/a.md → method'));
   plugin.onunload();
 });
 
-test('decisions, done revisions and drafted edits go through Python and reload the window', async () => {
-  const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
-  const actions: { action: string; selection: unknown }[] = [];
-  plugin.execute = async (action, _quiet, selection) => {
-    actions.push({ action, selection }); plugin.runner.snapshot.status = 'completed';
-    if (action === 'draftEdit') return { note: 'Literature/paper.md', explanation: 'Qualified.', persistence: 'Until reprocessed.', diff: '-old\n+new', plan_token: 'e'.repeat(64) };
-    return reviewReport();
-  };
-  await plugin.openReviewCenter('links');
-  const window = Modal.opened[0].contentEl;
-  click(window, 'Approve'); await settle();
-  assert.deepEqual(actions.slice(1, 3), [{ action: 'decide', selection: { id: LINK, status: 'approved' } }, { action: 'readiness', selection: undefined }]);
-  click(window, '4. Revisions (2)');
-  assert.equal(walk(window).filter(el => el.text === 'Draft edit').length, 1);  // Only the generated note.
-  assert.ok(walk(window).some(el => el.text === 'Copy suggestion'));
-  click(window, 'Done'); await settle();
-  assert.deepEqual(actions[3], { action: 'done', selection: { id: OWN } });
-  click(window, 'Draft edit');
-  click(Modal.opened[1].contentEl, 'Draft edit'); await settle();  // Confirm the LLM call.
-  assert.deepEqual(actions.at(-2), { action: 'draftEdit', selection: { id: GENERATED } });
-  const draft = Modal.opened[2].contentEl;
-  assert.ok(walk(draft).some(el => el.text.includes('-old\n+new')));
-  click(draft, 'Apply edit'); await settle();
-  assert.deepEqual(actions.at(-2), { action: 'applyEdit', selection: { id: GENERATED, planToken: 'e'.repeat(64) } });
-  plugin.onunload();
+test('choices stay in the window until one Apply runs them all', async () => {
+  const { host, calls } = fakeHost(reviewReport);
+  const window = new ReviewCenterModal(new App(), host, reviewReport(), 'links'); window.open();
+  const el = window.contentEl;
+  pick(el, 0, 'approve');
+  click(el, '4. Revisions (2)');
+  assert.deepEqual(Object.keys(walk(el).filter(e => Object.keys(e.options).length)[0].options), ['', 'done', 'dismiss']);
+  assert.deepEqual(Object.keys(walk(el).filter(e => Object.keys(e.options).length)[1].options), ['', 'done', 'dismiss', 'draft']);
+  pick(el, 0, 'done');
+  pick(el, 1, 'draft');
+  assert.deepEqual(calls, []);  // Nothing ran yet.
+  assert.ok(walk(el).some(e => e.text === '3 choices, 1 of them run an agent.'));
+  click(el, 'Apply choices'); await settle();
+  assert.deepEqual(calls.map(c => c.kind), ['confirm', 'submit']);  // The agent call is confirmed first.
+  assert.deepEqual(calls[1].value, { choices: [
+    { id: LINK, action: 'approve' }, { id: OWN, action: 'done' }, { id: GENERATED, action: 'draft' },
+  ], consolidations: [] });
+  assert.ok(walk(el).some(e => e.text === 'No choices yet.'));  // Fresh choices after the batch.
 });
 
-test('merging similar concepts asks the agent for a merge only after confirmation', async () => {
-  const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
-  const actions: { action: string; selection: unknown }[] = [];
-  plugin.execute = async (action, _quiet, selection) => {
-    actions.push({ action, selection }); plugin.runner.snapshot.status = 'completed'; return reviewReport();
+test('a drafted rewrite can be changed before it is applied', async () => {
+  const drafted = () => {
+    const report = reviewReport();
+    (report.items[2].summary as RecordValue).draft = { token: 'f'.repeat(64), explanation: 'Qualified.', persistence: 'Until reprocessed.',
+      edits: [{ original: 'Old passage.', replacement: 'New passage.' }] };
+    return report;
   };
-  await plugin.openReviewCenter();
-  click(Modal.opened[0].contentEl, 'Merge');
-  assert.equal(actions.length, 1);
-  click(Modal.opened[1].contentEl, 'Draft merge'); await settle();
-  assert.deepEqual(actions[1], { action: 'consolidate', selection: { id: GROUP, merge: true } });
+  const { host, calls } = fakeHost(drafted);
+  const window = new ReviewCenterModal(new App(), host, drafted(), 'revisions'); window.open();
+  const el = window.contentEl;
+  assert.ok(walk(el).some(e => e.text === 'Old passage.'));
+  const area = walk(el).find(e => e.cls === 'research-vault-rewrite-text')!;
+  assert.equal(area.value, 'New passage.');
+  area.value = 'My better passage.'; area.events.get('input')!();
+  click(el, 'Apply choices'); await settle();
+  assert.deepEqual(calls[0].value, { choices: [
+    { id: GENERATED, action: 'rewrite', token: 'f'.repeat(64), replacements: ['My better passage.'] },
+  ], consolidations: [] });
+});
+
+test('approvals from the batch go to the exact preview, then the window reloads', async () => {
+  const approved = () => ({ items: [{ id: LINK, kind: 'link', decision: 'approved', state: 'ready', path: 'Reviews/Links/a.md', reason: '',
+    summary: { source: 'My Notes/a.md', target: 'Concepts/X.md', relationship: 'method', justification: '' } }] });
+  const preview = { selected_ids: [LINK], can_apply: true, plan_token: 'c'.repeat(64) };
+  const { host, calls } = fakeHost(approved, () => ({ results: [{ id: LINK, action: 'approve', ok: true }], preview, readiness: approved() }));
+  const window = new ReviewCenterModal(new App(), host, approved(), 'links'); window.open();
+  click(window.contentEl, 'Apply choices'); await settle();  // Approved reviews start chosen.
+  assert.deepEqual(calls.map(c => c.kind), ['submit', 'preview', 'load']);
+  assert.deepEqual(calls[1].value, preview);
+});
+
+test('failed choices are shown and concept merges are sent with the batch', async () => {
+  const { host, calls } = fakeHost(reviewReport, () => ({
+    results: [{ id: GROUP, action: 'compare', ok: false, error: 'The requested merge was answered with another operation' }],
+    preview: null, readiness: reviewReport() }));
+  const window = new ReviewCenterModal(new App(), host, reviewReport(), 'concepts'); window.open();
+  pick(window.contentEl, 0, 'merge');
+  click(window.contentEl, 'Apply choices'); await settle();
+  assert.deepEqual(calls[1].value, { choices: [], consolidations: [{ id: GROUP, merge: true }] });
+  assert.ok(walk(window.contentEl).some(e => e.text.includes('another operation')));
+});
+
+test('the batch request reaches Python through a one-time file', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  const root = await mkdtemp(path.join(os.tmpdir(), 'review-request-'));
+  plugin.app.vault.adapter = new FileSystemAdapter(root);
+  let seen: unknown;
+  plugin.execute = async (action, _quiet, selection) => {
+    plugin.runner.snapshot.status = 'completed';
+    const id = (selection as { reviewRequestId: string }).reviewRequestId;
+    seen = { action, request: JSON.parse(await readFile(path.join(root, '.pipeline', `review-request-${id}.json`), 'utf8')) };
+    return { results: [] };
+  };
+  await plugin.reviewHost().submit({ choices: [{ id: LINK, action: 'reject' }], consolidations: [] });
+  assert.deepEqual(seen, { action: 'batch', request: { choices: [{ id: LINK, action: 'reject' }], consolidations: [] } });
+  assert.deepEqual(await readdir(path.join(root, '.pipeline')), []);  // Removed afterwards.
   plugin.onunload();
 });
 
 test('review window actions pass only validated literal arguments', async () => {
-  const id = 'e'.repeat(24), token = 'f'.repeat(64);
+  const id = 'e'.repeat(24), request = 'a'.repeat(32);
   const run = (action: keyof typeof ACTION_ARGS, selection: object) => prepare('/synthetic-vault', native, 'linux', action, neverSpawn, noCheck, selection);
-  assert.deepEqual((await run('decide', { id, status: 'rejected' })).args.slice(-5), ['review', 'decide', id, '--status', 'rejected']);
-  assert.deepEqual((await run('done', { id })).args.slice(-3), ['review', 'done', id]);
-  assert.deepEqual((await run('draftEdit', { id, again: true })).args.slice(-4), ['review', 'draft-edit', id, '--again']);
-  assert.deepEqual((await run('applyEdit', { id, planToken: token })).args.slice(-5), ['review', 'apply-edit', id, '--plan-token', token]);
+  assert.deepEqual((await run('batch', { reviewRequestId: request })).args.slice(-4), ['review', 'batch', '--request-id', request]);
   assert.deepEqual((await run('consolidate', { id, merge: true })).args.slice(-4), ['concepts', 'suggest', id, '--merge']);
-  await assert.rejects(run('decide', { id }), /valid review decision/);
-  await assert.rejects(run('decide', { id, status: 'done' }), /valid review decision/);
-  await assert.rejects(run('done', { id, status: 'approved' }), /valid review decision/);
-  await assert.rejects(run('done', { id: '--all' }), /valid review/);
+  await assert.rejects(run('batch', {}), /review request/);
+  await assert.rejects(run('batch', { reviewRequestId: '--all' }), /review request/);
+  await assert.rejects(run('status', { reviewRequestId: request }), /review request/);
   await assert.rejects(run('refresh', { id, merge: true }), /merge/);
-  await assert.rejects(run('done', { id, again: true }), /edit draft/);
 });

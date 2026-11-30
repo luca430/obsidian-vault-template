@@ -34,7 +34,7 @@ def readiness(root, state, notes, reviews, config):
             "reason": "Awaiting explicit approval.",
             "refreshable": record["kind"] in {"link", "claim"},
             "notes": sorted(record["expected"]),
-            "summary": review_summary(record, notes),
+            "summary": review_summary(record, notes, pid),
         }
         items[pid] = item
         if differences:

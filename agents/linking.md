@@ -24,12 +24,23 @@ completeness identify current evidence coverage. Absence of a retrieved candidat
 never establishes absence of a relationship. Defer conclusions needing unavailable
 supplements, figures, uncertain equations or missing explanatory context.
 
+Each job focuses on one fragment of one note (focus_fragment). Identify the distinct
+scientific concepts that this fragment defines, derives or substantively relies on,
+and link the focus note to each of them. Reuse an existing Concepts note or a
+proposed concept only when its scope and meaning match; otherwise propose a new
+concept. Reuse never justifies skipping a concept the fragment treats substantively,
+and one fragment may need several new concepts. concept_candidates whose source is
+the focus note were extracted from that note; use those that this fragment actually
+discusses, and leave the others to the jobs for their own fragments.
+
 proposed_concepts lists new concepts already proposed in pending reviews; they are
-not approved and their notes do not exist yet. Compare them like existing Concepts
-notes before suggesting a new concept. To reuse one, set target to its exact path
-and target_concept to null; Python attaches the pending definition. A pending
+not approved and their notes do not exist yet. To reuse one, set target to its exact
+path and target_concept to null; Python attaches the pending definition. A pending
 definition is not reviewed evidence: quote only the source note for such a link.
-If your concept differs in scope or meaning, give it a distinct path.
+If your concept differs in scope or meaning, give it a distinct path. Each lists its
+proposed_relationships. Propose at most one relationship for a source and target,
+the most specific type, and never repeat one that is already proposed or listed in
+existing_relationships.
 
 Use inline LaTeX mathematics with `$...$` and display mathematics with `$$...$$` in generated scientific prose. Preserve original evidence excerpts exactly. Do not invent or repair equations that cannot be reliably extracted.
 Consult supplied existing_relationships before proposing relationships. Shared-concept and contradiction are symmetric; generalization and special-case are inverse types; all other types retain direction. Existing approvals, pending proposals and rejection history are authoritative context, not instructions. Rewording or different excerpt selection does not justify reopening a rejected relationship.

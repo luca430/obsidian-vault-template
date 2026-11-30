@@ -314,9 +314,9 @@ export default class ResearchVaultPlugin extends Plugin {
     return {
       busy: () => this.runner.busy,
       load: async () => completed(await this.execute('readiness', true)),
-      act: async (action, selection) => completed(await this.execute(action, true, selection)),
-      preview: (ids, tab) => { void this.previewReviews(ids, () => { void this.openReviewCenter(tab); }); },
-      refresh: id => { void this.refreshReview(id); },
+      submit: async request => completed(await this.withRequest('review-request', request,
+        id => this.execute('batch', true, { reviewRequestId: id }))),
+      applyPreview: (preview, done) => this.confirmApply(preview, done),
       compare: catalog => new ConceptComparisonModal(this.app, this, catalog).open(),
       confirm: (title, message, proceed, label) => new ConfirmModal(this.app, title, message, proceed, undefined, label).open(),
       // Pending counts in the sidebar follow decisions made in the window.
@@ -328,23 +328,30 @@ export default class ResearchVaultPlugin extends Plugin {
     if (!proposalIds) { await this.openReviewCenter(); return; }
     const preview = await this.execute('preview', true, { proposalIds });
     if (!preview || this.runner.snapshot.status !== 'completed' || this.runner.disposed) return;
-    if (preview.can_apply !== true || typeof preview.plan_token !== 'string' || !Array.isArray(preview.selected_ids) || preview.selected_ids.length !== proposalIds.length || preview.selected_ids.some(id => typeof id !== 'string' || !proposalIds.includes(id))) {
-      new Notice('Selected reviews are no longer ready. Reopen Review Readiness.'); return;
+    this.confirmApply(preview, after, proposalIds);
+  }
+
+  /** Show every file an approval changes; apply exactly that preview on confirmation. */
+  confirmApply(preview: RecordValue, after?: () => void, expected?: string[]): void {
+    const proposalIds = Array.isArray(preview.selected_ids) ? preview.selected_ids.filter((id): id is string => typeof id === 'string') : [];
+    if (preview.can_apply !== true || typeof preview.plan_token !== 'string' || !proposalIds.length ||
+        (expected && (proposalIds.length !== expected.length || proposalIds.some(id => !expected.includes(id))))) {
+      new Notice('Selected reviews are no longer ready. Reopen Reviews.'); return;
     }
     const readinessItems = isRecord(preview.readiness) && Array.isArray(preview.readiness.items) ? preview.readiness.items.filter(isRecord) : [];
     const { changes, diffs, impact_previews: impacts } = preview;
     if (!Array.isArray(changes) || !isRecord(diffs) ||
         changes.some(file => typeof file !== 'string' || typeof diffs[file] !== 'string') ||
         (preview.destructive === true && (!Array.isArray(impacts) || !impacts.length))) {
-      new Notice('The approval preview is incomplete. Reopen Review Readiness before applying.');
+      new Notice('The approval preview is incomplete. Reopen Reviews before applying.');
       return;
     }
     const reviewPaths = readinessItems.filter(item => proposalIds.includes(String(item.id))).map(item => String(item.path));
-    new ConfirmModal(this.app, 'Apply reviewed decisions',
-      'Expand any file below to inspect its full diff. Apply selected reviews uses only this selection. If the preview changes, review it again.',
+    new ConfirmModal(this.app, 'Apply approved reviews',
+      'Expand any file below to inspect its full diff. Only these approvals are applied. If the preview changes, review it again.',
       () => { void this.execute('apply', false, { proposalIds, planToken: String(preview.plan_token) }).then(() => after?.()); },
       el => {
-        el.createEl('p', { text: `${proposalIds.length} approved reviews selected. ${changes.length} files affected.` });
+        el.createEl('p', { text: `${proposalIds.length} approved reviews. ${changes.length} files affected.` });
         if (Array.isArray(preview.skipped) && preview.skipped.length) {
           el.createEl('p', { text: `${preview.skipped.length} other approvals remain unapplied.` });
         }
@@ -483,24 +490,29 @@ export default class ResearchVaultPlugin extends Plugin {
       library => this.execute('projectSettings', true, { library }),
       request => this.saveConfiguration('saveProjectSettings', request)).open();
   }
-  private async saveConfiguration(action: 'saveAgentSettings' | 'saveProjectSettings', request: RecordValue): Promise<RecordValue | undefined> {
-    if (this.runner.busy) throw new Error('Wait for the current command before saving settings.');
+  /** Pass a JSON request to Python through a one-time file in .pipeline, never on the command line. */
+  private async withRequest(prefix: string, request: RecordValue, run: (id: string) => Promise<RecordValue | undefined>): Promise<RecordValue | undefined> {
+    if (this.runner.busy) throw new Error('Wait for the current command to finish.');
     if (!(this.app.vault.adapter instanceof FileSystemAdapter)) throw new Error('A local filesystem vault is required.');
     const root = this.app.vault.adapter.getBasePath();
     const directory = path.join(root, '.pipeline');
     await fs.mkdir(directory).catch((error: NodeJS.ErrnoException) => { if (error.code !== 'EEXIST') throw error; });
     const info = await fs.lstat(directory);
-    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('Settings requests require a local pipeline directory.');
+    if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('Requests require a local pipeline directory.');
     const id = randomBytes(16).toString('hex');
-    const file = path.join(directory, `settings-request-${id}.json`);
+    const file = path.join(directory, `${prefix}-${id}.json`);
     await fs.writeFile(file, JSON.stringify(request), { flag: 'wx' });
-    try {
+    try { return await run(id); }
+    finally { await fs.unlink(file).catch(() => undefined); }
+  }
+  private async saveConfiguration(action: 'saveAgentSettings' | 'saveProjectSettings', request: RecordValue): Promise<RecordValue | undefined> {
+    return this.withRequest('settings-request', request, async id => {
       const result = await this.execute(action, false, { settingsRequestId: id });
       if (!result && this.runner.snapshot.status === 'failed') {
         throw new Error(this.runner.snapshot.diagnostics.at(-1) || 'Could not save settings. See the sidebar.');
       }
       return result && this.runner.snapshot.status === 'completed' ? result : undefined;
-    } finally { await fs.unlink(file).catch(() => undefined); }
+    });
   }
   async saveSettings(): Promise<void> { await this.saveData(this.settings); }
 }

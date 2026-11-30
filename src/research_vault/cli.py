@@ -69,9 +69,11 @@ def main(argv: list[str] | None = None) -> int:
             "done",
             "draft-edit",
             "apply-edit",
+            "batch",
         ],
     )
     review.add_argument("id", nargs="?")
+    review.add_argument("--request-id", help="batch: the review window's request file in .pipeline")
     review.add_argument("--status", choices=["pending", "approved", "rejected"])
     review.add_argument(
         "--again", action="store_true", help="draft-edit: request a new draft, not the cached one"
@@ -274,6 +276,17 @@ def main(argv: list[str] | None = None) -> int:
             elif args.action in {"status", "candidates"}:
                 report = pipeline.review_status()
                 result = report if args.action == "status" else report["concept_candidates"]
+            elif args.action == "batch":
+                from . import review_actions
+                from .storage import read_json
+
+                if not args.request_id or not re.fullmatch(r"[a-f0-9]{32}", args.request_id):
+                    raise VaultError("Invalid review request identifier")
+                path = inside(pipeline.root, f".pipeline/review-request-{args.request_id}.json")
+                with lock(pipeline.root):
+                    recover(pipeline.root)
+                    result = review_actions.batch(pipeline, read_json(path))
+                path.unlink(missing_ok=True)
             else:
                 if not args.id and not getattr(args, "member", None):
                     raise VaultError("Specify a review or candidate ID")
