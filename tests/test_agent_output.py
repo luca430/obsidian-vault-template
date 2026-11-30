@@ -3,7 +3,7 @@ from copy import deepcopy
 import pytest
 from conftest import link
 
-from research_vault.agents import no_edges, validate_output
+from research_vault.agents import no_edges, validate_output, validate_summary
 from research_vault.consolidations import validate_suggestion
 from research_vault.reviews import proposal
 from research_vault.storage import VaultError, frontmatter
@@ -34,6 +34,30 @@ def test_summaries_allow_function_application_in_math(role, math):
 
     assert validate_output(role, result) == original
     assert result == original
+
+
+@pytest.mark.parametrize("role", ["literature", "manuscript"])
+def test_verbatim_quotes_with_link_like_notation_are_shown_literally(role):
+    # A measure in a LaTeX equation environment, outside $...$ delimiters.
+    source = "\\begin{equation}\n  C := \\int_X [P'-P](\\dd x) [[a]] <!-- x -->\n\\end{equation}"
+    evidence = [{"source": "SYNTH001", "locator": "page 1", "quote": source}]
+    result = {
+        "title": "Synthetic summary",
+        "summary": "A synthetic definition.",
+        "evidence": evidence,
+        "claims": [
+            {"statement": "Defined.", "evidence": deepcopy(evidence), "uncertainty": "None."}
+        ],
+    }
+    validate_output(role, result)
+    quote = result["claims"][0]["evidence"][0]["quote"]
+    assert "&#93;(" in quote and "[&#91;" in quote and "&lt;!--" in quote
+    no_edges(quote)
+    assert validate_output(role, deepcopy(result)) == result  # Cached replays are stable.
+    pages = [{"source": "SYNTH001", "locator": "page 1", "text": source}]
+    assert validate_summary(result, pages) == []  # The quote still matches its source.
+    with pytest.raises(VaultError, match="links or reserved"):
+        validate_output(role, {**result, "summary": "[note](Concepts/note.md)"})
 
 
 @pytest.mark.parametrize(

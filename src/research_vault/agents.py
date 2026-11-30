@@ -216,11 +216,40 @@ def no_edges(text: str | dict | list) -> None:
         raise VaultError("Agent output contains links or reserved managed-note syntax")
 
 
+# Verbatim source excerpts may contain notation that reads as link syntax, such as a
+# measure written [P'-P](dx) in a LaTeX equation environment. HTML entities display the
+# same characters in Obsidian without forming a link, wikilink or comment.
+QUOTE_ESCAPES = ((r"\]\s*\(", "]", "&#93;"), (r"\[\[", "[[", "[&#91;"), (r"<!--", "<", "&lt;"))
+
+
+def neutral_quote(text: str) -> str:
+    """A source quote whose link-like syntax is shown literally instead of linking."""
+    try:
+        no_edges(text)
+        return text
+    except VaultError:
+        pass
+    for pattern, character, entity in QUOTE_ESCAPES:
+        text = re.sub(pattern, lambda m: m[0].replace(character, entity, 1), text)
+    return "&#45;" + text[1:] if text.startswith("---\n") else text
+
+
+def plain_quote(text: str) -> str:
+    for entity, character in (("&#93;", "]"), ("&#91;", "["), ("&lt;", "<"), ("&#45;", "-")):
+        text = text.replace(entity, character)
+    return text
+
+
 def validate_output(role: str, result: dict) -> dict:
     try:
         validate(result, SCHEMAS[role])
     except ValidationError as exc:
         raise VaultError(f"Invalid {role} output: {exc.message}") from exc
+    if role in {"literature", "manuscript"}:
+        for evidence in result["evidence"] + [
+            e for claim in result.get("claims", []) for e in claim["evidence"]
+        ]:
+            evidence["quote"] = neutral_quote(evidence["quote"])
     no_edges(result)
     return result
 
@@ -249,7 +278,7 @@ def validate_summary(result: dict, pages: list[dict]) -> list[dict]:
         if not matches:
             raise VaultError("Summary evidence source/locator is absent from the processed sources")
         if not any(
-            normalized(evidence["quote"])
+            normalized(plain_quote(evidence["quote"]))
             in normalized(p.get("context_before", "") + p["text"] + p.get("context_after", ""))
             for p in matches
         ):

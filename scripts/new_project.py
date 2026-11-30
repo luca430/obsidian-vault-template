@@ -31,7 +31,8 @@ WINDOWS = os.name == "nt"
 
 def run(command: list[str], cwd: Path | None = None) -> None:
     print("+ " + " ".join(command), flush=True)
-    subprocess.run(command, cwd=cwd, check=True)
+    if subprocess.run(command, cwd=cwd).returncode:
+        raise SystemExit(f"Stopped: {command[0]} failed (see its message above).")
 
 
 def output(command: list[str], cwd: Path | None = None) -> str | None:
@@ -102,7 +103,18 @@ def main() -> int:
         source = str(REPO)
         upstream = output(["git", "remote", "get-url", "origin"], REPO)
 
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        # Windows keeps a deleted folder's name reserved while a program still has
+        # it open (for example Obsidian with that vault open). WSL then neither
+        # lists it nor can create it.
+        raise SystemExit(
+            f"{target} cannot be created: the name is still in use by Windows, usually "
+            "because the folder was deleted while a program (Obsidian, Explorer, an "
+            "editor or a terminal) still had it open. Close those programs, or run "
+            "`wsl --shutdown` from Windows, or restart Windows; or choose another name."
+        ) from None
     run(["git", "clone", source, str(target)])
     if upstream:
         # Pull future updates from the published repository, not from this checkout.
