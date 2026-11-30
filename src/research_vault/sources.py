@@ -183,11 +183,23 @@ def inspect_pdf(path: Path, source: str, settings: dict) -> list[dict]:
 
 
 def latex(config: Config, path: Path) -> tuple[list[dict], dict[str, str]]:
+    """Read a LaTeX project once, in reading order, attributing text to its file.
+
+    Each \\input/\\include is replaced by the included file's text, and the
+    result is split into consecutive segments, one per stretch of a single file.
+    Every character is sent to the model exactly once, evidence can still cite the
+    file it came from, and section order follows the compiled document.
+    """
     hashes: dict[str, str] = {}
     pages = []
     active: set[Path] = set()
+    directive = re.compile(r"\\(?:input|include)\s*\{([^{}]+)\}")
 
-    def visit(current: Path) -> str:
+    def emit(current: Path, text: str) -> None:
+        if text.strip():
+            pages.append({"source": str(current), "locator": "LaTeX source", "text": text})
+
+    def visit(current: Path) -> None:
         current = config.authorized(str(current))
         if current in active:
             raise VaultError(f"Cyclic LaTeX include: {current.name}")
@@ -198,26 +210,22 @@ def latex(config: Config, path: Path) -> tuple[list[dict], dict[str, str]]:
         hashes[str(current)] = file_hash(current)
         # Keep mathematics; remove only unescaped comment tails for include parsing.
         text = re.sub(r"(?<!\\)%[^\n]*", "", text)
-        # Match complete control words so commands like \includegraphics are ignored here.
+        # Match complete control words so commands like \\includegraphics are ignored here.
         if re.search(r"\\(?:input|include)(?![A-Za-z])\s*(?!\s*\{)[^\s{]", text):
             raise VaultError("Only literal braced LaTeX input/include directives are supported")
-        pages.append({"source": str(current), "locator": "LaTeX source", "text": text})
-
-        def expand(match: re.Match) -> str:
+        cursor = 0
+        for match in directive.finditer(text):
             name = match.group(1)
             if any(c in name for c in "\\#$~") or Path(name).is_absolute():
                 raise VaultError("Dynamic or absolute LaTeX includes are unsupported")
+            emit(current, text[cursor : match.start()])
             child = current.parent / name
-            if not child.suffix:
-                child = child.with_suffix(".tex")
-            return "\n" + visit(child) + "\n"
-
-        resolved = re.sub(r"\\(?:input|include)\s*\{([^{}]+)\}", expand, text)
+            visit(child if child.suffix else child.with_suffix(".tex"))
+            cursor = match.end()
+        emit(current, text[cursor:])
         active.remove(current)
-        return resolved
 
-    resolved = visit(path)
-    pages.append({"source": str(path), "locator": "resolved LaTeX", "text": resolved})
+    visit(path)
     return pages, hashes
 
 

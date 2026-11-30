@@ -76,8 +76,38 @@ def test_latex_preserves_graphics_commands_in_included_source(vault):
     pages, hashes = latex(pipeline.config, main)
 
     assert set(hashes) == {str(main.resolve()), str(chapter.resolve())}
-    assert pages[-1]["locator"] == "resolved LaTeX"
-    assert pages[-1]["text"].strip() == "\n".join(graphics_commands)
+    assert [p["source"] for p in pages] == [str(chapter.resolve())]
+    assert pages[0]["text"].strip() == "\n".join(graphics_commands)
+
+
+def test_latex_sends_each_file_once_in_reading_order(vault):
+    from research_vault.chunking import outline, section_chunks
+
+    _, source, _, _, pipeline = vault
+    main, intro, methods = source / "main.tex", source / "intro.tex", source / "methods.tex"
+    main.write_text(
+        "\\section{Overview}\nOpening.\n\\input{intro}\nBetween.\n\\include{methods}\n"
+        "\\section{Appendix}\nClosing. % private remark\n",
+        encoding="utf-8",
+    )
+    intro.write_text("\\section{Introduction}\nIntro text $x^2$.\n", encoding="utf-8")
+    methods.write_text("\\section{Methods}\nMethod text.\n", encoding="utf-8")
+    pages, hashes = latex(pipeline.config, main)
+    files = [Path(p["source"]).name for p in pages]
+    assert files == ["main.tex", "intro.tex", "main.tex", "methods.tex", "main.tex"]
+    assert {p["locator"] for p in pages} == {"LaTeX source"}
+    text = "".join(p["text"] for p in pages)
+    for fragment in ("Opening.", "Intro text", "Between.", "Method text.", "Closing."):
+        assert text.count(fragment) == 1
+    assert "\\input" not in text and "\\include" not in text and "private" not in text
+    assert [h["heading"] for h in outline(pages)] == [
+        "Overview",
+        "Introduction",
+        "Methods",
+        "Appendix",
+    ]
+    assert sum(len(c["text"]) for c in section_chunks(pages, 60000)) == len(text)
+    assert len(hashes) == 3
 
 
 def test_lock_exclusion_and_release(vault):
