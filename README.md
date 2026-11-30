@@ -353,6 +353,7 @@ so the right model differs per agent:
 | `synthesis` | 1 per fragment of a new or changed note | Same as `linking` | Large input, small output |
 | `maintenance` | 1 per fragment of a new or changed note | Same as `linking` | Large input, very small output |
 | `consolidation` | 1 per concept merge you ask for | Only on request | Medium input, small output |
+| `editing` | 1 per revision edit you ask it to draft | Only on request | One note in, small output |
 
 As an order of magnitude from one test vault: `linking`, `synthesis` and
 `maintenance` calls each read about 40K tokens (the focus fragment plus up to
@@ -384,6 +385,7 @@ plan limits are used.
 | `synthesis` | `claude-sonnet-5-5` | medium | high (lower it if revisions become nitpicks) |
 | `maintenance` | `claude-haiku-5-5` | low | medium |
 | `consolidation` | `claude-opus-5-5` | medium | high |
+| `editing` | `claude-sonnet-5-5` | medium | high |
 
 The recommendations use full `claude-…` model IDs rather than the
 `opus`/`sonnet`/`haiku` aliases: for a full ID the adapter rejects output from any
@@ -404,6 +406,7 @@ not suggested for any agent by default.
 | `synthesis` | `gpt-6.2-sol` | medium | high |
 | `maintenance` | `gpt-6-luna` | low | medium |
 | `consolidation` | `gpt-6.2-sol` | high | `gpt-6.2-astra` medium |
+| `editing` | `gpt-6.2-sol` | medium | high |
 
 If you turn recommendations off, set `reasoning_effort` explicitly for Codex: the
 Sol and Astra models default to low when it is omitted. Avoid the `ultra` effort
@@ -889,13 +892,14 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 | Research: Full Sync | `sync --full`, after a warning and confirmation |
 | Research: Dry Run | `sync --dry-run`, inspect changes without authentication, inference or research writes |
 | Research: Interrupt Sync | Cooperatively stop the current plugin sync; record Failed and retain completed work |
-| Research: Apply Reviews | Readiness, explicit selection, selected preview, confirmation, selected apply |
+| Research: Open Reviews | The review window: tabs in the suggested order, decisions, merges, revision edits and selected apply (see [The review window](#the-review-window)) |
+| Research: Apply Reviews | Opens the review window, where ready approvals are previewed and applied |
 | Research: Status | `status` |
 | Research: Doctor | `doctor` |
 | Research: Open Dashboard | Open existing `Home.md` |
-| Research: Open Review Queue | Search pending links, claim drafts, removals and revisions |
+| Research: Find Review Note | Search pending links, claim drafts, removals and revisions by file name |
 | Research: Open Review History | Search approved and rejected review records |
-| Research: Review Readiness | Ready approvals, stale diffs, refresh actions and concept consolidation candidates |
+| Research: Review Readiness | Opens the review window |
 | Research: Project Setup | Choose the Zotero collection and register personal works |
 
 Click the **microscope ribbon icon** or **Settings → Research Vault → Open sidebar**
@@ -1090,6 +1094,53 @@ the preset format. No extra graph plugin is needed. See the official
 
 ## Review conceptual relationships
 
+### The review window
+
+**Open Reviews** in the sidebar (or **Research: Open Reviews**) opens one window
+with a tab per kind of review. The tabs follow the order that keeps reviews valid,
+because each step changes notes that later steps depend on:
+
+1. **Summaries.** Claim drafts rewrite literature and manuscript notes. Links that
+   quote those notes become stale if you approve the drafts later.
+2. **Concepts.** Similar concepts and pending consolidations. Merging concepts
+   that are still only proposed needs no redirect notes; approving their links
+   first creates notes that a later merge must redirect.
+3. **Links.** Approve or reject links once their concepts are settled.
+4. **Revisions.** Edits come last: editing a note makes pending reviews that quote
+   it stale.
+5. **Removals.** Papers that left the collection.
+
+The window opens on the first tab with work and marks it **next**. The order is a
+suggestion: every tab stays available. Each review shows its content (relationship
+and justification, proposed concept, suggestion, merged definition) with buttons:
+
+- **Approve**, **Reject**, **Back to pending.** Python writes only the review's
+  `status`, as if you had edited it in the note. Rejected reviews move to Review
+  History at once.
+- **Preview selected** applies the ready approvals you ticked in the current tab,
+  after showing every changed file, as Apply Reviews always did.
+- **Merge** (Concepts tab): you decide that similar concepts are one. The
+  consolidation agent drafts the merged definition, keeping the old names as
+  aliases, and the draft appears as a pending merge to approve and apply. **Let
+  the agent compare** asks it instead to choose between merge, keep separate and
+  relate. **Choose concepts** compares concepts with different names.
+- **Done** and **Dismiss** (Revisions tab) record that you handled a revision or
+  that you disagree. Neither changes the note.
+- **Draft edit** (Revisions tab, generated notes only): the `editing` agent drafts
+  the exact change for that revision. You see the diff, then **Apply edit**,
+  **Draft again** or close. Apply writes only that diff, only inside the note's
+  generated section, and only if the note has not changed since the draft; the
+  revision is then recorded as done. For your own notes (`My Notes/`) there is no
+  draft: **Open note** and **Copy suggestion** help you make the change yourself.
+  An applied edit lasts until the note is generated again: for a paper, when its
+  PDFs or summary settings change; for a manuscript, when its source changes, so
+  correct the manuscript itself when the issue is there.
+
+Removal decisions and link or claim `revision` requests are still made in the
+review note itself, as described below.
+
+### Deciding in the review note
+
 After `sync`, open files in `Reviews/Links/` in Obsidian. Each has a stable proposal
 ID, plain-text source/target paths, relationship type, scientific justification,
 evidence, timestamp and `status: pending`. A proposed new concept is contained in
@@ -1248,8 +1299,11 @@ remain in the review history. Rejecting a draft preserves the established note
 and does not cause repeated proposals for identical source content.
 
 Synthesis and maintenance output goes to `Reviews/Revisions/`. These are advisory:
-edit the target note yourself, then mark the revision approved to acknowledge it.
-`apply` records that acknowledgement without rewriting the target. This deliberate
+edit the target note yourself, then mark the revision done (or approved) to
+acknowledge it. `apply` records that acknowledgement without rewriting the target.
+For a generated note, the review window can instead draft the edit and apply the
+exact diff you saw (see [The review window](#the-review-window)); personal notes
+are never edited. This deliberate
 baseline restriction protects personal interpretations and avoids automatic
 scientific prose replacement.
 
@@ -1462,10 +1516,15 @@ The wrapper script selects its own vault directory, even when called from elsewh
 | `review history [ID]` | List archived reviews, or read one complete original record and Markdown |
 | `review reconsider ID --evidence-note PATH --evidence-quote TEXT` | Explicitly request a new pending link/revision with a new exact supporting excerpt |
 | `review status` | Read-only readiness, before/after diffs and concept candidates; no inference |
+| `review decide ID --status approved\|rejected\|pending` | Set one review's status, exactly as editing the note would; never applies it |
+| `review done ID` | Record a revision as handled; the note is not changed |
+| `review draft-edit ID [--again]` | Ask the `editing` agent for the exact edit for a revision on a generated note; prints the diff and a plan token; writes no note |
+| `review apply-edit ID --plan-token TOKEN` | Write that unchanged draft into the note's generated section and record the revision as done |
 | `review refresh ID` | Create a pending replacement, close an already represented duplicate, or direct alternative definitions to comparison; no Sync or inference |
 | `concepts candidates` | Read-only duplicate/conflicting concept candidate groups |
 | `concepts suggest GROUP_ID` | Use configured linking inference to create one pending consolidation |
 | `concepts suggest --member "Concepts/A.md" --member "Concepts/B.md"` | Explicitly compare differently named existing/proposed concepts |
+| `concepts suggest … --merge` | You decided the concepts are one: the agent must draft a merge, still as a pending review |
 | `apply --dry-run` | Complete readiness report, selected ready paths/diffs and removal impact; no writes |
 | `apply --proposal ID --dry-run` | Preview only exact selected approved IDs; repeat `--proposal` for more |
 | `apply --proposal ID --plan-token TOKEN` | Revalidate and apply the unchanged selected preview |

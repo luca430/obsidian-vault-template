@@ -8,6 +8,7 @@ import path from 'node:path';
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal, roles } from './agent-settings';
 import { Action, ReviewSelection, Runner, SyncOptions } from './execution';
 import { ProjectSettingsModal } from './project-settings';
+import { ReviewCenterModal, ReviewHost, TabId } from './review-center';
 import { RecordValue, isRecord, outcome, redact, statusDetails } from './protocol';
 import { ResearchSettings, defaultPython, loadSettings } from './settings';
 
@@ -18,7 +19,8 @@ export const COMMANDS = [
   ['dry', 'Research: Dry Run'], ['apply', 'Research: Apply Reviews'],
   ['interrupt', 'Research: Interrupt Sync'],
   ['status', 'Research: Status'], ['doctor', 'Research: Doctor'],
-  ['dashboard', 'Research: Open Dashboard'], ['reviews', 'Research: Open Review Queue'],
+  ['dashboard', 'Research: Open Dashboard'], ['review-center', 'Research: Open Reviews'],
+  ['reviews', 'Research: Find Review Note'],
   ['review-history', 'Research: Open Review History'],
   ['review-readiness', 'Research: Review Readiness'],
   ['agent-settings', 'Research: Agent Settings'],
@@ -69,69 +71,6 @@ class ConfirmModal extends Modal {
   onClose(): void { this.contentEl.empty(); }
 }
 
-class ReviewReadinessModal extends Modal {
-  constructor(app: App, private plugin: ResearchVaultPlugin, private report: RecordValue) { super(app); }
-  onOpen(): void {
-    const el = this.contentEl;
-    el.createEl('h2', { text: 'Review readiness' });
-    el.createEl('p', { text: 'Select ready approvals to preview. Blocked reviews stay unchanged. Refresh creates a new pending review without running Sync.' });
-    const selected = new Set<string>();
-    const priority = (item: RecordValue) => item.state === 'ready' ? 0 : item.state === 'needs-review' ? 2 : 1;
-    const items = Array.isArray(this.report.items) ? this.report.items.filter(isRecord).sort((a, b) => priority(a) - priority(b)) : [];
-    for (const item of items) {
-      const row = el.createDiv();
-      row.createEl('p', { text: `${item.state}: ${item.path}` });
-      row.createEl('p', { text: String(item.reason ?? '') });
-      const controls = new Setting(row);
-      if (item.state === 'ready' && typeof item.id === 'string') {
-        selected.add(item.id);
-        controls.addToggle(toggle => toggle.setValue(true).onChange(value => {
-          if (value) selected.add(String(item.id)); else selected.delete(String(item.id));
-        }));
-      }
-      controls.addButton(button => button.setButtonText('Open review').onClick(() => {
-        const file = this.app.vault.getAbstractFileByPath(String(item.path));
-        if (file instanceof TFile) void this.app.workspace.getLeaf(false).openFile(file);
-      }));
-      if (item.state === 'needs-revalidation' && item.refreshable === true && typeof item.id === 'string') {
-        controls.addButton(button => button.setButtonText('Refresh review').onClick(() => {
-          this.close(); void this.plugin.refreshReview(String(item.id));
-        }));
-      }
-      if (Array.isArray(item.differences)) {
-        for (const difference of item.differences.filter(isRecord)) {
-          const text = String(difference.diff ?? difference.reason ?? '');
-          row.createEl('pre', { text: `${difference.note}\n${text.slice(0, 16000)}${text.length > 16000 ? '\nDisplay truncated; use review status in the CLI for the full diff.' : ''}`, cls: 'research-vault-diagnostic' });
-        }
-      }
-    }
-    const groups = Array.isArray(this.report.concept_candidates) ? this.report.concept_candidates.filter(isRecord) : [];
-    for (const group of groups) {
-      const row = el.createDiv();
-      row.createEl('h3', { text: 'Possible concept consolidation' });
-      row.createEl('p', { text: String(group.reason ?? '') });
-      if (Array.isArray(group.members)) for (const member of group.members.filter(isRecord)) {
-        row.createEl('p', { text: String(member.path) });
-      }
-      new Setting(row).addButton(button => button.setButtonText('Suggest consolidation').onClick(() => {
-        new ConfirmModal(this.app, 'Prepare a consolidation suggestion',
-          'The configured consolidation agent will compare these candidates and propose merging, keeping them separate, or relating them. This uses inference and creates a pending review for your approval.',
-          () => { this.close(); void this.plugin.suggestConsolidation(String(group.id)); }).open();
-      }));
-    }
-    if (Array.isArray(this.report.concept_catalog)) {
-      new Setting(el).addButton(button => button.setButtonText('Compare other concepts').onClick(() => {
-        new ConceptComparisonModal(this.app, this.plugin, (this.report.concept_catalog as unknown[]).filter(isRecord)).open();
-      }));
-    }
-    new Setting(el).addButton(button => button.setButtonText('Preview selected').onClick(() => {
-      if (!selected.size) { new Notice('Select at least one ready approval.'); return; }
-      this.close(); void this.plugin.previewReviews([...selected]);
-    }));
-  }
-  onClose(): void { this.contentEl.empty(); }
-}
-
 class ConceptComparisonModal extends Modal {
   constructor(app: App, private plugin: ResearchVaultPlugin, private catalog: RecordValue[]) { super(app); }
   onOpen(): void {
@@ -145,12 +84,23 @@ class ConceptComparisonModal extends Modal {
         if (value) selected.add(String(member.path)); else selected.delete(String(member.path));
       }));
     }
-    new Setting(this.contentEl).addButton(button => button.setButtonText('Suggest consolidation').onClick(() => {
-      if (selected.size < 2) { new Notice('Select at least two concepts.'); return; }
-      new ConfirmModal(this.app, 'Prepare a consolidation suggestion',
-        'The configured consolidation agent will compare the selected definitions and source notes. This uses inference and creates a pending review; it does not change the graph.',
-        () => { this.close(); void this.plugin.suggestConsolidation(undefined, [...selected]); }).open();
-    }));
+    const enough = () => {
+      if (selected.size >= 2) return true;
+      new Notice('Select at least two concepts.'); return false;
+    };
+    new Setting(this.contentEl)
+      .addButton(button => button.setButtonText('Merge').setCta().onClick(() => {
+        if (!enough()) return;
+        new ConfirmModal(this.app, 'Merge these concepts',
+          'You decide that the selected concepts are one. The consolidation agent drafts the merged definition (one LLM call); the draft is a pending merge for you to inspect and apply.',
+          () => { this.close(); void this.plugin.suggestConsolidation(undefined, [...selected], true); }, undefined, 'Draft merge').open();
+      }))
+      .addButton(button => button.setButtonText('Let the agent compare').onClick(() => {
+        if (!enough()) return;
+        new ConfirmModal(this.app, 'Prepare a consolidation suggestion',
+          'The configured consolidation agent will compare the selected definitions and source notes. This uses inference and creates a pending review; it does not change the graph.',
+          () => { this.close(); void this.plugin.suggestConsolidation(undefined, [...selected]); }).open();
+      }));
   }
   onClose(): void { this.contentEl.empty(); }
 }
@@ -252,8 +202,8 @@ export class ResearchView extends ItemView {
     stop.addEventListener('click', () => { void this.interrupt(); });
     el.createEl('p', { text: 'Sync reuses completed work and resumes eligible unfinished tasks.' });
     const reviews = group('Reviews');
-    button(reviews, 'Apply Reviews', () => this.plugin.request('apply'));
-    button(reviews, 'Open Review Queue', () => { void this.plugin.openReviews(); }, false);
+    button(reviews, 'Open Reviews', () => { void this.plugin.openReviewCenter(); });
+    button(reviews, 'Find Review Note', () => { void this.plugin.openReviews(); }, false);
     button(reviews, 'Review History', () => { void this.plugin.openReviews(true); });
     const setup = group('Setup and diagnostics');
     button(setup, 'Project Setup', () => { void this.plugin.openProjectSettings(); });
@@ -289,6 +239,7 @@ export default class ResearchVaultPlugin extends Plugin {
       this.addCommand({ id, name, callback: () => {
         if (id === 'dashboard') void this.openDashboard();
         else if (id === 'reviews') this.openReviews();
+        else if (id === 'review-center') void this.openReviewCenter();
         else if (id === 'review-history') this.openReviews(true);
         else if (id === 'agent-settings') void this.openAgentSettings();
         else if (id === 'project-settings') void this.openProjectSettings();
@@ -352,12 +303,29 @@ export default class ResearchVaultPlugin extends Plugin {
     } else start();
   }
 
-  async previewReviews(proposalIds?: string[]): Promise<void> {
-    if (!proposalIds) {
-      const report = await this.execute('readiness', true);
-      if (report && this.runner.snapshot.status === 'completed' && !this.runner.disposed) new ReviewReadinessModal(this.app, this, report).open();
-      return;
-    }
+  async openReviewCenter(tab?: TabId): Promise<void> {
+    if (this.runner.busy) { new Notice('A Research Vault command is already running.'); return; }
+    const report = await this.execute('readiness', true);
+    if (report && this.runner.snapshot.status === 'completed' && !this.runner.disposed) new ReviewCenterModal(this.app, this.reviewHost(), report, tab).open();
+  }
+
+  reviewHost(): ReviewHost {
+    const completed = (result: RecordValue | undefined) => result && this.runner.snapshot.status === 'completed' && !this.runner.disposed ? result : undefined;
+    return {
+      busy: () => this.runner.busy,
+      load: async () => completed(await this.execute('readiness', true)),
+      act: async (action, selection) => completed(await this.execute(action, true, selection)),
+      preview: (ids, tab) => { void this.previewReviews(ids, () => { void this.openReviewCenter(tab); }); },
+      refresh: id => { void this.refreshReview(id); },
+      compare: catalog => new ConceptComparisonModal(this.app, this, catalog).open(),
+      confirm: (title, message, proceed, label) => new ConfirmModal(this.app, title, message, proceed, undefined, label).open(),
+      // Pending counts in the sidebar follow decisions made in the window.
+      closed: () => { if (!this.runner.busy && !this.runner.disposed) void this.execute('status', true); },
+    };
+  }
+
+  async previewReviews(proposalIds?: string[], after?: () => void): Promise<void> {
+    if (!proposalIds) { await this.openReviewCenter(); return; }
     const preview = await this.execute('preview', true, { proposalIds });
     if (!preview || this.runner.snapshot.status !== 'completed' || this.runner.disposed) return;
     if (preview.can_apply !== true || typeof preview.plan_token !== 'string' || !Array.isArray(preview.selected_ids) || preview.selected_ids.length !== proposalIds.length || preview.selected_ids.some(id => typeof id !== 'string' || !proposalIds.includes(id))) {
@@ -374,7 +342,7 @@ export default class ResearchVaultPlugin extends Plugin {
     const reviewPaths = readinessItems.filter(item => proposalIds.includes(String(item.id))).map(item => String(item.path));
     new ConfirmModal(this.app, 'Apply reviewed decisions',
       'Expand any file below to inspect its full diff. Apply selected reviews uses only this selection. If the preview changes, review it again.',
-      () => { void this.execute('apply', false, { proposalIds, planToken: String(preview.plan_token) }); },
+      () => { void this.execute('apply', false, { proposalIds, planToken: String(preview.plan_token) }).then(() => after?.()); },
       el => {
         el.createEl('p', { text: `${proposalIds.length} approved reviews selected. ${changes.length} files affected.` });
         if (Array.isArray(preview.skipped) && preview.skipped.length) {
@@ -403,17 +371,18 @@ export default class ResearchVaultPlugin extends Plugin {
     const result = await this.execute('refresh', false, { id });
     if (result?.outcome === 'concept_comparison_needed') {
       if (typeof result.message === 'string') new Notice(result.message);
-      await this.previewReviews(); return;
+      await this.openReviewCenter('concepts'); return;
     }
     if (result && (result.outcome === 'already_represented' || result.outcome === 'already_closed') && typeof result.message === 'string') new Notice(result.message);
     const file = result && typeof result.path === 'string' ? this.app.vault.getAbstractFileByPath(result.path) : undefined;
     if (file instanceof TFile) await this.app.workspace.getLeaf(false).openFile(file);
   }
 
-  async suggestConsolidation(id?: string, memberPaths?: string[]): Promise<void> {
-    const result = await this.execute('consolidate', false, memberPaths ? { memberPaths } : { id });
-    const file = result && typeof result.path === 'string' ? this.app.vault.getAbstractFileByPath(result.path) : undefined;
-    if (file instanceof TFile) await this.app.workspace.getLeaf(false).openFile(file);
+  async suggestConsolidation(id?: string, memberPaths?: string[], merge = false): Promise<void> {
+    const selection = memberPaths ? { memberPaths } : { id };
+    const result = await this.execute('consolidate', false, merge ? { ...selection, merge } : selection);
+    // The proposal is decided in the Concepts tab, next to the concepts it affects.
+    if (result && this.runner.snapshot.status === 'completed') await this.openReviewCenter('concepts');
   }
 
   async execute(action: Action, quiet = false, selection?: ReviewSelection): Promise<RecordValue | undefined> {

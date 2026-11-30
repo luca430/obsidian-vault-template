@@ -58,8 +58,25 @@ def main(argv: list[str] | None = None) -> int:
     review = commands.add_parser(
         "review", help="Inspect or refresh reviews without synchronization"
     )
-    review.add_argument("action", choices=["status", "refresh", "history", "reconsider"])
+    review.add_argument(
+        "action",
+        choices=[
+            "status",
+            "refresh",
+            "history",
+            "reconsider",
+            "decide",
+            "done",
+            "draft-edit",
+            "apply-edit",
+        ],
+    )
     review.add_argument("id", nargs="?")
+    review.add_argument("--status", choices=["pending", "approved", "rejected"])
+    review.add_argument(
+        "--again", action="store_true", help="draft-edit: request a new draft, not the cached one"
+    )
+    review.add_argument("--plan-token", help="apply-edit: the token of the draft you reviewed")
     review.add_argument("--evidence-note")
     review.add_argument("--evidence-quote")
     migration = commands.add_parser(
@@ -78,6 +95,11 @@ def main(argv: list[str] | None = None) -> int:
         "--member",
         action="append",
         help="Explicit concept paths to compare instead of a candidate ID",
+    )
+    concepts.add_argument(
+        "--merge",
+        action="store_true",
+        help="You decided the concepts are one: the agent drafts the merge",
     )
     settings = commands.add_parser(
         "settings", help="Inspect or explicitly update agent settings without inference"
@@ -259,13 +281,26 @@ def main(argv: list[str] | None = None) -> int:
                     raise VaultError("Choose a candidate ID or explicit members, not both")
                 with lock(pipeline.root):
                     recover(pipeline.root)
-                    result = (
-                        pipeline.reconsider_review(args.id, args.evidence_note, args.evidence_quote)
-                        if args.action == "reconsider"
-                        else pipeline.refresh_review(args.id)
-                        if args.command == "review"
-                        else pipeline.suggest_consolidation(args.id, args.member)
-                    )
+                    from . import review_actions
+
+                    if args.action == "decide":
+                        if not args.status:
+                            raise VaultError("Choose --status pending, approved or rejected")
+                        result = review_actions.decide(pipeline, args.id, args.status)
+                    elif args.action == "done":
+                        result = review_actions.done(pipeline, args.id)
+                    elif args.action == "draft-edit":
+                        result = review_actions.draft_edit(pipeline, args.id, args.again)
+                    elif args.action == "apply-edit":
+                        result = review_actions.apply_edit(pipeline, args.id, args.plan_token)
+                    elif args.action == "reconsider":
+                        result = pipeline.reconsider_review(
+                            args.id, args.evidence_note, args.evidence_quote
+                        )
+                    elif args.command == "review":
+                        result = pipeline.refresh_review(args.id)
+                    else:
+                        result = pipeline.suggest_consolidation(args.id, args.member, args.merge)
             print(json.dumps(result, ensure_ascii=False, indent=2))
             return 0
         if args.command == "sync":

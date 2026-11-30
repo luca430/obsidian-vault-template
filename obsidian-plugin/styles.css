@@ -10,3 +10,6 @@
 .research-vault-status { font-weight: var(--font-semibold); }
 .research-vault-status.status-failed { color: var(--text-error); }
 .research-vault-status.status-incomplete { color: var(--text-warning); }
+.research-vault-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 0.75em; }
+.research-vault-review { border-top: 1px solid var(--background-modifier-border); padding-block: 0.5em; }
+.research-vault-review h4 { margin-block: 0.25em; overflow-wrap: anywhere; }

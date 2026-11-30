@@ -73,6 +73,7 @@ RECOMMENDED = {
             "reasoning_effort": "high",
             "timeout_seconds": 1800,
         },
+        "editing": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
     },
     "claude": {
         "literature": {
@@ -94,6 +95,7 @@ RECOMMENDED = {
             "reasoning_effort": "medium",
             "timeout_seconds": 1800,
         },
+        "editing": {"model": "claude-sonnet-5-5", "reasoning_effort": "medium"},
     },
 }
 ROLES = (
@@ -104,6 +106,7 @@ ROLES = (
     "synthesis",
     "maintenance",
     "consolidation",
+    "editing",
 )
 
 

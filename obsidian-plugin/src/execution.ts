@@ -11,6 +11,8 @@ export const ACTION_ARGS = {
   startup: ['sync', '--startup'], apply: ['apply'], preview: ['apply', '--dry-run'],
   status: ['status'], doctor: ['doctor'],
   readiness: ['review', 'status'], refresh: ['review', 'refresh'], consolidate: ['concepts', 'suggest'],
+  decide: ['review', 'decide'], done: ['review', 'done'],
+  draftEdit: ['review', 'draft-edit'], applyEdit: ['review', 'apply-edit'],
   history: ['review', 'history'],
   agentSettings: ['settings', 'show'], saveAgentSettings: ['settings', 'save'],
   projectSettings: ['settings', 'project'], saveProjectSettings: ['settings', 'save-project'],
@@ -25,6 +27,7 @@ export interface SyncOptions {
 }
 export interface ReviewSelection {
   proposalIds?: string[]; planToken?: string; id?: string; memberPaths?: string[];
+  status?: 'pending' | 'approved' | 'rejected'; again?: boolean; merge?: boolean;
   controlId?: string; settingsRequestId?: string; library?: string; localSetup?: boolean; syncOptions?: SyncOptions;
 }
 export interface Command { executable: string; args: string[]; options: SpawnOptions }
@@ -133,16 +136,28 @@ export async function prepare(
   if (action === 'consolidate' && selection?.memberPaths) {
     if (selection.id || selection.memberPaths.length < 2 || selection.memberPaths.some(p => !/^Concepts\/[^\\\u0000-\u001f]+\.md$/.test(p) || p.split('/').includes('..'))) throw new Error('Select distinct concept paths.');
     for (const member of selection.memberPaths) args.push('--member', member);
-  } else if (action === 'refresh' || action === 'consolidate' || (action === 'history' && selection?.id)) {
+  } else if (['refresh', 'consolidate', 'decide', 'done', 'draftEdit', 'applyEdit'].includes(action) || (action === 'history' && selection?.id)) {
     if (!selection?.id || !/^[a-f0-9]{24}$/.test(selection.id)) throw new Error('Select a valid review or candidate ID.');
     args.push(selection.id);
+  }
+  if (selection?.merge) {
+    if (action !== 'consolidate') throw new Error('Only a concept consolidation can request a merge.');
+    args.push('--merge');
+  }
+  if (selection?.status !== undefined || action === 'decide') {
+    if (action !== 'decide' || !['pending', 'approved', 'rejected'].includes(selection?.status ?? '')) throw new Error('Choose a valid review decision.');
+    args.push('--status', selection!.status!);
+  }
+  if (selection?.again) {
+    if (action !== 'draftEdit') throw new Error('Only an edit draft can be requested again.');
+    args.push('--again');
   }
   if (selection?.proposalIds) {
     if (!['apply', 'preview'].includes(action) || !selection.proposalIds.length || selection.proposalIds.some(id => !/^[a-f0-9]{24}$/.test(id))) throw new Error('Select valid approved proposal IDs.');
     for (const id of selection.proposalIds) args.push('--proposal', id);
   }
   if (selection?.planToken) {
-    if (action !== 'apply' || !/^[a-f0-9]{64}$/.test(selection.planToken)) throw new Error('Invalid review preview token.');
+    if ((action !== 'apply' && action !== 'applyEdit') || !/^[a-f0-9]{64}$/.test(selection.planToken)) throw new Error('Invalid review preview token.');
     args.push('--plan-token', selection.planToken);
   }
   const required: [string, boolean][] = [[python, true], [script, false]];

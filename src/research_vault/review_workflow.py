@@ -9,6 +9,7 @@ from .storage import VaultError, file_hash
 
 
 def readiness(root, state, notes, reviews, config):
+    from .review_actions import review_summary
     from .reviews import apply_decisions
 
     registry = state["proposals"]
@@ -33,6 +34,7 @@ def readiness(root, state, notes, reviews, config):
             "reason": "Awaiting explicit approval.",
             "refreshable": record["kind"] in {"link", "claim"},
             "notes": sorted(record["expected"]),
+            "summary": review_summary(record, notes),
         }
         items[pid] = item
         if differences:

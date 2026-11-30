@@ -38,7 +38,7 @@ __export(main_exports, {
   default: () => ResearchVaultPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian3 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 var import_node_crypto2 = require("node:crypto");
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = __toESM(require("node:path"));
@@ -48,8 +48,8 @@ var import_obsidian = require("obsidian");
 
 // src/protocol.ts
 var isRecord = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-function redact(text2) {
-  return text2.replace(/\b(Bearer\s+)[^\s"',}]+/gi, "$1[REDACTED]").replace(/\bsk-[a-zA-Z0-9_-]+/g, "[REDACTED]").replace(/\b([\w-]*(?:api[_-]?key|token|password|secret|authorization)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,}]+)/gi, "$1[REDACTED]").replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1[REDACTED]@").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+function redact(text3) {
+  return text3.replace(/\b(Bearer\s+)[^\s"',}]+/gi, "$1[REDACTED]").replace(/\bsk-[a-zA-Z0-9_-]+/g, "[REDACTED]").replace(/\b([\w-]*(?:api[_-]?key|token|password|secret|authorization)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,}]+)/gi, "$1[REDACTED]").replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1[REDACTED]@").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 }
 var OutputParser = class {
   constructor(object, log, limit = 8 * 1024 * 1024) {
@@ -63,8 +63,8 @@ var OutputParser = class {
     this.escaped = false;
     this.dropping = false;
   }
-  feed(text2) {
-    for (const char of text2) {
+  feed(text3) {
+    for (const char of text3) {
       if (this.dropping) {
         if (char === "\n") this.dropping = false;
         continue;
@@ -160,7 +160,7 @@ function updateTimeoutAgents(snapshot, report) {
 }
 
 // src/agent-settings.ts
-var roles = ["literature", "manuscript", "concepts", "linking", "synthesis", "maintenance", "consolidation"];
+var roles = ["literature", "manuscript", "concepts", "linking", "synthesis", "maintenance", "consolidation", "editing"];
 var labels = { codex: "Codex", claude: "Claude Code" };
 var providerDefault = "__provider_default__";
 var AgentSettingsEditor = class {
@@ -518,6 +518,10 @@ var ACTION_ARGS = {
   readiness: ["review", "status"],
   refresh: ["review", "refresh"],
   consolidate: ["concepts", "suggest"],
+  decide: ["review", "decide"],
+  done: ["review", "done"],
+  draftEdit: ["review", "draft-edit"],
+  applyEdit: ["review", "apply-edit"],
   history: ["review", "history"],
   agentSettings: ["settings", "show"],
   saveAgentSettings: ["settings", "save"],
@@ -627,16 +631,28 @@ async function prepare(vault, settings, platform, action, launch = nodeSpawn, ch
   if (action === "consolidate" && selection?.memberPaths) {
     if (selection.id || selection.memberPaths.length < 2 || selection.memberPaths.some((p) => !/^Concepts\/[^\\\u0000-\u001f]+\.md$/.test(p) || p.split("/").includes(".."))) throw new Error("Select distinct concept paths.");
     for (const member of selection.memberPaths) args.push("--member", member);
-  } else if (action === "refresh" || action === "consolidate" || action === "history" && selection?.id) {
+  } else if (["refresh", "consolidate", "decide", "done", "draftEdit", "applyEdit"].includes(action) || action === "history" && selection?.id) {
     if (!selection?.id || !/^[a-f0-9]{24}$/.test(selection.id)) throw new Error("Select a valid review or candidate ID.");
     args.push(selection.id);
+  }
+  if (selection?.merge) {
+    if (action !== "consolidate") throw new Error("Only a concept consolidation can request a merge.");
+    args.push("--merge");
+  }
+  if (selection?.status !== void 0 || action === "decide") {
+    if (action !== "decide" || !["pending", "approved", "rejected"].includes(selection?.status ?? "")) throw new Error("Choose a valid review decision.");
+    args.push("--status", selection.status);
+  }
+  if (selection?.again) {
+    if (action !== "draftEdit") throw new Error("Only an edit draft can be requested again.");
+    args.push("--again");
   }
   if (selection?.proposalIds) {
     if (!["apply", "preview"].includes(action) || !selection.proposalIds.length || selection.proposalIds.some((id) => !/^[a-f0-9]{24}$/.test(id))) throw new Error("Select valid approved proposal IDs.");
     for (const id of selection.proposalIds) args.push("--proposal", id);
   }
   if (selection?.planToken) {
-    if (action !== "apply" || !/^[a-f0-9]{64}$/.test(selection.planToken)) throw new Error("Invalid review preview token.");
+    if (action !== "apply" && action !== "applyEdit" || !/^[a-f0-9]{64}$/.test(selection.planToken)) throw new Error("Invalid review preview token.");
     args.push("--plan-token", selection.planToken);
   }
   const required = [[python, true], [script, false]];
@@ -977,6 +993,309 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
   }
 };
 
+// src/review-center.ts
+var import_obsidian3 = require("obsidian");
+var TABS = [
+  {
+    id: "summaries",
+    kinds: ["claim"],
+    label: "Summaries",
+    hint: "Summary drafts rewrite literature and manuscript notes. Settle them first, so links that quote those notes stay valid."
+  },
+  {
+    id: "concepts",
+    kinds: ["consolidation"],
+    label: "Concepts",
+    hint: "Merge or separate similar concepts before approving the links that would create them. A merge done now needs no redirect notes."
+  },
+  {
+    id: "links",
+    kinds: ["link"],
+    label: "Links",
+    hint: "Approve or reject links once their concepts are settled. Approved links are applied after a preview of every changed file."
+  },
+  {
+    id: "revisions",
+    kinds: ["revision"],
+    label: "Revisions",
+    hint: "Edit notes last: an edit makes pending reviews that quote the note stale. Mark each revision done once handled, or dismiss it."
+  },
+  {
+    id: "removals",
+    kinds: ["removal"],
+    label: "Removals",
+    hint: "Papers that left the collection. Decide each one in its review note."
+  }
+];
+var text2 = (value) => typeof value === "string" ? value : "";
+var records = (value) => Array.isArray(value) ? value.filter(isRecord) : [];
+var STATES = {
+  "ready": "Ready to apply",
+  "needs-review": "Awaiting your decision",
+  "needs-revalidation": "Needs refresh",
+  "blocked": "Blocked",
+  "possible-duplicate": "Possible duplicate concept"
+};
+function tabCounts(report) {
+  const items = records(report.items);
+  const counts = {};
+  for (const tab of TABS) counts[tab.id] = items.filter((item) => tab.kinds.includes(text2(item.kind))).length;
+  counts.concepts += records(report.concept_candidates).length;
+  return counts;
+}
+function suggestedTab(report) {
+  const counts = tabCounts(report);
+  return TABS.find((tab) => counts[tab.id] > 0)?.id ?? "summaries";
+}
+var ReviewCenterModal = class extends import_obsidian3.Modal {
+  constructor(app, host, report, tab = suggestedTab(report)) {
+    super(app);
+    this.host = host;
+    this.report = report;
+    this.tab = tab;
+    this.selected = /* @__PURE__ */ new Set();
+    // Set when the window closes to hand over to another command (preview, refresh, compare).
+    this.handedOff = false;
+  }
+  onOpen() {
+    this.render();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.handedOff) this.host.closed();
+  }
+  handOff(next) {
+    this.handedOff = true;
+    this.close();
+    next();
+  }
+  async run(action, selection) {
+    if (this.host.busy()) {
+      new import_obsidian3.Notice("A Research Vault command is already running.");
+      return void 0;
+    }
+    const result = await this.host.act(action, selection);
+    if (result) await this.reload();
+    return result;
+  }
+  async reload() {
+    const report = await this.host.load();
+    if (report) {
+      this.report = report;
+      this.render();
+    }
+  }
+  openFile(file) {
+    const target = this.app.vault.getAbstractFileByPath(file);
+    if (target instanceof import_obsidian3.TFile) void this.app.workspace.getLeaf(false).openFile(target);
+    else new import_obsidian3.Notice(`${file} is not in this vault.`);
+  }
+  render() {
+    const el = this.contentEl;
+    el.empty();
+    el.createEl("h2", { text: "Reviews" });
+    el.createEl("p", { text: "Suggested order: Summaries, Concepts, Links, Revisions. Following it avoids stale reviews; it is not enforced.", cls: "setting-item-description" });
+    const counts = tabCounts(this.report);
+    const next = suggestedTab(this.report);
+    const bar = el.createDiv({ cls: "research-vault-tabs" });
+    TABS.forEach((tab, index) => {
+      const label = `${index + 1}. ${tab.label} (${counts[tab.id]})${tab.id === next && counts[tab.id] ? " \xB7 next" : ""}`;
+      const button = bar.createEl("button", { text: label, cls: tab.id === this.tab ? "mod-cta" : "" });
+      button.addEventListener("click", () => {
+        this.tab = tab.id;
+        this.selected.clear();
+        this.render();
+      });
+    });
+    const current = TABS.find((tab) => tab.id === this.tab) ?? TABS[0];
+    el.createEl("p", { text: current.hint });
+    if (current.id === "concepts") this.renderConcepts(el);
+    const items = records(this.report.items).filter((item) => current.kinds.includes(text2(item.kind)));
+    for (const item of items) this.renderItem(el, item);
+    if (!items.length && !(current.id === "concepts" && records(this.report.concept_candidates).length)) {
+      el.createEl("p", { text: "Nothing to review here." });
+    }
+    if (items.some((item) => item.state === "ready")) {
+      new import_obsidian3.Setting(el).addButton((button) => button.setButtonText("Preview selected").setCta().onClick(() => {
+        if (!this.selected.size) {
+          new import_obsidian3.Notice("Select at least one ready approval.");
+          return;
+        }
+        const ids = [...this.selected];
+        this.handOff(() => this.host.preview(ids, this.tab));
+      }));
+    }
+  }
+  renderConcepts(el) {
+    for (const group of records(this.report.concept_candidates)) {
+      const row = el.createDiv({ cls: "research-vault-review" });
+      row.createEl("h4", { text: "Similar concepts" });
+      row.createEl("p", { text: text2(group.reason) });
+      for (const member of records(group.members)) row.createEl("p", { text: `\u2022 ${text2(member.path)}` });
+      new import_obsidian3.Setting(row).addButton((button) => button.setButtonText("Merge").setCta().onClick(() => {
+        this.host.confirm(
+          "Merge these concepts",
+          "You decide that these are one concept. The consolidation agent drafts the merged definition (one LLM call). The draft appears here as a pending merge for you to inspect and apply.",
+          () => {
+            void this.run("consolidate", { id: text2(group.id), merge: true });
+          },
+          "Draft merge"
+        );
+      })).addButton((button) => button.setButtonText("Let the agent compare").onClick(() => {
+        this.host.confirm(
+          "Compare these concepts",
+          "The consolidation agent proposes merging, keeping them separate, or relating them (one LLM call). The proposal appears here for your decision.",
+          () => {
+            void this.run("consolidate", { id: text2(group.id) });
+          },
+          "Compare"
+        );
+      }));
+    }
+    const catalog = records(this.report.concept_catalog);
+    if (catalog.length) {
+      new import_obsidian3.Setting(el).setName("Concepts with different names").setDesc("Select concepts the name-based search did not group.").addButton((button) => button.setButtonText("Choose concepts").onClick(() => this.handOff(() => this.host.compare(catalog, "concepts"))));
+    }
+  }
+  renderItem(el, item) {
+    const id = text2(item.id), kind = text2(item.kind), summary = isRecord(item.summary) ? item.summary : {};
+    const row = el.createDiv({ cls: "research-vault-review" });
+    row.createEl("h4", { text: heading(kind, summary, text2(item.path)) });
+    row.createEl("p", { text: `${STATES[text2(item.state)] ?? text2(item.state)}${item.decision === "approved" ? " \xB7 approved" : ""}. ${text2(item.reason)}` });
+    describe(row, kind, summary);
+    for (const difference of records(item.differences)) {
+      const diff = text2(difference.diff) || text2(difference.reason);
+      row.createEl("pre", { text: `${text2(difference.note)}
+${diff.slice(0, 16e3)}`, cls: "research-vault-diagnostic" });
+    }
+    const controls = new import_obsidian3.Setting(row);
+    controls.addButton((button) => button.setButtonText("Open review").onClick(() => this.openFile(text2(item.path))));
+    if (item.state === "needs-revalidation" && item.refreshable === true) {
+      controls.addButton((button) => button.setButtonText("Refresh review").onClick(() => this.handOff(() => this.host.refresh(id))));
+    }
+    if (kind === "revision") {
+      this.revisionControls(controls, id, summary);
+      return;
+    }
+    if (kind === "removal") return;
+    if (item.decision === "approved") {
+      controls.addButton((button) => button.setButtonText("Back to pending").onClick(() => {
+        void this.run("decide", { id, status: "pending" });
+      }));
+    } else {
+      controls.addButton((button) => button.setButtonText("Approve").setCta().onClick(() => {
+        void this.run("decide", { id, status: "approved" });
+      }));
+    }
+    controls.addButton((button) => button.setButtonText("Reject").setWarning().onClick(() => {
+      void this.run("decide", { id, status: "rejected" });
+    }));
+    if (item.state === "ready") {
+      this.selected.add(id);
+      controls.addToggle((toggle) => toggle.setValue(true).onChange((value) => {
+        if (value) this.selected.add(id);
+        else this.selected.delete(id);
+      }));
+    }
+  }
+  revisionControls(controls, id, summary) {
+    const note = text2(summary.note);
+    controls.addButton((button) => button.setButtonText("Done").setCta().onClick(() => {
+      void this.run("done", { id });
+    }));
+    controls.addButton((button) => button.setButtonText("Dismiss").onClick(() => {
+      void this.run("decide", { id, status: "rejected" });
+    }));
+    if (summary.editable === true) {
+      controls.addButton((button) => button.setButtonText(summary.has_draft === true ? "Show edit" : "Draft edit").onClick(() => {
+        const start = () => {
+          void this.draft(id, false);
+        };
+        if (summary.has_draft === true) start();
+        else this.host.confirm("Draft the edit", `The editing agent drafts the change to ${note} (one LLM call). You see the exact diff before anything is written.`, start, "Draft edit");
+      }));
+    } else {
+      controls.addButton((button) => button.setButtonText("Open note").onClick(() => this.openFile(note)));
+      controls.addButton((button) => button.setButtonText("Copy suggestion").onClick(() => {
+        void navigator.clipboard.writeText(text2(summary.suggestion)).then(() => new import_obsidian3.Notice("Suggestion copied."));
+      }));
+    }
+  }
+  async draft(id, again) {
+    if (this.host.busy()) {
+      new import_obsidian3.Notice("A Research Vault command is already running.");
+      return;
+    }
+    const result = await this.host.act("draftEdit", again ? { id, again: true } : { id });
+    if (!result || typeof result.plan_token !== "string") return;
+    await this.reload();
+    new EditDraftModal(
+      this.app,
+      result,
+      () => {
+        void this.run("applyEdit", { id, planToken: String(result.plan_token) });
+      },
+      () => {
+        void this.draft(id, true);
+      }
+    ).open();
+  }
+};
+function heading(kind, summary, path3) {
+  if (kind === "link") return `${text2(summary.source)} \u2192 ${text2(summary.target)} (${text2(summary.relationship)})`;
+  if (kind === "revision" || kind === "claim" || kind === "removal") return text2(summary.note) || path3;
+  if (kind === "consolidation") return `Proposed ${text2(summary.operation)}: ${Array.isArray(summary.members) ? summary.members.join(", ") : path3}`;
+  return path3;
+}
+function describe(row, kind, summary) {
+  const line = (label, value) => {
+    if (text2(value)) row.createEl("p", { text: `${label}: ${text2(value)}` });
+  };
+  if (kind === "link") {
+    line("Justification", summary.justification);
+    if (isRecord(summary.new_concept)) line(`New concept "${text2(summary.new_concept.title)}"`, summary.new_concept.body);
+  } else if (kind === "revision") {
+    line("Reason", summary.reason);
+    line("Suggestion", summary.suggestion);
+    if (summary.editable !== true) row.createEl("p", { text: "This is your own note: edit it yourself, then mark the revision done.", cls: "setting-item-description" });
+  } else if (kind === "claim") {
+    line("Draft title", summary.title);
+    if (typeof summary.warnings === "number" && summary.warnings) line("Verification warnings", String(summary.warnings));
+  } else if (kind === "consolidation") {
+    if (isRecord(summary.canonical)) {
+      line(`Merged concept "${text2(summary.canonical.title)}" at ${text2(summary.canonical.path)}`, summary.canonical.body);
+      if (Array.isArray(summary.canonical.aliases) && summary.canonical.aliases.length) line("Aliases", summary.canonical.aliases.join(", "));
+    }
+    line("Explanation", summary.explanation);
+    line("Distinctions", summary.distinctions);
+  }
+}
+var EditDraftModal = class extends import_obsidian3.Modal {
+  constructor(app, draft, apply, again) {
+    super(app);
+    this.draft = draft;
+    this.apply = apply;
+    this.again = again;
+  }
+  onOpen() {
+    const el = this.contentEl;
+    el.createEl("h2", { text: `Edit draft for ${text2(this.draft.note)}` });
+    el.createEl("p", { text: text2(this.draft.explanation) });
+    el.createEl("p", { text: text2(this.draft.persistence), cls: "setting-item-description" });
+    el.createEl("pre", { text: redact(text2(this.draft.diff)), cls: "research-vault-diagnostic" });
+    new import_obsidian3.Setting(el).addButton((button) => button.setButtonText("Close").onClick(() => this.close())).addButton((button) => button.setButtonText("Draft again").onClick(() => {
+      this.close();
+      this.again();
+    })).addButton((button) => button.setButtonText("Apply edit").setCta().onClick(() => {
+      this.close();
+      this.apply();
+    }));
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+
 // src/main.ts
 var VIEW_TYPE = "research-vault-sidebar";
 var COMMANDS = [
@@ -989,13 +1308,14 @@ var COMMANDS = [
   ["status", "Research: Status"],
   ["doctor", "Research: Doctor"],
   ["dashboard", "Research: Open Dashboard"],
-  ["reviews", "Research: Open Review Queue"],
+  ["review-center", "Research: Open Reviews"],
+  ["reviews", "Research: Find Review Note"],
   ["review-history", "Research: Open Review History"],
   ["review-readiness", "Research: Review Readiness"],
   ["agent-settings", "Research: Agent Settings"],
   ["project-settings", "Research: Project Setup"]
 ];
-var SyncOptionsModal = class extends import_obsidian3.Modal {
+var SyncOptionsModal = class extends import_obsidian4.Modal {
   constructor(app, start) {
     super(app);
     this.start = start;
@@ -1004,24 +1324,24 @@ var SyncOptionsModal = class extends import_obsidian3.Modal {
     const el = this.contentEl;
     const options = { mode: "sync", dryRun: false, retry: false, background: false, provider: "" };
     el.createEl("h2", { text: "Sync options" });
-    new import_obsidian3.Setting(el).setName("Sync mode").addDropdown((input) => input.addOption("sync", "Incremental / resume").addOption("full", "Full reprocess").addOption("startup", "Bounded startup mode").setValue(options.mode).onChange((value) => {
+    new import_obsidian4.Setting(el).setName("Sync mode").addDropdown((input) => input.addOption("sync", "Incremental / resume").addOption("full", "Full reprocess").addOption("startup", "Bounded startup mode").setValue(options.mode).onChange((value) => {
       options.mode = value;
     }));
-    new import_obsidian3.Setting(el).setName("Provider for this run").addDropdown((input) => input.addOption("", "Use each agent\u2019s settings").addOption("codex", "Codex").addOption("claude", "Claude").setValue(options.provider).onChange((value) => {
+    new import_obsidian4.Setting(el).setName("Provider for this run").addDropdown((input) => input.addOption("", "Use each agent\u2019s settings").addOption("codex", "Codex").addOption("claude", "Claude").setValue(options.provider).onChange((value) => {
       options.provider = value;
     }));
-    new import_obsidian3.Setting(el).setName("Retry unchanged failures").setDesc("Try tasks that reached their retry limit or have a persistent extraction limitation.").addToggle((input) => input.onChange((value) => {
+    new import_obsidian4.Setting(el).setName("Retry unchanged failures").setDesc("Try tasks that reached their retry limit or have a persistent extraction limitation.").addToggle((input) => input.onChange((value) => {
       options.retry = value;
     }));
-    new import_obsidian3.Setting(el).setName("Dry run").setDesc("Preview the work without inference or research writes.").addToggle((input) => input.onChange((value) => {
+    new import_obsidian4.Setting(el).setName("Dry run").setDesc("Preview the work without inference or research writes.").addToggle((input) => input.onChange((value) => {
       options.dryRun = value;
     }));
-    new import_obsidian3.Setting(el).setName("Run in background").setDesc("Launch a detached sync. Use Refresh Status or the dashboard to check its progress.").addToggle((input) => input.onChange((value) => {
+    new import_obsidian4.Setting(el).setName("Run in background").setDesc("Launch a detached sync. Use Refresh Status or the dashboard to check its progress.").addToggle((input) => input.onChange((value) => {
       options.background = value;
     }));
-    new import_obsidian3.Setting(el).addButton((button) => button.setButtonText("Run").setCta().onClick(() => {
+    new import_obsidian4.Setting(el).addButton((button) => button.setButtonText("Run").setCta().onClick(() => {
       if (options.background && options.dryRun) {
-        new import_obsidian3.Notice("Choose either Dry run or Run in background.");
+        new import_obsidian4.Notice("Choose either Dry run or Run in background.");
         return;
       }
       this.close();
@@ -1032,7 +1352,7 @@ var SyncOptionsModal = class extends import_obsidian3.Modal {
     this.contentEl.empty();
   }
 };
-var ConfirmModal = class extends import_obsidian3.Modal {
+var ConfirmModal = class extends import_obsidian4.Modal {
   constructor(app, title, message, proceed, details, confirmLabel = "Continue") {
     super(app);
     this.title = title;
@@ -1045,7 +1365,7 @@ var ConfirmModal = class extends import_obsidian3.Modal {
     this.contentEl.createEl("h2", { text: this.title });
     this.contentEl.createEl("p", { text: this.message });
     this.details?.(this.contentEl);
-    new import_obsidian3.Setting(this.contentEl).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText(this.confirmLabel).setWarning().onClick(() => {
+    new import_obsidian4.Setting(this.contentEl).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText(this.confirmLabel).setWarning().onClick(() => {
       this.close();
       this.proceed();
     }));
@@ -1054,88 +1374,7 @@ var ConfirmModal = class extends import_obsidian3.Modal {
     this.contentEl.empty();
   }
 };
-var ReviewReadinessModal = class extends import_obsidian3.Modal {
-  constructor(app, plugin, report) {
-    super(app);
-    this.plugin = plugin;
-    this.report = report;
-  }
-  onOpen() {
-    const el = this.contentEl;
-    el.createEl("h2", { text: "Review readiness" });
-    el.createEl("p", { text: "Select ready approvals to preview. Blocked reviews stay unchanged. Refresh creates a new pending review without running Sync." });
-    const selected = /* @__PURE__ */ new Set();
-    const priority = (item) => item.state === "ready" ? 0 : item.state === "needs-review" ? 2 : 1;
-    const items = Array.isArray(this.report.items) ? this.report.items.filter(isRecord).sort((a, b) => priority(a) - priority(b)) : [];
-    for (const item of items) {
-      const row = el.createDiv();
-      row.createEl("p", { text: `${item.state}: ${item.path}` });
-      row.createEl("p", { text: String(item.reason ?? "") });
-      const controls = new import_obsidian3.Setting(row);
-      if (item.state === "ready" && typeof item.id === "string") {
-        selected.add(item.id);
-        controls.addToggle((toggle) => toggle.setValue(true).onChange((value) => {
-          if (value) selected.add(String(item.id));
-          else selected.delete(String(item.id));
-        }));
-      }
-      controls.addButton((button) => button.setButtonText("Open review").onClick(() => {
-        const file = this.app.vault.getAbstractFileByPath(String(item.path));
-        if (file instanceof import_obsidian3.TFile) void this.app.workspace.getLeaf(false).openFile(file);
-      }));
-      if (item.state === "needs-revalidation" && item.refreshable === true && typeof item.id === "string") {
-        controls.addButton((button) => button.setButtonText("Refresh review").onClick(() => {
-          this.close();
-          void this.plugin.refreshReview(String(item.id));
-        }));
-      }
-      if (Array.isArray(item.differences)) {
-        for (const difference of item.differences.filter(isRecord)) {
-          const text2 = String(difference.diff ?? difference.reason ?? "");
-          row.createEl("pre", { text: `${difference.note}
-${text2.slice(0, 16e3)}${text2.length > 16e3 ? "\nDisplay truncated; use review status in the CLI for the full diff." : ""}`, cls: "research-vault-diagnostic" });
-        }
-      }
-    }
-    const groups = Array.isArray(this.report.concept_candidates) ? this.report.concept_candidates.filter(isRecord) : [];
-    for (const group of groups) {
-      const row = el.createDiv();
-      row.createEl("h3", { text: "Possible concept consolidation" });
-      row.createEl("p", { text: String(group.reason ?? "") });
-      if (Array.isArray(group.members)) for (const member of group.members.filter(isRecord)) {
-        row.createEl("p", { text: String(member.path) });
-      }
-      new import_obsidian3.Setting(row).addButton((button) => button.setButtonText("Suggest consolidation").onClick(() => {
-        new ConfirmModal(
-          this.app,
-          "Prepare a consolidation suggestion",
-          "The configured consolidation agent will compare these candidates and propose merging, keeping them separate, or relating them. This uses inference and creates a pending review for your approval.",
-          () => {
-            this.close();
-            void this.plugin.suggestConsolidation(String(group.id));
-          }
-        ).open();
-      }));
-    }
-    if (Array.isArray(this.report.concept_catalog)) {
-      new import_obsidian3.Setting(el).addButton((button) => button.setButtonText("Compare other concepts").onClick(() => {
-        new ConceptComparisonModal(this.app, this.plugin, this.report.concept_catalog.filter(isRecord)).open();
-      }));
-    }
-    new import_obsidian3.Setting(el).addButton((button) => button.setButtonText("Preview selected").onClick(() => {
-      if (!selected.size) {
-        new import_obsidian3.Notice("Select at least one ready approval.");
-        return;
-      }
-      this.close();
-      void this.plugin.previewReviews([...selected]);
-    }));
-  }
-  onClose() {
-    this.contentEl.empty();
-  }
-};
-var ConceptComparisonModal = class extends import_obsidian3.Modal {
+var ConceptComparisonModal = class extends import_obsidian4.Modal {
   constructor(app, plugin, catalog) {
     super(app);
     this.plugin = plugin;
@@ -1148,16 +1387,31 @@ var ConceptComparisonModal = class extends import_obsidian3.Modal {
     for (const member of this.catalog) {
       const row = this.contentEl.createDiv();
       row.createEl("p", { text: String(member.path) });
-      new import_obsidian3.Setting(row).addToggle((toggle) => toggle.setValue(false).onChange((value) => {
+      new import_obsidian4.Setting(row).addToggle((toggle) => toggle.setValue(false).onChange((value) => {
         if (value) selected.add(String(member.path));
         else selected.delete(String(member.path));
       }));
     }
-    new import_obsidian3.Setting(this.contentEl).addButton((button) => button.setButtonText("Suggest consolidation").onClick(() => {
-      if (selected.size < 2) {
-        new import_obsidian3.Notice("Select at least two concepts.");
-        return;
-      }
+    const enough = () => {
+      if (selected.size >= 2) return true;
+      new import_obsidian4.Notice("Select at least two concepts.");
+      return false;
+    };
+    new import_obsidian4.Setting(this.contentEl).addButton((button) => button.setButtonText("Merge").setCta().onClick(() => {
+      if (!enough()) return;
+      new ConfirmModal(
+        this.app,
+        "Merge these concepts",
+        "You decide that the selected concepts are one. The consolidation agent drafts the merged definition (one LLM call); the draft is a pending merge for you to inspect and apply.",
+        () => {
+          this.close();
+          void this.plugin.suggestConsolidation(void 0, [...selected], true);
+        },
+        void 0,
+        "Draft merge"
+      ).open();
+    })).addButton((button) => button.setButtonText("Let the agent compare").onClick(() => {
+      if (!enough()) return;
       new ConfirmModal(
         this.app,
         "Prepare a consolidation suggestion",
@@ -1173,7 +1427,7 @@ var ConceptComparisonModal = class extends import_obsidian3.Modal {
     this.contentEl.empty();
   }
 };
-var ReviewPicker = class extends import_obsidian3.SuggestModal {
+var ReviewPicker = class extends import_obsidian4.SuggestModal {
   constructor(app, history = false) {
     super(app);
     this.history = history;
@@ -1200,11 +1454,11 @@ var ReviewPicker = class extends import_obsidian3.SuggestModal {
     void this.app.workspace.getLeaf(false).openFile(file);
   }
 };
-var HistoryPicker = class extends import_obsidian3.SuggestModal {
-  constructor(app, plugin, records) {
+var HistoryPicker = class extends import_obsidian4.SuggestModal {
+  constructor(app, plugin, records2) {
     super(app);
     this.plugin = plugin;
-    this.records = records;
+    this.records = records2;
     this.setPlaceholder("Search archived review decisions");
   }
   getSuggestions(query) {
@@ -1220,7 +1474,7 @@ var HistoryPicker = class extends import_obsidian3.SuggestModal {
     void this.plugin.openArchivedReview(String(record.id));
   }
 };
-var ResearchView = class extends import_obsidian3.ItemView {
+var ResearchView = class extends import_obsidian4.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -1301,8 +1555,10 @@ var ResearchView = class extends import_obsidian3.ItemView {
     });
     el.createEl("p", { text: "Sync reuses completed work and resumes eligible unfinished tasks." });
     const reviews = group("Reviews");
-    button(reviews, "Apply Reviews", () => this.plugin.request("apply"));
-    button(reviews, "Open Review Queue", () => {
+    button(reviews, "Open Reviews", () => {
+      void this.plugin.openReviewCenter();
+    });
+    button(reviews, "Find Review Note", () => {
       void this.plugin.openReviews();
     }, false);
     button(reviews, "Review History", () => {
@@ -1332,11 +1588,11 @@ var ResearchView = class extends import_obsidian3.ItemView {
     try {
       await this.plugin.runner.interrupt();
     } catch (error) {
-      new import_obsidian3.Notice(`Cannot interrupt synchronization: ${redact(String(error))}`);
+      new import_obsidian4.Notice(`Cannot interrupt synchronization: ${redact(String(error))}`);
     }
   }
 };
-var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
+var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
   constructor() {
     super(...arguments);
     this.runner = new Runner(() => this.scheduleRender());
@@ -1350,12 +1606,13 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
       this.addCommand({ id, name, callback: () => {
         if (id === "dashboard") void this.openDashboard();
         else if (id === "reviews") this.openReviews();
+        else if (id === "review-center") void this.openReviewCenter();
         else if (id === "review-history") this.openReviews(true);
         else if (id === "agent-settings") void this.openAgentSettings();
         else if (id === "project-settings") void this.openProjectSettings();
         else if (id === "sync-options") this.openSyncOptions();
         else if (id === "review-readiness") void this.previewReviews();
-        else if (id === "interrupt") void this.runner.interrupt().catch((error) => new import_obsidian3.Notice(`Cannot interrupt synchronization: ${redact(String(error))}`));
+        else if (id === "interrupt") void this.runner.interrupt().catch((error) => new import_obsidian4.Notice(`Cannot interrupt synchronization: ${redact(String(error))}`));
         else this.request(id);
       } });
     }
@@ -1364,7 +1621,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
     });
     this.app.workspace.onLayoutReady(() => {
       void this.ready().catch((error) => {
-        new import_obsidian3.Notice(`Research Vault startup: ${redact(String(error)).slice(0, 500)}`);
+        new import_obsidian4.Notice(`Research Vault startup: ${redact(String(error)).slice(0, 500)}`);
       });
     });
   }
@@ -1390,7 +1647,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
   }
   request(action) {
     if (this.runner.busy) {
-      new import_obsidian3.Notice("A Research Vault command is already running.");
+      new import_obsidian4.Notice("A Research Vault command is already running.");
       return;
     }
     if (action === "apply") {
@@ -1413,7 +1670,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
   }
   runSync(options) {
     if (this.runner.busy) {
-      new import_obsidian3.Notice("A Research Vault command is already running.");
+      new import_obsidian4.Notice("A Research Vault command is already running.");
       return;
     }
     const start = () => {
@@ -1428,22 +1685,51 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
       ).open();
     } else start();
   }
-  async previewReviews(proposalIds) {
+  async openReviewCenter(tab) {
+    if (this.runner.busy) {
+      new import_obsidian4.Notice("A Research Vault command is already running.");
+      return;
+    }
+    const report = await this.execute("readiness", true);
+    if (report && this.runner.snapshot.status === "completed" && !this.runner.disposed) new ReviewCenterModal(this.app, this.reviewHost(), report, tab).open();
+  }
+  reviewHost() {
+    const completed = (result) => result && this.runner.snapshot.status === "completed" && !this.runner.disposed ? result : void 0;
+    return {
+      busy: () => this.runner.busy,
+      load: async () => completed(await this.execute("readiness", true)),
+      act: async (action, selection) => completed(await this.execute(action, true, selection)),
+      preview: (ids, tab) => {
+        void this.previewReviews(ids, () => {
+          void this.openReviewCenter(tab);
+        });
+      },
+      refresh: (id) => {
+        void this.refreshReview(id);
+      },
+      compare: (catalog) => new ConceptComparisonModal(this.app, this, catalog).open(),
+      confirm: (title, message, proceed, label) => new ConfirmModal(this.app, title, message, proceed, void 0, label).open(),
+      // Pending counts in the sidebar follow decisions made in the window.
+      closed: () => {
+        if (!this.runner.busy && !this.runner.disposed) void this.execute("status", true);
+      }
+    };
+  }
+  async previewReviews(proposalIds, after) {
     if (!proposalIds) {
-      const report = await this.execute("readiness", true);
-      if (report && this.runner.snapshot.status === "completed" && !this.runner.disposed) new ReviewReadinessModal(this.app, this, report).open();
+      await this.openReviewCenter();
       return;
     }
     const preview = await this.execute("preview", true, { proposalIds });
     if (!preview || this.runner.snapshot.status !== "completed" || this.runner.disposed) return;
     if (preview.can_apply !== true || typeof preview.plan_token !== "string" || !Array.isArray(preview.selected_ids) || preview.selected_ids.length !== proposalIds.length || preview.selected_ids.some((id) => typeof id !== "string" || !proposalIds.includes(id))) {
-      new import_obsidian3.Notice("Selected reviews are no longer ready. Reopen Review Readiness.");
+      new import_obsidian4.Notice("Selected reviews are no longer ready. Reopen Review Readiness.");
       return;
     }
     const readinessItems = isRecord(preview.readiness) && Array.isArray(preview.readiness.items) ? preview.readiness.items.filter(isRecord) : [];
     const { changes, diffs, impact_previews: impacts } = preview;
     if (!Array.isArray(changes) || !isRecord(diffs) || changes.some((file) => typeof file !== "string" || typeof diffs[file] !== "string") || preview.destructive === true && (!Array.isArray(impacts) || !impacts.length)) {
-      new import_obsidian3.Notice("The approval preview is incomplete. Reopen Review Readiness before applying.");
+      new import_obsidian4.Notice("The approval preview is incomplete. Reopen Review Readiness before applying.");
       return;
     }
     const reviewPaths = readinessItems.filter((item) => proposalIds.includes(String(item.id))).map((item) => String(item.path));
@@ -1452,7 +1738,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
       "Apply reviewed decisions",
       "Expand any file below to inspect its full diff. Apply selected reviews uses only this selection. If the preview changes, review it again.",
       () => {
-        void this.execute("apply", false, { proposalIds, planToken: String(preview.plan_token) });
+        void this.execute("apply", false, { proposalIds, planToken: String(preview.plan_token) }).then(() => after?.());
       },
       (el) => {
         el.createEl("p", { text: `${proposalIds.length} approved reviews selected. ${changes.length} files affected.` });
@@ -1482,22 +1768,22 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
   async refreshReview(id) {
     const result = await this.execute("refresh", false, { id });
     if (result?.outcome === "concept_comparison_needed") {
-      if (typeof result.message === "string") new import_obsidian3.Notice(result.message);
-      await this.previewReviews();
+      if (typeof result.message === "string") new import_obsidian4.Notice(result.message);
+      await this.openReviewCenter("concepts");
       return;
     }
-    if (result && (result.outcome === "already_represented" || result.outcome === "already_closed") && typeof result.message === "string") new import_obsidian3.Notice(result.message);
+    if (result && (result.outcome === "already_represented" || result.outcome === "already_closed") && typeof result.message === "string") new import_obsidian4.Notice(result.message);
     const file = result && typeof result.path === "string" ? this.app.vault.getAbstractFileByPath(result.path) : void 0;
-    if (file instanceof import_obsidian3.TFile) await this.app.workspace.getLeaf(false).openFile(file);
+    if (file instanceof import_obsidian4.TFile) await this.app.workspace.getLeaf(false).openFile(file);
   }
-  async suggestConsolidation(id, memberPaths) {
-    const result = await this.execute("consolidate", false, memberPaths ? { memberPaths } : { id });
-    const file = result && typeof result.path === "string" ? this.app.vault.getAbstractFileByPath(result.path) : void 0;
-    if (file instanceof import_obsidian3.TFile) await this.app.workspace.getLeaf(false).openFile(file);
+  async suggestConsolidation(id, memberPaths, merge = false) {
+    const selection = memberPaths ? { memberPaths } : { id };
+    const result = await this.execute("consolidate", false, merge ? { ...selection, merge } : selection);
+    if (result && this.runner.snapshot.status === "completed") await this.openReviewCenter("concepts");
   }
   async execute(action, quiet = false, selection) {
     try {
-      if (!(this.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("Research Vault requires a local desktop filesystem vault.");
+      if (!(this.app.vault.adapter instanceof import_obsidian4.FileSystemAdapter)) throw new Error("Research Vault requires a local desktop filesystem vault.");
       const vault = this.app.vault.adapter.getBasePath();
       const settings = { ...this.settings };
       const result = await this.runner.run(vault, settings, process.platform, action, selection);
@@ -1523,14 +1809,14 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
       }
       this.scheduleRender();
       if (!this.runner.disposed && (this.runner.snapshot.status === "failed" || this.settings.notifications && (!quiet || action === "startup"))) {
-        new import_obsidian3.Notice(selection?.syncOptions?.background && this.runner.snapshot.status === "completed" ? "Research Vault background sync launched. Use Refresh Status to check it." : `Research Vault ${action}: ${this.runner.snapshot.status}. See the sidebar for details.`);
+        new import_obsidian4.Notice(selection?.syncOptions?.background && this.runner.snapshot.status === "completed" ? "Research Vault background sync launched. Use Refresh Status to check it." : `Research Vault ${action}: ${this.runner.snapshot.status}. See the sidebar for details.`);
       }
       return result;
     } catch (error) {
       if (!this.runner.disposed) {
         if (!this.runner.busy) this.runner.snapshot.diagnostics = [redact(String(error))];
         this.scheduleRender();
-        new import_obsidian3.Notice(`Research Vault: ${redact(String(error)).slice(0, 500)}`);
+        new import_obsidian4.Notice(`Research Vault: ${redact(String(error)).slice(0, 500)}`);
       }
       return void 0;
     }
@@ -1540,7 +1826,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
     if (!leaf) {
       const right = this.app.workspace.getRightLeaf(false);
       if (!right) {
-        new import_obsidian3.Notice("Cannot open Research Vault sidebar.");
+        new import_obsidian4.Notice("Cannot open Research Vault sidebar.");
         return;
       }
       leaf = right;
@@ -1550,8 +1836,8 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
   }
   async openDashboard() {
     const file = this.app.vault.getAbstractFileByPath("Home.md");
-    if (file instanceof import_obsidian3.TFile) await this.app.workspace.getLeaf(false).openFile(file);
-    else new import_obsidian3.Notice("Home.md is missing from this vault.");
+    if (file instanceof import_obsidian4.TFile) await this.app.workspace.getLeaf(false).openFile(file);
+    else new import_obsidian4.Notice("Home.md is missing from this vault.");
   }
   async openReviews(history = false) {
     if (!history) {
@@ -1564,7 +1850,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
   async openArchivedReview(id) {
     const result = await this.execute("history", true, { id });
     if (!result || typeof result.markdown !== "string" || this.runner.disposed) return;
-    const modal = new import_obsidian3.Modal(this.app);
+    const modal = new import_obsidian4.Modal(this.app);
     modal.contentEl.createEl("h2", { text: "Archived review" });
     modal.contentEl.createEl("pre", { text: result.markdown, cls: "research-vault-diagnostic" });
     modal.contentEl.createEl("pre", { text: JSON.stringify(result.record, null, 2), cls: "research-vault-diagnostic" });
@@ -1595,7 +1881,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
   }
   async saveConfiguration(action, request) {
     if (this.runner.busy) throw new Error("Wait for the current command before saving settings.");
-    if (!(this.app.vault.adapter instanceof import_obsidian3.FileSystemAdapter)) throw new Error("A local filesystem vault is required.");
+    if (!(this.app.vault.adapter instanceof import_obsidian4.FileSystemAdapter)) throw new Error("A local filesystem vault is required.");
     const root = this.app.vault.adapter.getBasePath();
     const directory = import_node_path2.default.join(root, ".pipeline");
     await import_node_fs2.promises.mkdir(directory).catch((error) => {
@@ -1620,7 +1906,7 @@ var ResearchVaultPlugin = class extends import_obsidian3.Plugin {
     await this.saveData(this.settings);
   }
 };
-var ResearchSettingTab = class extends import_obsidian3.PluginSettingTab {
+var ResearchSettingTab = class extends import_obsidian4.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -1629,9 +1915,9 @@ var ResearchSettingTab = class extends import_obsidian3.PluginSettingTab {
     const el = this.containerEl;
     el.empty();
     el.createEl("h2", { text: "Research Vault" });
-    new import_obsidian3.Setting(el).setName("Zotero collection and personal works").setDesc("Choose a verified collection and register manuscripts, PDFs, and their source folders.").addButton((button) => button.setButtonText("Project setup").onClick(() => this.plugin.openProjectSettings()));
+    new import_obsidian4.Setting(el).setName("Zotero collection and personal works").setDesc("Choose a verified collection and register manuscripts, PDFs, and their source folders.").addButton((button) => button.setButtonText("Project setup").onClick(() => this.plugin.openProjectSettings()));
     const agents = el.createDiv();
-    new import_obsidian3.Setting(agents).setName("Agent-specific models and reasoning").setDesc("Check CLI login status, then select provider, model and intensity for each agent here.").addButton((button) => button.setButtonText("Load agent settings").onClick(async () => {
+    new import_obsidian4.Setting(agents).setName("Agent-specific models and reasoning").setDesc("Check CLI login status, then select provider, model and intensity for each agent here.").addButton((button) => button.setButtonText("Load agent settings").onClick(async () => {
       button.setDisabled(true);
       try {
         const report = await this.plugin.execute("agentSettings", true);
@@ -1642,7 +1928,7 @@ var ResearchSettingTab = class extends import_obsidian3.PluginSettingTab {
     }));
     el.createEl("h3", { text: "Execution and interface" });
     const settings = this.plugin.settings;
-    new import_obsidian3.Setting(el).setName("Execution environment").setDesc("Windows defaults to WSL; Linux defaults to Native. The virtual environment must match the selected environment.").addDropdown((dropdown) => dropdown.addOption("native", "Native").addOption("wsl", "WSL").setValue(settings.mode).onChange(async (value) => {
+    new import_obsidian4.Setting(el).setName("Execution environment").setDesc("Windows defaults to WSL; Linux defaults to Native. The virtual environment must match the selected environment.").addDropdown((dropdown) => dropdown.addOption("native", "Native").addOption("wsl", "WSL").setValue(settings.mode).onChange(async (value) => {
       settings.mode = value === "wsl" ? "wsl" : "native";
       await this.plugin.saveSettings();
       this.display();
@@ -1652,7 +1938,7 @@ var ResearchSettingTab = class extends import_obsidian3.PluginSettingTab {
       ["python", "Python executable path", "Blank uses the project virtual environment. A path only, without arguments; in WSL use a Linux path.", defaultPython(settings, process.platform)],
       ["script", "Custom CLI script path", "Blank uses scripts/research.py. Custom scripts must support the same CLI, including --vault.", "scripts/research.py"]
     ]) {
-      new import_obsidian3.Setting(el).setName(name).setDesc(description).addText((text2) => text2.setPlaceholder(placeholder).setValue(settings[key]).onChange(async (value) => {
+      new import_obsidian4.Setting(el).setName(name).setDesc(description).addText((text3) => text3.setPlaceholder(placeholder).setValue(settings[key]).onChange(async (value) => {
         settings[key] = value;
         await this.plugin.saveSettings();
       }));
@@ -1663,19 +1949,19 @@ var ResearchSettingTab = class extends import_obsidian3.PluginSettingTab {
       ["notifications", "Show completion notifications", "Errors are always reported."],
       ["ribbon", "Show ribbon icon", "Reload this plugin to apply this setting."]
     ]) {
-      new import_obsidian3.Setting(el).setName(name).setDesc(description).addToggle((toggle) => toggle.setValue(settings[key]).onChange(async (value) => {
+      new import_obsidian4.Setting(el).setName(name).setDesc(description).addToggle((toggle) => toggle.setValue(settings[key]).onChange(async (value) => {
         settings[key] = value;
         await this.plugin.saveSettings();
       }));
     }
-    new import_obsidian3.Setting(el).setName("Maximum displayed log lines").setDesc("20\u20132000 lines. Long lines and final reports are also bounded; full pipeline reports remain on disk.").addText((text2) => text2.setValue(String(settings.maxLogLines)).onChange(async (value) => {
+    new import_obsidian4.Setting(el).setName("Maximum displayed log lines").setDesc("20\u20132000 lines. Long lines and final reports are also bounded; full pipeline reports remain on disk.").addText((text3) => text3.setValue(String(settings.maxLogLines)).onChange(async (value) => {
       const max = Number(value);
       if (Number.isInteger(max) && max >= 20 && max <= 2e3) {
         settings.maxLogLines = max;
         await this.plugin.saveSettings();
       }
     }));
-    new import_obsidian3.Setting(el).setName("Research Vault sidebar").addButton((button) => button.setButtonText("Open sidebar").onClick(() => {
+    new import_obsidian4.Setting(el).setName("Research Vault sidebar").addButton((button) => button.setButtonText("Open sidebar").onClick(() => {
       void this.plugin.openSidebar();
     }));
   }

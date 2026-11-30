@@ -337,7 +337,7 @@ class Processor:
                         "Summary must provide evidence from every processed source, including supplements"
                     )
                 warnings = self.warnings_for(result)
-            else:
+            elif role != "editing":  # Edit drafts quote one note; the caller checks them.
                 key = (
                     "links"
                     if role == "linking"

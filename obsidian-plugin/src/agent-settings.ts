@@ -1,7 +1,7 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
 import { RecordValue, isRecord, redact } from './protocol';
 
-export const roles = ['literature', 'manuscript', 'concepts', 'linking', 'synthesis', 'maintenance', 'consolidation'];
+export const roles = ['literature', 'manuscript', 'concepts', 'linking', 'synthesis', 'maintenance', 'consolidation', 'editing'];
 const labels: Record<string, string> = { codex: 'Codex', claude: 'Claude Code' };
 const providerDefault = '__provider_default__';
 type Save = (request: RecordValue) => Promise<RecordValue | boolean | undefined>;

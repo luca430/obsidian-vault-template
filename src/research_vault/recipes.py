@@ -19,6 +19,7 @@ VERSIONS = {
     "maintenance": 3,
     "retrieval": 3,
     "consolidation": 1,
+    "editing": 1,
 }
 NAMESPACES = {
     "literature": "document_summaries",
@@ -28,6 +29,7 @@ NAMESPACES = {
     "synthesis": "high_level_synthesis",
     "maintenance": "maintenance",
     "consolidation": "concept_consolidation",
+    "editing": "revision_edits",
 }
 
 

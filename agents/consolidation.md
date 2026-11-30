@@ -8,6 +8,11 @@ Compare every supplied candidate variant and source note. Choose operation merge
 keep-separate, or relate. Similarity alone never establishes equivalence. Explain
 scope, assumptions, uncertainty, contradictions and distinctions explicitly.
 
+When requested_operation is merge, the user has already decided that these
+members are one concept: return operation merge. Draft a canonical body covering
+the scope of every member, and record any scientific distinction the merge loses,
+or any doubt about equivalence, in distinctions and explanation.
+
 For merge, canonical must choose one supplied member path and contain title, body
 and aliases. Preserve supported complementary details and qualifications; never
 invent a resolution of contradictions. Retain all previous titles and aliases in

@@ -1,0 +1,187 @@
+"""Review window actions: decisions, revisions marked done, drafted edits, requested merges."""
+
+from __future__ import annotations
+
+from copy import deepcopy
+
+import pytest
+from conftest import link
+from test_pipeline import add_paper, proposals
+
+from research_vault import review_actions
+from research_vault.agents import SCHEMAS
+from research_vault.config import RECOMMENDED, ROLES
+from research_vault.storage import VaultError, frontmatter
+
+LITERATURE = "Literature/Synthetic item — PAPER001.md"
+PERSONAL = "My Notes/idea.md"
+PASSAGE = "Text extraction only; figures were not interpreted."
+
+
+def with_revisions(vault):
+    """A synced vault with one revision on a generated note and one on a personal note."""
+    root, _, _, agent, pipeline = vault
+    add_paper(vault)
+    (root / PERSONAL).write_text("Synthetic scientific evidence. A personal hypothesis.\n")
+    original = agent.run
+
+    def run(role, payload):
+        if role != "synthesis":
+            return original(role, payload)
+        agent.calls.append((role, payload))
+        return {
+            "revisions": [
+                {
+                    "note": name,
+                    "reason": "coverage: the statement needs a qualification.",
+                    "suggestion": "State that figures were not interpreted.",
+                    "evidence": [{"note": name, "quote": "Synthetic scientific evidence."}],
+                }
+                for name in (LITERATURE, PERSONAL)
+                if name in payload["notes"]
+            ]
+        }
+
+    agent.run = run
+    pipeline.sync()
+    revisions = {r["payload"]["note"]: p for p, r in proposals(pipeline, "revision").items()}
+    assert set(revisions) == {LITERATURE, PERSONAL}
+    return revisions
+
+
+def items(pipeline):
+    return {i["id"]: i for i in pipeline.review_status()["items"]}
+
+
+def test_editing_is_a_configurable_role_with_recommended_defaults():
+    assert "editing" in ROLES and "editing" in SCHEMAS
+    assert RECOMMENDED["claude"]["editing"]["model"] == "claude-sonnet-5-5"
+    assert RECOMMENDED["codex"]["editing"]["model"] == "gpt-6.2-sol"
+
+
+def test_decisions_are_set_from_the_window_and_rejections_are_archived(vault):
+    root, _, _, agent, pipeline = vault
+    add_paper(vault)
+    agent.links = [link(), link(target="Concepts/other.md")]
+    pipeline.sync()
+    first, second = proposals(pipeline, "link")
+    summary = items(pipeline)[first]["summary"]
+    assert summary["relationship"] == "mechanism" and summary["new_concept"]["title"]
+    review_actions.decide(pipeline, first, "approved")
+    record = pipeline.state()["proposals"][first]
+    assert frontmatter((root / record["path"]).read_text())[0]["status"] == "approved"
+    assert not record["applied"]  # Approval is still applied separately, with a preview.
+    review_actions.decide(pipeline, second, "rejected")
+    assert pipeline.state()["proposals"][second]["path"].startswith(".pipeline/review_history/")
+    with pytest.raises(VaultError, match="no longer active"):
+        review_actions.decide(pipeline, second, "approved")
+    with pytest.raises(VaultError):
+        review_actions.decide(pipeline, first, "done")
+
+
+def test_done_records_a_revision_without_touching_its_note(vault):
+    root = vault[0]
+    pipeline = vault[4]
+    revisions = with_revisions(vault)
+    summary = items(pipeline)[revisions[PERSONAL]]["summary"]
+    assert summary["editable"] is False and summary["suggestion"]
+    assert items(pipeline)[revisions[LITERATURE]]["summary"]["editable"] is True
+    before = (root / PERSONAL).read_bytes()
+    assert review_actions.done(pipeline, revisions[PERSONAL])["status"] == "done"
+    record = pipeline.state()["proposals"][revisions[PERSONAL]]
+    assert record["applied"] and record["path"].startswith(".pipeline/review_history/approved/")
+    assert (root / PERSONAL).read_bytes() == before
+    assert revisions[PERSONAL] not in items(pipeline)
+
+
+def test_edit_drafts_apply_only_to_generated_sections_after_review(vault):
+    root, _, _, agent, pipeline = vault
+    revisions = with_revisions(vault)
+    with pytest.raises(VaultError, match="not a generated note"):
+        review_actions.draft_edit(pipeline, revisions[PERSONAL])
+    original = agent.run
+    edits = [{"original": PASSAGE, "replacement": "Figures were not interpreted."}]
+
+    def run(role, payload):
+        if role != "editing":
+            return original(role, payload)
+        agent.calls.append((role, deepcopy(payload)))
+        assert (
+            PASSAGE in payload["managed_text"] and "Your additions" not in payload["managed_text"]
+        )
+        return {"edits": edits, "explanation": "Shortened the coverage statement."}
+
+    agent.run = run
+    target = root / LITERATURE
+    pid = revisions[LITERATURE]
+    before = target.read_text(encoding="utf-8")
+    draft = review_actions.draft_edit(pipeline, pid)
+    assert target.read_text(encoding="utf-8") == before  # A draft writes nothing.
+    assert "+Figures were not interpreted." in draft["diff"] and draft["persistence"]
+    with pytest.raises(VaultError, match="draft changed"):
+        review_actions.apply_edit(pipeline, pid, "0" * 64)
+    review_actions.apply_edit(pipeline, pid, draft["plan_token"])
+    after = target.read_text(encoding="utf-8")
+    assert after == before.replace(PASSAGE, "Figures were not interpreted.")
+    record = pipeline.state()["proposals"][pid]
+    assert record["applied"] and record["revision_outcome"] == "edited"
+
+
+def test_edit_draft_is_refused_when_unsafe_or_stale(vault):
+    root, _, _, agent, pipeline = vault
+    revisions = with_revisions(vault)
+    pid = revisions[LITERATURE]
+    original = agent.run
+    reply = {"edits": [{"original": "## Your additions", "replacement": "x"}], "explanation": "e"}
+
+    def run(role, payload):
+        if role != "editing":
+            return original(role, payload)
+        return deepcopy(reply)
+
+    agent.run = run
+    with pytest.raises(VaultError, match="exactly once"):
+        review_actions.draft_edit(pipeline, pid)  # Outside the generated section.
+    reply["edits"] = [{"original": PASSAGE, "replacement": "Changed."}]
+    draft = review_actions.draft_edit(pipeline, pid, again=True)
+    target = root / LITERATURE
+    target.write_text(target.read_text(encoding="utf-8") + "\nMy own addition.\n")
+    with pytest.raises(VaultError, match="changed after the draft"):
+        review_actions.apply_edit(pipeline, pid, draft["plan_token"])
+
+
+def test_requested_merge_refuses_another_operation(vault):
+    root, _, _, agent, pipeline = vault
+    add_paper(vault)
+    first, second = link(), link()
+    second["target_concept"]["body"] = "A second description of the same mechanism."
+    agent.links = [first, second]
+    pipeline.sync()
+    group = next(iter(pipeline.review_status()["concept_candidates"]))
+    original = agent.run
+    seen = []
+
+    def run(role, payload):
+        if role != "consolidation":
+            return original(role, payload)
+        seen.append(payload.get("requested_operation"))
+        return {
+            "consolidations": [
+                {
+                    "operation": "keep-separate",
+                    "canonical": None,
+                    "explanation": "They differ.",
+                    "distinctions": "Scope differs.",
+                    "evidence": [
+                        {"note": first["source"], "quote": "Synthetic scientific evidence."}
+                    ],
+                    "links": [],
+                }
+            ]
+        }
+
+    agent.run = run
+    with pytest.raises(VaultError, match="requested merge"):
+        pipeline.suggest_consolidation(group["id"], merge=True)
+    assert seen == ["merge"]
+    assert not proposals(pipeline, "consolidation")

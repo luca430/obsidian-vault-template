@@ -108,6 +108,16 @@ REVISION = obj(
     {"note": NOTE_PATH, "reason": STRING, "suggestion": STRING, "evidence": array(NOTE_EVIDENCE)}
 )
 REVISIONS = obj({"revisions": array(REVISION)})
+EDIT = obj(
+    {
+        "original": {
+            **STRING,
+            "description": "Exact passage copied from managed_text, occurring there once.",
+        },
+        "replacement": {"type": "string", "description": "Text that replaces the passage."},
+    }
+)
+EDITS = obj({"edits": array(EDIT, 1), "explanation": STRING})
 SCHEMAS = {
     "concepts": CONCEPTS,
     "literature": SUMMARY,
@@ -116,6 +126,7 @@ SCHEMAS = {
     "synthesis": REVISIONS,
     "maintenance": REVISIONS,
     "consolidation": obj({"consolidations": {**array(CONSOLIDATION, 1), "maxItems": 1}}),
+    "editing": EDITS,
 }
 
 PROMPT_SUFFIX = (

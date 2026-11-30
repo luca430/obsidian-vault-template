@@ -2036,7 +2036,9 @@ class Pipeline:
             "status": "pending",
         }
 
-    def suggest_consolidation(self, group_id: str | None = None, members=None) -> dict:
+    def suggest_consolidation(
+        self, group_id: str | None = None, members=None, merge: bool = False
+    ) -> dict:
         from .consolidations import register_consolidation
 
         state = deepcopy(self.state())
@@ -2076,6 +2078,9 @@ class Pipeline:
                 for pid in m["proposals"]
             ],
         }
+        if merge:
+            # The user decided these are one concept; the agent drafts the merge.
+            payload["requested_operation"] = "merge"
         processor = Processor(self.config, self.agent, reasoning_recipe(self.config), self.progress)
         if isinstance(self.agent, LLMRunner):
             self.agent.authenticate(["consolidation"])
@@ -2086,6 +2091,8 @@ class Pipeline:
             suggestions = result.get("consolidations", [])
             if len(suggestions) != 1:
                 raise VaultError("Return exactly one consolidation suggestion")
+            if merge and suggestions[0]["operation"] != "merge":
+                raise VaultError("The requested merge was answered with another operation")
             # Validation uses a temporary registry; a rejected result never reaches the queue.
             register_consolidation(suggestions[0], group, deepcopy(state), notes, {})
 
