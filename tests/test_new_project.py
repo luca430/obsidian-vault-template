@@ -127,3 +127,38 @@ def test_new_project_clones_points_origin_upstream_and_keeps_git_clean(tmp_path)
     assert dirty.stdout == ""
     again = subprocess.run(command, capture_output=True, text=True)
     assert again.returncode != 0 and "not an empty folder" in again.stderr
+
+
+def test_init_records_the_claude_cli_found_outside_the_default_path(tmp_path, monkeypatch):
+    import research_vault.starter as starter
+
+    home = tmp_path / "home"
+    cli = home / ".local/bin" / ("claude.exe" if starter.os.name == "nt" else "claude")
+    cli.parent.mkdir(parents=True)
+    cli.write_text("", encoding="utf-8")
+    cli.chmod(0o755)
+    monkeypatch.setattr(starter.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(starter.shutil, "which", lambda name: None)
+    root = starter_vault(tmp_path / "vault with 'quotes'")
+    result = initialize(root)
+    assert result["claude_executable"] == str(cli.absolute())
+    config = Config.load(root, allow_unconfigured=True)
+    assert config.data["claude"]["executable"] == str(cli.absolute())
+    assert config.data["codex"]["executable"] == "codex"
+    assert config.data["ocr"]["executable"] == "tesseract"
+    # An existing config.yaml is never changed, and nothing is recorded for it.
+    assert initialize(root)["claude_executable"] is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Linux/WSL path rules")
+def test_init_ignores_windows_launchers_seen_from_wsl(tmp_path, monkeypatch):
+    import research_vault.starter as starter
+
+    launcher = tmp_path / "claude.exe"
+    launcher.write_text("", encoding="utf-8")
+    launcher.chmod(0o755)
+    monkeypatch.setattr(starter.Path, "home", classmethod(lambda cls: tmp_path / "none"))
+    monkeypatch.setattr(starter.shutil, "which", lambda name: str(launcher))
+    root = starter_vault(tmp_path / "vault")
+    assert initialize(root)["claude_executable"] is None
+    assert Config.load(root, allow_unconfigured=True).data["claude"]["executable"] == "claude"

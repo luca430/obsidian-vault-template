@@ -116,6 +116,8 @@ def main() -> int:
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     print("Created: " + ", ".join(result["created"]), flush=True)
+    if result.get("claude_executable"):
+        print(f"Claude Code CLI recorded in config.yaml: {result['claude_executable']}", flush=True)
 
     python = target / (".venv/Scripts/python.exe" if WINDOWS else ".venv/bin/python")
     if not args.skip_install:

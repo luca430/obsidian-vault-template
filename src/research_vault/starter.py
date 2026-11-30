@@ -71,6 +71,55 @@ def _set_scalar(text: str, key: str, value: str) -> str:
     return pattern.sub(lambda m: m.group(1) + value + m.group(2), text, count=1)
 
 
+def _set_in_section(text: str, section: str, key: str, value: str) -> str:
+    """Replace `key:` inside a top-level `section:` block, keeping any comment."""
+    lines = text.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == f"{section}:"), None)
+    if start is None:
+        raise ValueError(f"config.example.yaml has no {section} section")
+    pattern = re.compile(rf"^(\s+{re.escape(key)}:\s*)[^#\n]*?(\s*(?:#.*)?)(\r?\n?)$")
+    for index in range(start + 1, len(lines)):
+        line = lines[index]
+        if line.strip() and not line[0].isspace():
+            break  # Next top-level section.
+        match = pattern.match(line)
+        if match:
+            lines[index] = match.group(1) + value + match.group(2) + match.group(3)
+            return "".join(lines)
+    raise ValueError(f"config.example.yaml has no {section}.{key} setting")
+
+
+def _yaml_string(value: str) -> str:
+    # Single quotes keep Windows backslashes and spaces literal.
+    return "'" + value.replace("'", "''") + "'"
+
+
+def claude_executable() -> str | None:
+    """Absolute path of this system's Claude Code CLI, if one is installed.
+
+    The plugin may run Python without the login shell's PATH (for example from
+    Windows Obsidian into WSL, where ~/.bashrc is not read), so a bare `claude`
+    can be unfound there even though it works in a terminal. Recording the path
+    found here avoids that. The native installer's default location is checked
+    as well, because it is often added to PATH only by shell profiles.
+    """
+    windows = os.name == "nt"
+    candidates = [shutil.which("claude")]
+    home = Path.home() / ".local" / "bin"
+    candidates.append(str(home / ("claude.exe" if windows else "claude")))
+    for candidate in candidates:
+        if not candidate or not Path(candidate).is_file():
+            continue
+        path = Path(candidate).absolute()
+        if not windows and (
+            path.as_posix().startswith("/mnt/") or path.suffix.lower() in {".exe", ".cmd", ".bat"}
+        ):
+            continue  # A Windows launcher seen from WSL; the Linux runtime rejects it.
+        if os.access(path, os.X_OK) or windows:
+            return str(path)
+    return None
+
+
 def _wsl_distribution() -> str | None:
     try:
         release = Path("/proc/sys/kernel/osrelease").read_text(encoding="utf-8").lower()
@@ -96,6 +145,7 @@ def initialize(
         raise ValueError("The provider is codex or claude")
     created = install_starter_files(root)
     kept = []
+    claude = None
     config = root / "config.yaml"
     if config.exists():
         kept.append("config.yaml")
@@ -107,6 +157,9 @@ def initialize(
             text = _set_scalar(text, "library", library)
         if provider:
             text = _set_scalar(text, "default_provider", provider)
+        claude = claude_executable()
+        if claude:
+            text = _set_in_section(text, "claude", "executable", _yaml_string(claude))
         config.write_text(text, encoding="utf-8", newline="\n")
         created.append("config.yaml")
     works = root / "works.yaml"
@@ -137,5 +190,6 @@ def initialize(
         "created": created,
         "kept": kept,
         "plugin_mode": settings["mode"],
+        "claude_executable": claude if "config.yaml" in created else None,
         "collection_configured": bool(configured),
     }
