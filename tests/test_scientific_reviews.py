@@ -1,3 +1,4 @@
+import json
 from copy import deepcopy
 from datetime import datetime, timedelta
 
@@ -493,3 +494,21 @@ def test_nonexistent_link_evidence_is_failure_and_never_a_warning_proposal(vault
     assert not report["complete"] and report["processing_failures"] == 1
     assert report["graph_error"]
     assert not proposals(pipeline, "link")
+
+
+def test_evidence_note_fields_ask_for_a_path_and_errors_show_the_value():
+    from research_vault.agents import SCHEMAS
+    from research_vault.runtimes import claude_schema
+
+    for role in ("concepts", "linking", "synthesis", "maintenance", "consolidation"):
+        text = json.dumps(claude_schema(SCHEMAS[role]))
+        assert "Exact key of the supplied notes object" in text
+    notes = {"Concepts/Entropy.md": "Entropy is defined here."}
+    assert (
+        validate_note_evidence(
+            [{"note": "Concepts/Entropy.md", "quote": "Entropy is defined"}], notes
+        )
+        == []
+    )
+    with pytest.raises(VaultError, match="Defines entropy.*not a supplied note path"):
+        validate_note_evidence([{"note": "Defines entropy.", "quote": "Entropy"}], notes)

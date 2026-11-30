@@ -40,12 +40,21 @@ def array(item: dict, minimum: int = 0) -> dict:
 
 
 STRING = {"type": "string", "minLength": 1}
+# Some models read a bare "note" field as an annotation and write a description
+# into it, so the schema states that it holds the note's path.
+NOTE_PATH = {
+    **STRING,
+    "description": "Exact key of the supplied notes object, a vault path such as "
+    "'Concepts/Example.md'. Never a description of the quote.",
+}
 EVIDENCE = obj({"source": STRING, "locator": STRING, "quote": STRING})
 CLAIM = obj({"statement": STRING, "evidence": array(EVIDENCE, 1), "uncertainty": STRING})
 SUMMARY = obj(
     {"title": STRING, "summary": STRING, "evidence": array(EVIDENCE, 1), "claims": array(CLAIM, 1)}
 )
-NOTE_EVIDENCE = obj({"note": STRING, "quote": STRING})
+NOTE_EVIDENCE = obj(
+    {"note": NOTE_PATH, "quote": {**STRING, "description": "Exact excerpt of that note."}}
+)
 EXTRACTED_CONCEPT = obj(
     {"title": STRING, "definition": STRING, "evidence": array(NOTE_EVIDENCE, 1)}
 )
@@ -96,7 +105,7 @@ CONSOLIDATION = obj(
     }
 )
 REVISION = obj(
-    {"note": STRING, "reason": STRING, "suggestion": STRING, "evidence": array(NOTE_EVIDENCE)}
+    {"note": NOTE_PATH, "reason": STRING, "suggestion": STRING, "evidence": array(NOTE_EVIDENCE)}
 )
 REVISIONS = obj({"revisions": array(REVISION)})
 SCHEMAS = {
@@ -251,7 +260,10 @@ def validate_note_evidence(evidence: list[dict], notes: dict[str, str]) -> list[
         if not normalized(e["quote"]):
             raise VaultError("Evidence quote must contain scientific text")
         if not valid_note(e["note"]) or e["note"] not in notes:
-            raise VaultError("Proposal evidence names an invalid or absent note")
+            raise VaultError(
+                "Proposal evidence names an invalid or absent note: "
+                f"{json.dumps(e['note'][:120], ensure_ascii=False)} is not a supplied note path"
+            )
         if normalized(e["quote"]) not in normalized(notes[e["note"]]):
             warnings.append(
                 {

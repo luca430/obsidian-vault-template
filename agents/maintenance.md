@@ -11,7 +11,8 @@ records collection and processing state; skipped/failed documents may have retai
 older summaries and cached passages. Temporary inaccessibility is not removal or
 retraction. source_passages are exact, labeled original excerpts retrieved for
 additional context; no full-document reading or figure understanding is implied.
-Relationship/revision evidence must still quote the supplied notes exactly. If
+Relationship/revision evidence must still quote the supplied notes exactly; each
+evidence note field is the quoted note's exact path from notes, never a description. If
 these notes do not substantiate an inference, defer it or suggest an advisory
 revision; never invent a quote or introduce a citation-derived edge.
 
