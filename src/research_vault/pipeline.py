@@ -28,7 +28,7 @@ from .inference_errors import (
 from .notes import bibliography, diagnostics, impact, read_notes, summary_content, update_note
 from .operations import OperationStore
 from .paths import environment
-from .processing import Processor
+from .processing import Processor, size, terms
 from .recipes import content_recipe, reasoning_recipe, stage_recipe
 from .registry import Registry
 from .review_state import candidate_groups, concept_catalog, migrate_matching_dependencies
@@ -1311,7 +1311,14 @@ class Pipeline:
                                 else "scientific focus changed",
                             }
                             plan["reasoning_operations"].append(selection)
-                            task_id, _ = processor.plan_inference(role, payload)
+                            job = (
+                                self.with_pending_concepts(
+                                    payload, self.pending_concepts(state["proposals"], notes)
+                                )
+                                if role == "linking"
+                                else payload
+                            )
+                            task_id, _ = processor.plan_inference(role, job)
                             if startup and processor.calls >= self.config.processing(
                                 "startup_max_operations"
                             ):
@@ -1327,13 +1334,13 @@ class Pipeline:
                             try:
                                 result = processor.run(
                                     role,
-                                    payload,
+                                    job,
                                     lambda result: self.reasoning_changes(
-                                        result, payload, state, notes
+                                        result, job, state, notes
                                     ),
                                 )
                                 registry, changes = self.reasoning_changes(
-                                    result, payload, state, notes
+                                    result, job, state, notes
                                 )
                             except (AuthenticationError, InvalidModel, IntegrationError):
                                 raise
@@ -1744,12 +1751,78 @@ class Pipeline:
             processor.remember(result, verification)
         return result, pages, errors, unavailable
 
+    def pending_concepts(self, proposals: dict, notes: dict) -> list[dict]:
+        """New concepts proposed by pending link reviews and not created yet.
+
+        Linking batches run one focus fragment at a time, so without these a later
+        batch only sees concepts that already exist and proposes near-duplicates of
+        concepts an earlier batch proposed.
+        """
+        concepts = {}
+        for record in proposals.values():
+            payload = record["payload"]
+            concept = payload.get("target_concept") if record["kind"] == "link" else None
+            if (
+                not concept
+                or payload["target"] in notes
+                or record.get("applied")
+                or record.get("superseded_by")
+                or record.get("resolution")
+                or record.get("archived_at")
+            ):
+                continue
+            decision = record.get("decision", "pending")
+            try:
+                meta, _ = frontmatter(inside(self.root, record["path"]).read_text(encoding="utf-8"))
+                decision = meta.get("status", decision)
+            except (OSError, VaultError):
+                pass
+            if decision == "rejected":
+                continue
+            # Differing definitions for one path are left to consolidation; offer the first.
+            concepts.setdefault(
+                payload["target"],
+                {
+                    "path": payload["target"],
+                    "title": concept["title"],
+                    "definition": concept["body"],
+                },
+            )
+        return [concepts[path] for path in sorted(concepts)]
+
+    def with_pending_concepts(self, payload: dict, pending: list[dict]) -> dict:
+        """Add the most relevant pending concepts that fit the linking budget."""
+        available = payload_budget(self.config, "linking")
+        query = set(terms(" ".join(payload["notes"].values())))
+        ranked = sorted(
+            pending,
+            key=lambda c: (
+                -len(query & terms(c["title"] + " " + c["definition"]).keys()),
+                c["path"],
+            ),
+        )
+        result = {**payload, "proposed_concepts": []}
+        for concept in ranked:
+            candidate = {**result, "proposed_concepts": [*result["proposed_concepts"], concept]}
+            if size(candidate) <= available:
+                result = candidate
+        return result if result["proposed_concepts"] else payload
+
     def reasoning_changes(self, result, payload, state, notes):
         """Validate against both the retrieved context and current full notes before caching."""
         if result.get("consolidations"):
             raise VaultError("Consolidations require an explicit concept review request")
         registry, changes = deepcopy(state["proposals"]), {}
+        proposed = {c["path"]: c for c in payload.get("proposed_concepts", [])}
         for candidate in result.get("links", []):
+            reused = proposed.get(candidate["target"])
+            if reused and candidate["target_concept"] is None and candidate["target"] not in notes:
+                # Reusing a pending concept by its exact path: carry the pending
+                # definition so both reviews create one identical concept.
+                candidate = {
+                    **candidate,
+                    "target_concept": {"title": reused["title"], "body": reused["definition"]},
+                }
             warnings = validate_note_evidence(candidate["evidence"], payload["notes"])
             link_proposal(candidate, registry, notes, changes, warnings)
         for revision in result.get("revisions", []):

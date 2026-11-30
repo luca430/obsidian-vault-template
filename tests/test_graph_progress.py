@@ -9,6 +9,7 @@ from __future__ import annotations
 from conftest import decide, link
 
 from research_vault.inference_errors import AllowanceExhausted
+from research_vault.notes import read_notes
 from research_vault.pipeline import Pipeline
 
 GRAPH_ROLES = {"linking", "synthesis", "maintenance"}
@@ -183,3 +184,63 @@ def test_dry_run_estimate_counts_only_unfinished_notes(vault):
     (root / "My Notes/b.md").write_text("Entropy production bounds, revised.", encoding="utf-8")
     plan = Pipeline(pipeline.config, z, agent).sync(dry_run=True)
     assert plan["estimated_graph_operations"] == 3
+
+
+def test_later_batches_reuse_a_pending_concept_instead_of_a_near_duplicate(vault):
+    root, _, _, agent, pipeline = vault
+    notes = {
+        "My Notes/a.md": "Synthetic scientific evidence. Entropy production mechanism.",
+        "My Notes/b.md": "Synthetic scientific evidence. Entropy production mechanism again.",
+    }
+    write_notes(root, notes)
+    original = agent.run
+    seen = {}
+
+    def run(role, payload):
+        if role != "linking":
+            return original(role, payload)
+        agent.calls.append((role, payload))
+        focus = payload["focus_fragment"]["note"]
+        seen[focus] = payload.get("proposed_concepts", [])
+        proposed = link(focus)
+        if any(c["path"] == "Concepts/mechanism.md" for c in seen[focus]):
+            # Reuse by exact path; the pending definition is attached by Python.
+            proposed["target_concept"] = None
+        return {"links": [proposed]}
+
+    agent.run = run
+    assert pipeline.sync()["complete"]
+    assert seen["My Notes/a.md"] == []
+    assert seen["My Notes/b.md"] == [
+        {
+            "path": "Concepts/mechanism.md",
+            "title": "Mechanism",
+            "definition": "A scoped scientific mechanism grounded in source evidence.",
+        }
+    ]
+    state = pipeline.state()
+    links = {p: r for p, r in state["proposals"].items() if r["kind"] == "link"}
+    assert {r["payload"]["source"] for r in links.values()} == set(notes)
+    assert len({str(r["payload"]["target_concept"]) for r in links.values()}) == 1
+    assert not [
+        item
+        for item in pipeline.review_status()["items"]
+        if item.get("state") == "possible-duplicate"
+    ]
+
+    # A rejected concept proposal is no longer offered for reuse.
+    first = next(p for p, r in links.items() if r["payload"]["source"] == "My Notes/a.md")
+    decide(root, state, first, "rejected")
+    remaining = pipeline.pending_concepts(state["proposals"], read_notes(root))
+    assert [c["path"] for c in remaining] == ["Concepts/mechanism.md"]  # b still proposes it
+    for pid in links:
+        decide(root, state, pid, "rejected")
+    assert pipeline.pending_concepts(state["proposals"], read_notes(root)) == []
+
+    # Both approved: one concept note is created and both sources link to it.
+    for pid in links:
+        decide(root, state, pid, "approved")
+    pipeline.apply()
+    assert (root / "Concepts/mechanism.md").exists()
+    for name in notes:
+        assert "Concepts/mechanism" in (root / name).read_text(encoding="utf-8")

@@ -1172,6 +1172,15 @@ still require their explicit removal decision, current impact check and backup.
 
 ### Concept consolidation
 
+Linking runs one focus fragment at a time. To avoid each batch inventing its own
+version of a concept, every linking request also receives `proposed_concepts`: new
+concepts already proposed in pending (not rejected) link reviews, ranked by
+relevance and bounded by the input budget. When the agent reuses one by its exact
+path, Python attaches that pending definition, so the reviews share one
+definition and approving them creates a single concept note. This reduces near-duplicates but
+cannot guarantee their absence; the comparison below remains the way to resolve
+the ones that still appear. Pending definitions are context, never evidence.
+
 Readiness compares both existing concept notes and unapplied concept proposals.
 Conflicting definitions for one target are grouped together. Similar names and
 aliases are **candidates**, not established scientific equivalence; new duplicate
