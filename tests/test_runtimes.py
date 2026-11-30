@@ -132,7 +132,10 @@ def test_claude_runs_without_tools_discovery_hooks_mcp_or_resumable_sessions(vau
     assert options["cwd"].is_relative_to(vault[0] / ".pipeline/staging")
     assert "--add-dir" not in command and "--dangerously-skip-permissions" not in command
     assert "minLength" not in command[command.index("--json-schema") + 1]
-    assert adapter.last_metadata["resolved_models"] == ["synthetic-model"]
+    # With no configured model, the recommended linking model and effort reach the CLI.
+    assert command[command.index("--model") + 1] == "claude-sonnet-5-5"
+    assert command[command.index("--effort") + 1] == "high"
+    assert adapter.last_metadata["resolved_models"] == ["claude-sonnet-5-5"]
     assert adapter.last_metadata["total_cost_usd"] == 0.01
 
 

@@ -32,6 +32,9 @@ source_roots: []
 
 llm:
   default_provider: codex # Existing vaults without llm settings continue to use Codex.
+  # Each agent uses a recommended model/effort for its provider unless you choose one
+  # (README: "Recommended models and effort per agent"). false = CLI defaults.
+  recommended_defaults: true
   defaults: {} # Override provider settings; agent settings override these defaults.
   agents: {} # Roles: literature, manuscript, concepts, linking, synthesis, maintenance, consolidation.
   # consolidation inherits linking's provider/model unless explicitly configured.

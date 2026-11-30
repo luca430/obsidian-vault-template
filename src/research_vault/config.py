@@ -51,6 +51,51 @@ EFFORTS = {
     "claude": {"low", "medium", "high", "xhigh", "max"},
 }
 PROVIDERS = ("codex", "claude")
+# Per-agent starting points for each provider (see README, "Suggested models and
+# effort per agent"). They apply beneath every explicit setting and can be turned off
+# with llm.recommended_defaults: false. Model names age: update them deliberately.
+# Runtime choices never enter scientific cache contracts, so changing this table
+# does not reprocess completed notes.
+RECOMMENDED = {
+    "codex": {
+        "literature": {
+            "model": "gpt-6.2-sol",
+            "reasoning_effort": "medium",
+            "timeout_seconds": 1200,
+        },
+        "manuscript": {"model": "gpt-6.2-sol", "reasoning_effort": "high", "timeout_seconds": 1800},
+        "concepts": {"model": "gpt-6-luna", "reasoning_effort": "medium"},
+        "linking": {"model": "gpt-6.2-sol", "reasoning_effort": "high"},
+        "synthesis": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
+        "maintenance": {"model": "gpt-6-luna", "reasoning_effort": "low"},
+        "consolidation": {
+            "model": "gpt-6.2-sol",
+            "reasoning_effort": "high",
+            "timeout_seconds": 1800,
+        },
+    },
+    "claude": {
+        "literature": {
+            "model": "claude-sonnet-5-5",
+            "reasoning_effort": "medium",
+            "timeout_seconds": 1200,
+        },
+        "manuscript": {
+            "model": "claude-opus-5-5",
+            "reasoning_effort": "high",
+            "timeout_seconds": 1800,
+        },
+        "concepts": {"model": "claude-haiku-5-5", "reasoning_effort": "medium"},
+        "linking": {"model": "claude-sonnet-5-5", "reasoning_effort": "high"},
+        "synthesis": {"model": "claude-sonnet-5-5", "reasoning_effort": "medium"},
+        "maintenance": {"model": "claude-haiku-5-5", "reasoning_effort": "low"},
+        "consolidation": {
+            "model": "claude-opus-5-5",
+            "reasoning_effort": "medium",
+            "timeout_seconds": 1800,
+        },
+    },
+}
 ROLES = (
     "literature",
     "manuscript",
@@ -163,8 +208,17 @@ class Config:
     @staticmethod
     def validate_llm(data: dict) -> None:
         llm = data.get("llm", {})
-        if set(llm) - {"default_provider", "defaults", "agents", "evaluation", "model_catalog"}:
+        if set(llm) - {
+            "default_provider",
+            "defaults",
+            "agents",
+            "evaluation",
+            "model_catalog",
+            "recommended_defaults",
+        }:
             raise VaultError("Unknown llm configuration field")
+        if type(llm.get("recommended_defaults", True)) is not bool:
+            raise VaultError("llm.recommended_defaults must be true or false")
         if llm.get("default_provider", "codex") not in PROVIDERS:
             raise VaultError("llm.default_provider must be codex or claude")
         roles = llm.get("agents", {})
@@ -289,7 +343,41 @@ class Config:
             raise VaultError("Provider must be codex or claude")
         return replace(self, provider_override=provider)
 
-    def runtime(self, role: str, provider: str | None = None) -> tuple[str, dict]:
+    def recommended(self, role: str, provider: str, recommended: bool | None = None) -> dict:
+        """Recommended settings for an agent, beneath every explicit setting.
+
+        An explicit provider-level model or effort (codex.model, claude.reasoning_effort)
+        is a deliberate global choice, so it disables the per-agent model/effort pair.
+        Recommended timeouts only raise the provider-level timeout.
+        """
+        enabled = (
+            self.data.get("llm", {}).get("recommended_defaults", True)
+            if recommended is None
+            else recommended
+        )
+        if not enabled:
+            return {}
+        table = RECOMMENDED[provider][role]
+        base = self.data.get(provider, {})
+        result = {}
+        catalog = self.data.get("llm", {}).get("model_catalog", {}).get(provider)
+        # A configured catalog is authoritative: a recommendation it does not list
+        # (or whose effort it does not list) is skipped instead of failing validation.
+        listed = catalog is None or (
+            table["model"] in catalog
+            and table["reasoning_effort"] in catalog[table["model"]].get("reasoning_efforts", [])
+        )
+        if base.get("model") is None and base.get("reasoning_effort") is None and listed:
+            result.update({k: table[k] for k in ("model", "reasoning_effort") if k in table})
+        if "timeout_seconds" in table:
+            result["timeout_seconds"] = max(
+                base.get("timeout_seconds", 600), table["timeout_seconds"]
+            )
+        return result
+
+    def runtime(
+        self, role: str, provider: str | None = None, *, recommended: bool | None = None
+    ) -> tuple[str, dict]:
         if role not in ROLES:
             raise VaultError(f"Unknown agent role: {role}")
         llm = self.data.get("llm", {})
@@ -302,9 +390,15 @@ class Config:
         selected = provider or self.provider_override or configured
         if selected not in PROVIDERS:
             raise VaultError(f"Unknown LLM provider: {selected}")
-        settings = dict(self.data.get(selected, {}))
+        settings = {**self.data.get(selected, {}), **self.recommended(role, selected, recommended)}
+        global_defaults = {
+            # A global null model/effort means "no global choice": agents keep their own.
+            k: v
+            for k, v in self.data.get("llm", {}).get("defaults", {}).items()
+            if not (k in {"model", "reasoning_effort"} and v is None)
+        }
         for layer in (
-            self.data.get("llm", {}).get("defaults", {}),
+            global_defaults,
             {k: v for k, v in override.items() if k != "provider"}
             if selected == configured
             else {},

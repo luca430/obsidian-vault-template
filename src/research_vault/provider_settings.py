@@ -8,7 +8,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .config import EFFORTS, PROVIDERS, ROLES
+from .config import EFFORTS, PROVIDERS, RECOMMENDED, ROLES
 from .runtimes import ClaudeCode, Codex
 from .storage import VaultError
 
@@ -59,7 +59,18 @@ def model_choices(config, provider):
         # CLI aliases are not an account-entitlement API. Offer conservative common
         # effort levels; exact configured catalogs can specify additional capabilities.
         # https://code.claude.com/docs/en/model-config
+        # Recommended full IDs first: the adapter verifies the answering model for them.
         models = {
+            model: {
+                "label": model,
+                "reasoning_efforts": sorted(
+                    EFFORTS["claude"], key=["low", "medium", "high", "xhigh", "max"].index
+                ),
+                "source": "recommended model ID; account access is verified on requests",
+            }
+            for model in dict.fromkeys(r["model"] for r in RECOMMENDED["claude"].values())
+        }
+        models |= {
             "sonnet": {
                 "label": "Sonnet",
                 "reasoning_efforts": ["low", "medium", "high"],
@@ -81,7 +92,7 @@ def model_choices(config, provider):
         configured.extend(
             settings.get("model")
             for role in ROLES
-            for selected, settings in [config.runtime(role)]
+            for selected, settings in [config.runtime(role, recommended=False)]
             if selected == provider
         )
         for model in configured:

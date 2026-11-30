@@ -301,6 +301,134 @@ update the CLI. If a CLI exits unsuccessfully or returns invalid JSON, inspect i
 private staging directory's `stderr.txt`, response/output files and `metadata.json`.
 No automatic provider fallback occurs: existing notes and approvals remain intact.
 
+### Recommended models and effort per agent
+
+Each agent comes with a recommended model and reasoning effort for each provider,
+listed in the tables below. They apply automatically: choose Codex or Claude
+Code as the **Default provider** in the plugin's agent settings (or set
+`llm.default_provider`) and every agent without its own choice uses that
+provider's recommendation. An agent you assign to the other provider uses that
+provider's recommendation, and so does a run with `--provider`. The plugin shows each
+agent's recommendation and inherited values; anything you choose overrides them.
+
+**Where the calls go (any provider).** Each agent runs at a different frequency,
+so the right model differs per agent:
+
+| Agent | Calls | When it runs | Typical size per call |
+|---|---|---|---|
+| `literature` | 1 per chunk of a paper (`chunk_chars`), plus 1 consolidation call if the paper has several chunks | Once per new or changed paper | Large input, large output |
+| `manuscript` | Same as `literature`, for a registered work | Only when your manuscript changes | Large input, the largest output |
+| `concepts` | 1 per fragment of a new or changed note | Once per new or changed note | Small input, small output |
+| `linking` | 1 per fragment of a new or changed note | Every sync with new or changed notes | Large input, small output |
+| `synthesis` | 1 per fragment of a new or changed note | Same as `linking` | Large input, small output |
+| `maintenance` | 1 per fragment of a new or changed note | Same as `linking` | Large input, very small output |
+| `consolidation` | 1 per concept merge you ask for | Only on request | Medium input, small output |
+
+As an order of magnitude from one test vault: `linking`, `synthesis` and
+`maintenance` calls each read about 40K tokens (the focus fragment plus up to
+`graph_neighbors` retrieved notes and source passages) and write 0.2–2K tokens.
+`concepts` calls read about 17K tokens. `manuscript` calls write about 7K tokens.
+Input tokens dominate, so a sync costs roughly
+**3 graph calls × fragments of each new or changed note**, plus one summary per
+new paper. Notes already reasoned are not re-read (see
+[Stage B](#stage-b-bounded-conceptual-reasoning)). Check your own numbers in
+`.pipeline/logs/operations.jsonl`, which records usage per call.
+
+The general rule: use the strongest model only where errors are costly and calls
+are rare (`manuscript`, `consolidation`). Use a mid-tier model for the agents
+whose proposals you review (`literature`, `linking`, `synthesis`). Use the
+smallest model for agents whose output is provisional or advisory (`concepts`,
+`maintenance`).
+
+**Claude** (model IDs as of November 2026; check `claude --help` or your account
+for current ones). Opus costs about twice as much as Sonnet per token; Haiku costs
+a small fraction of either. With a subscription the same ratios apply to how fast
+plan limits are used.
+
+| Agent | Model | Effort | Raise to, if quality is lacking |
+|---|---|---|---|
+| `manuscript` | `claude-opus-5-5` | high | — |
+| `literature` | `claude-sonnet-5-5` | medium | high, for mathematics-heavy papers |
+| `concepts` | `claude-haiku-5-5` | medium | `claude-sonnet-5-5` low |
+| `linking` | `claude-sonnet-5-5` | high | `claude-opus-5-5` medium |
+| `synthesis` | `claude-sonnet-5-5` | medium | high (lower it if revisions become nitpicks) |
+| `maintenance` | `claude-haiku-5-5` | low | medium |
+| `consolidation` | `claude-opus-5-5` | medium | high |
+
+The recommendations use full `claude-…` model IDs rather than the
+`opus`/`sonnet`/`haiku` aliases: for a full ID the adapter rejects output from any
+other model, while an alias can silently change meaning.
+
+**Codex** (model names as of November 2026; the Agent Settings picker lists the
+models your Codex CLI reports). The current tiers are Astra (most capable), Sol
+(everyday) and Luna (fast and inexpensive). Astra costs roughly four times as
+much as Sol per token and consumes plan limits correspondingly faster, so it is
+not suggested for any agent by default.
+
+| Agent | Model | Effort | Raise to, if quality is lacking |
+|---|---|---|---|
+| `manuscript` | `gpt-6.2-sol` | high | `gpt-6.2-astra` high |
+| `literature` | `gpt-6.2-sol` | medium | high |
+| `concepts` | `gpt-6-luna` | medium | `gpt-6.2-sol` low |
+| `linking` | `gpt-6.2-sol` | high | xhigh, or `gpt-6.2-astra` medium |
+| `synthesis` | `gpt-6.2-sol` | medium | high |
+| `maintenance` | `gpt-6-luna` | low | medium |
+| `consolidation` | `gpt-6.2-sol` | high | `gpt-6.2-astra` medium |
+
+If you turn recommendations off, set `reasoning_effort` explicitly for Codex: the
+Sol and Astra models default to low when it is omitted. Avoid the `ultra` effort
+level; it delegates work to additional agents automatically and multiplies usage
+for no benefit in these single-response jobs.
+
+**How recommendations combine with your settings.** From weakest to strongest:
+the provider section (`codex:` or `claude:`), the agent's recommendation, global
+`llm.defaults`, then the agent's own `llm.agents.<role>` settings. Consequences:
+
+- An agent's own model or effort always wins. Setting only a model keeps the
+  recommended effort, and vice versa.
+- A model in `llm.defaults` applies to every agent. A `null` model or effort there
+  means "no global choice", so agents keep their recommendations.
+- An agent's own `model: null` or `reasoning_effort: null` (**CLI default** in the
+  plugin) asks for the CLI's default instead of the recommendation.
+- A model or effort in the provider section (`codex.model`, `claude.reasoning_effort`)
+  is treated as a deliberate global choice and replaces the recommended model and
+  effort for that provider.
+- Recommended timeouts only raise the provider's `timeout_seconds`, never lower it.
+- With a configured `llm.model_catalog`, a recommendation the catalog does not
+  list is skipped rather than rejected.
+- `consolidation` inherits `linking`'s own settings when it has none, but keeps its
+  own recommendation for anything `linking` does not set.
+
+Turn recommendations off with the **Recommended models per agent** switch in the
+plugin, or in `config.yaml`:
+
+```yaml
+llm:
+  recommended_defaults: false # Agents without their own choice use the CLI defaults.
+```
+
+Recommendations change only which model future requests use. Switching provider,
+updating the recommendations, or turning them off never reprocesses completed
+notes. A model your account cannot use fails on the first request that needs it;
+pick another model for that agent in the plugin.
+
+**For both providers:**
+
+- Changing a model or effort level does not reprocess finished notes; runtime
+  settings are excluded from the cache contracts, so you can experiment freely.
+  Editing `agents/<role>.md` reprocesses that role's work, and changing retrieval
+  settings under `processing:` (such as `graph_neighbors` or
+  `retrieval_passages`) reprocesses all graph work once. Fewer neighbors or
+  passages shrink graph-call input but find fewer relationships, so settle them
+  early.
+- Do not set a low `max_output_tokens` (Claude only): a truncated reply fails
+  validation and is retried, which costs more than it saves.
+- High effort on long manuscripts can exceed the default 600-second timeout;
+  raise `timeout_seconds` for that agent rather than lowering effort.
+- These are starting points, not measured quality results. After a sync, compare
+  per-agent usage in `.pipeline/logs/operations.jsonl` with the quality of the
+  reviews each agent produced, and adjust one agent at a time.
+
 ## Open the empty vault
 
 In a fresh Obsidian installation choose **Open folder as vault**, then select the
@@ -459,6 +587,15 @@ with disjoint vocabulary or distant passages; increasing `graph_neighbors` or us
 `--full` broadens reconsideration but cannot guarantee exhaustive scientific discovery.
 All fragments are indexed, but each reasoning call sees only its selected excerpts.
 Validated reasoning calls are cached, so interrupted Stage B work can resume too.
+Reasoning progress is recorded per note: a note is marked reasoned once all its
+fragments finish for every role, so an interrupted Sync resumes only unfinished
+notes, even after reviews are applied in between. Each finished fragment is keyed by
+its own text and the reasoning recipe, not by its retrieved neighbors, so other notes
+changing does not repeat it. A note is reconsidered only when its scientific text or
+the reasoning recipe changes. A malformed or invalid reply fails only its own job;
+other jobs and notes continue. A note that keeps failing with unchanged text stops
+after `max_attempts` and is reported, without blocking new notes, until it changes,
+the agent configuration changes, or `sync --retry` is used.
 
 Python explicitly reads `AGENTS.md` and `agents/<role>.md` on every invocation; it
 does not assume arbitrary saved role files are automatically discovered by a CLI.

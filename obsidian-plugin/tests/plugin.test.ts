@@ -755,8 +755,9 @@ test('provider switch updates model list and never transfers the previous model 
   const section = agentSection(modal.contentEl, 'linking');
   assert.ok(field(section, 'Model').options.sonnet);
   assert.ok(!field(section, 'Model').options['precise-model']);
-  assert.equal(field(section, 'Model').value, '__provider_default__');
-  assert.equal(field(section, 'Reasoning intensity').value, '__provider_default__');
+  // The agent returns to Inherit, so the new provider's recommendation applies.
+  assert.equal(field(section, 'Model').value, '');
+  assert.equal(field(section, 'Reasoning intensity').value, '');
   plugin.onunload();
 });
 
@@ -909,8 +910,65 @@ test('changing the default provider clears inherited provider model overrides bu
   const modal = new AgentSettingsModal(plugin.app, report, async () => true); modal.open();
   choose(modal.contentEl, 'Default provider', 'claude');
   const literature = agentSection(modal.contentEl, 'literature');
-  assert.equal(field(literature, 'Model').value, '__provider_default__');
+  assert.equal(field(literature, 'Model').value, '');
   assert.ok(field(literature, 'Model').options.sonnet);
   assert.equal(field(agentSection(modal.contentEl, 'linking'), 'Model').value, 'precise-model');
+  plugin.onunload();
+});
+
+const recommendedReport = (): Record<string, unknown> => ({
+  ...pickerReport(),
+  recommended_defaults: true,
+  recommended: {
+    codex: { literature: { model: 'precise-model', reasoning_effort: 'low', timeout_seconds: 1200 }, consolidation: { model: 'precise-model', reasoning_effort: 'high' } },
+    claude: { literature: { model: 'claude-sonnet-5-5', reasoning_effort: 'medium' }, linking: { model: 'claude-sonnet-5-5', reasoning_effort: 'high' }, consolidation: { model: 'claude-opus-5-5', reasoning_effort: 'medium' } },
+  },
+});
+const texts = (root: Element): string[] => tree(root).map(node => String(node.text ?? ''));
+
+test('turning on a provider shows and saves its recommended agent settings without pinning models', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  const report = recommendedReport(); report.agents = { literature: { model: 'light-model', reasoning_effort: 'low' } };
+  report.defaults = { model: 'precise-model' };
+  let saved: Record<string, unknown> | undefined;
+  const modal = new AgentSettingsModal(plugin.app, report, async request => { saved = request; return true; }); modal.open();
+  assert.ok(texts(agentSection(modal.contentEl, 'literature')).some(text => text.includes('Recommended for this agent: precise-model, low')));
+  choose(modal.contentEl, 'Default provider', 'claude');
+  const literature = agentSection(modal.contentEl, 'literature');
+  assert.equal(field(literature, 'Model').value, '');
+  assert.ok(texts(literature).some(text => text.includes('Inherited: claude-sonnet-5-5') && text.includes('Recommended for this agent: claude-sonnet-5-5, medium')));
+  // Consolidation follows its own recommendation, not linking's.
+  assert.ok(texts(agentSection(modal.contentEl, 'consolidation')).some(text => text.includes('Inherited: claude-opus-5-5')));
+  await tree(modal.contentEl).find(node => node.text === 'Save agent settings')!.events.get('click')!();
+  assert.equal(saved!.default_provider, 'claude');
+  assert.deepEqual(saved!.defaults, {});
+  assert.deepEqual(saved!.agents, {});
+  assert.equal(saved!.recommended_defaults, true);
+  plugin.onunload();
+});
+
+test('recommended settings can be switched off and global defaults offer no CLI-default pin', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  let saved: Record<string, unknown> | undefined;
+  const modal = new AgentSettingsModal(plugin.app, recommendedReport(), async request => { saved = request; return true; }); modal.open();
+  const global = tree(modal.contentEl).find(node => node.children[0]?.text === 'Global model and advanced defaults')!;
+  assert.ok(!field(global, 'Model').options.__provider_default__);
+  assert.ok(field(agentSection(modal.contentEl, 'literature'), 'Model').options.__provider_default__);
+  const toggle = field(modal.contentEl, 'Recommended models per agent'); toggle.checked = false; toggle.events.get('change')!();
+  assert.ok(texts(agentSection(modal.contentEl, 'literature')).some(text => text.includes('Inherited: CLI default')));
+  await tree(modal.contentEl).find(node => node.text === 'Save agent settings')!.events.get('click')!();
+  assert.equal(saved!.recommended_defaults, false);
+  plugin.onunload();
+});
+
+test('editing consolidation copies only linking choices so its own recommendation still applies', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  const report = recommendedReport(); report.default_provider = 'claude';
+  report.agents = { linking: { model: 'sonnet' } };
+  let saved: Record<string, unknown> | undefined;
+  const modal = new AgentSettingsModal(plugin.app, report, async request => { saved = request; return true; }); modal.open();
+  choose(agentSection(modal.contentEl, 'consolidation'), 'Timeout in seconds', '900');
+  await tree(modal.contentEl).find(node => node.text === 'Save agent settings')!.events.get('click')!();
+  assert.deepEqual((saved!.agents as Record<string, unknown>).consolidation, { model: 'sonnet', timeout_seconds: 900 });
   plugin.onunload();
 });

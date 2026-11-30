@@ -6,6 +6,7 @@ import difflib
 import importlib.util
 import json
 import subprocess
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 
@@ -17,7 +18,13 @@ from .agents import (
 from .cancellation import check_cancelled
 from .config import ROLES, Config
 from .identities import literature_path
-from .inference_errors import AllowanceExhausted, InferenceTimeout, OperationDeferred, RateLimited
+from .inference_errors import (
+    AllowanceExhausted,
+    InferenceTimeout,
+    InvalidModel,
+    OperationDeferred,
+    RateLimited,
+)
 from .notes import bibliography, diagnostics, impact, read_notes, summary_content, update_note
 from .operations import OperationStore
 from .paths import environment
@@ -147,6 +154,38 @@ class Pipeline:
             for role in ("concepts", "linking", "synthesis", "maintenance")
         )
 
+    def graph_profile(self):
+        """Run-time agent configuration; another model may succeed where one failed."""
+        return digest(
+            [
+                stage_recipe(self.config, role)
+                for role in ("concepts", "linking", "synthesis", "maintenance")
+            ]
+        )
+
+    def graph_focus(self, state, notes, recipe, retry=False):
+        """Notes whose conceptual reasoning is unfinished under the current recipe.
+
+        Progress is recorded per note, so an interrupted run resumes only the notes it
+        did not finish. Notes that failed repeatedly with unchanged scientific text are
+        excluded until they change, the agent configuration changes, or a retry is asked.
+        Returns (focus, exhausted, fingerprints).
+        """
+        fingerprints = {n: digest(scientific_text(t)) for n, t in notes.items()}
+        done = (state.get("graph_notes") or {}) if state.get("graph_recipe") == recipe else {}
+        pending = {n for n, fingerprint in fingerprints.items() if done.get(n) != fingerprint}
+        exhausted = set()
+        if not retry and state.get("graph_agent_recipe") == self.graph_profile():
+            limit = self.graph_retry_limit()
+            for name in pending:
+                failure = (state.get("graph_failures") or {}).get(name) or {}
+                if (
+                    failure.get("fingerprint") == fingerprints[name]
+                    and failure.get("attempts", 0) >= limit
+                ):
+                    exhausted.add(name)
+        return pending - exhausted, exhausted, fingerprints
+
     def synchronization_status(self, state, reviews, notes=None):
         previous = (state.get("last_report") or {}).get("status")
         if previous == "failed":
@@ -155,11 +194,7 @@ class Pipeline:
             return "incomplete_resumable"
         records = [*state["papers"].values(), *state["works"].values()]
         if state.get("graph_error"):
-            return (
-                "failed"
-                if state.get("graph_retry_attempts", 0) >= self.graph_retry_limit()
-                else "incomplete_resumable"
-            )
+            return "incomplete_resumable" if state.get("graph_retryable", True) else "failed"
         if any(
             r.get("status") in {"pending", "running", "deferred"}
             or (r.get("retryable") and r.get("attempts", 0) < self.retry_limit(r))
@@ -665,7 +700,11 @@ class Pipeline:
             if not dry_run
             else sum(estimates.values()) + len(works),
             "document_operation_estimates": estimates,
-            "estimated_graph_operations": (3 * max(1, len(notes))) if graph_needed else 0,
+            "estimated_graph_operations": (
+                3 * max(1, len(self.graph_focus(state, notes, recipe, retry=full or retry)[0]))
+            )
+            if graph_needed
+            else 0,
             "operation_estimate_note": "Minimum summary calls; oversized documents require chunks/consolidation. Graph jobs use bounded retrieved fragments.",
             "personal_notes_changed": personal != state["personal"],
             "reasoning_needed": graph_needed,
@@ -686,11 +725,13 @@ class Pipeline:
         if dry_run:
             return plan
         # Authenticate globally before accepting work requiring inference. Mock agents need no session.
+        # Exhausted notes are not retried, so they alone do not require a provider session.
         graph_eligible = (
             full
             or retry
-            or state.get("graph_attempt_signature") != graph_input
-            or state.get("graph_retry_attempts", 0) < self.graph_retry_limit()
+            or bool(changed_papers)
+            or bool(works)
+            or bool(self.graph_focus(state, notes, recipe)[0])
         )
         graph_auth = (
             not startup
@@ -1109,36 +1150,38 @@ class Pipeline:
             or graph_signature(notes, recipe) != state["graph_digest"]
             or bool(state.get("graph_error"))
         )
-        graph_attempt = graph_signature(notes, recipe)
-        graph_profile = digest(
-            [
-                stage_recipe(self.config, role)
-                for role in ("concepts", "linking", "synthesis", "maintenance")
-            ]
-        )
-        if state.get("graph_error") and state.get("graph_agent_recipe") != graph_profile:
-            state["graph_retry_attempts"] = 0
+        graph_profile = self.graph_profile()
+        if retry or full or state.get("graph_agent_recipe") != graph_profile:
+            # An explicit retry or another agent configuration may succeed where one failed.
+            state["graph_failures"] = {}
         state["graph_agent_recipe"] = graph_profile
-        if state.get("graph_attempt_signature") != graph_attempt:
-            state.update(graph_attempt_signature=graph_attempt, graph_retry_attempts=0)
-        graph_retry_allowed = (
-            full or retry or state.get("graph_retry_attempts", 0) < self.graph_retry_limit()
-        )
-        graph_error = state.get("graph_error") if graph_needed and not graph_retry_allowed else None
+        # Superseded by per-note progress (graph_notes) and per-note failure counts.
+        state.pop("graph_retry_attempts", None)
+        state.pop("graph_attempt_signature", None)
+        previous_graph_error = state.get("graph_error")
+        graph_error = None
+        graph_retryable = True
         resume_graph = state.get("graph_deferred", False) or any(
             r.get("role") in {"concepts", "linking", "synthesis", "maintenance"}
             and r["status"] in {"pending", "running", "failed", "deferred"}
             for r in processor.tasks.records.values()
         )
         graph_deferred = bool(startup and graph_needed and not resume_graph)
-        if graph_needed and notes and (not startup or resume_graph) and graph_retry_allowed:
-            state["graph_retry_attempts"] = state.get("graph_retry_attempts", 0) + 1
-            prior = state.get("graph_notes", {})
-            changed = {
-                n for n, t in notes.items() if full or prior.get(n) != digest(scientific_text(t))
+        if graph_needed and notes and (not startup or resume_graph):
+            recipe_changed = state.get("graph_recipe") != recipe
+            if full or recipe_changed:
+                # Record the recipe before any job runs, so notes completed by this run
+                # stay completed even if the run stops early.
+                state["graph_notes"] = {}
+                state["graph_recipe"] = recipe
+            state["graph_notes"] = {
+                n: h for n, h in (state.get("graph_notes") or {}).items() if n in notes
             }
-            if state.get("graph_recipe") != recipe:
-                changed = set(notes)
+            failures = state.setdefault("graph_failures", {})
+            for name in set(failures) - notes.keys():
+                del failures[name]
+            changed, exhausted, fingerprints = self.graph_focus(state, notes, recipe)
+            attempted_before = set(failures)
             passages = {}
             for record in [*state["papers"].values(), *state["works"].values()]:
                 if record.get("passages") and record.get("note") in notes:
@@ -1152,6 +1195,8 @@ class Pipeline:
             }
             concept_registry = Registry(state.get("concept_registry"))
             state["concept_registry"] = concept_registry.data
+            phase_error = transport_error = None
+            note_failures, unfinished = {}, set()
             try:
                 for name in set(concept_registry.data["documents"]) - notes.keys():
                     concept_registry.remove(name)
@@ -1177,111 +1222,158 @@ class Pipeline:
                         indexed += 1
                         self.save(state)
                 concept_registry.reviewed(state["proposals"], notes)
-                batches = concept_registry.batches(
-                    self.config,
-                    scientific_notes(notes),
-                    changed,
-                    sorted(snapshot),
-                    passages,
-                    statuses,
-                )
-                for number, payload in enumerate(batches, 1):
-                    self.progress(
-                        "reasoning",
-                        batch=number,
-                        focus_notes=len(changed),
-                        reason="Changed scientific focus, stage recipe, or unfinished batch",
-                    )
-                    for role in ("linking", "synthesis", "maintenance"):
-                        operation = digest(
-                            [
-                                content_recipe(self.config, role),
-                                role,
-                                {
-                                    k: v
-                                    for k, v in payload.items()
-                                    if k
-                                    not in {
-                                        "existing_relationships",
-                                        "document_status",
-                                        "active_literature",
-                                    }
-                                },
-                            ]
-                        )
-                        ledger = state.setdefault("reasoning_operations", {})
-                        legacy_operation = digest(
-                            [
-                                stage_recipe(self.config, role, legacy=True),
-                                role,
-                                {
-                                    k: v
-                                    for k, v in payload.items()
-                                    if k
-                                    not in {
-                                        "existing_relationships",
-                                        "document_status",
-                                        "active_literature",
-                                    }
-                                },
-                            ]
-                        )
-                        if not full and legacy_operation in ledger and operation not in ledger:
-                            ledger[operation] = dict(ledger[legacy_operation])
-                        if not full and operation in ledger:
-                            processor.hits += 1
-                            continue
-                        selection = {
-                            "role": role,
-                            "focus": payload["focus_fragment"]["note"],
-                            "operation": operation,
-                            "completed": False,
-                            "reason": "explicit full sync"
-                            if full
-                            else "reasoning recipe changed"
-                            if state.get("graph_recipe") != recipe
-                            else "unfinished reasoning batch"
-                            if state.get("graph_error")
-                            else "scientific focus changed",
-                        }
-                        plan["reasoning_operations"].append(selection)
-                        task_id, _ = processor.plan_inference(role, payload)
-                        if startup and processor.calls >= self.config.processing(
-                            "startup_max_operations"
-                        ):
-                            processor.tasks.update(
-                                task_id,
-                                "deferred",
-                                reason="Startup inference budget; resume next Sync",
+                current = scientific_notes(notes)
+                ledger = state.setdefault("reasoning_operations", {})
+                retrieval_recipes = [
+                    content_recipe(self.config, "concepts"),
+                    content_recipe(self.config, "retrieval"),
+                ]
+                for name in sorted(changed):
+                    failure = None
+                    try:
+                        payloads = list(
+                            concept_registry.batches(
+                                self.config,
+                                current,
+                                {name},
+                                sorted(snapshot),
+                                passages,
+                                statuses,
                             )
-                            processor.deferred_operations.append(task_id)
-                            graph_deferred = True
-                            continue
-                        try:
-                            result = processor.run(
-                                role,
-                                payload,
-                                lambda result: self.reasoning_changes(
+                        )
+                    except VaultError as exc:
+                        payloads, failure = [], str(exc)
+                    occurrences = Counter()
+                    for number, payload in enumerate(payloads, 1):
+                        self.progress(
+                            "reasoning",
+                            batch=number,
+                            focus_notes=len(changed),
+                            reason="Changed scientific focus, stage recipe, or unfinished batch",
+                        )
+                        focus_text = payload["notes"][name]
+                        occurrences[focus_text] += 1
+                        context = {
+                            k: v
+                            for k, v in payload.items()
+                            if k
+                            not in {
+                                "existing_relationships",
+                                "document_status",
+                                "active_literature",
+                            }
+                        }
+                        for role in ("linking", "synthesis", "maintenance"):
+                            # Keyed by the focus fragment, not by its retrieved neighbors:
+                            # a finished fragment is not re-reasoned because another note changed.
+                            operation = digest(
+                                [
+                                    content_recipe(self.config, role),
+                                    *retrieval_recipes,
+                                    role,
+                                    name,
+                                    focus_text,
+                                    occurrences[focus_text],
+                                ]
+                            )
+                            if not full and operation not in ledger:
+                                # Receipts keyed by the earlier whole-payload contracts.
+                                for previous in (
+                                    digest([content_recipe(self.config, role), role, context]),
+                                    digest(
+                                        [
+                                            stage_recipe(self.config, role, legacy=True),
+                                            role,
+                                            context,
+                                        ]
+                                    ),
+                                ):
+                                    if previous in ledger:
+                                        ledger[operation] = dict(ledger[previous])
+                                        break
+                            if not full and operation in ledger:
+                                processor.hits += 1
+                                continue
+                            selection = {
+                                "role": role,
+                                "focus": name,
+                                "operation": operation,
+                                "completed": False,
+                                "reason": "explicit full sync"
+                                if full
+                                else "reasoning recipe changed"
+                                if recipe_changed
+                                else "unfinished reasoning batch"
+                                if name in attempted_before or previous_graph_error
+                                else "scientific focus changed",
+                            }
+                            plan["reasoning_operations"].append(selection)
+                            task_id, _ = processor.plan_inference(role, payload)
+                            if startup and processor.calls >= self.config.processing(
+                                "startup_max_operations"
+                            ):
+                                processor.tasks.update(
+                                    task_id,
+                                    "deferred",
+                                    reason="Startup inference budget; resume next Sync",
+                                )
+                                processor.deferred_operations.append(task_id)
+                                graph_deferred = True
+                                unfinished.add(name)
+                                continue
+                            try:
+                                result = processor.run(
+                                    role,
+                                    payload,
+                                    lambda result: self.reasoning_changes(
+                                        result, payload, state, notes
+                                    ),
+                                )
+                                registry, changes = self.reasoning_changes(
                                     result, payload, state, notes
-                                ),
-                            )
-                        except (AllowanceExhausted, OperationDeferred, RateLimited) as exc:
-                            graph_error = str(exc)
-                            self.save(state)
-                            continue
-                        registry, changes = self.reasoning_changes(result, payload, state, notes)
-                        state["proposals"] = registry
-                        selection["completed"] = True
-                        ledger[operation] = {
-                            "completed_at": now(),
-                            "role": role,
-                            "focus": payload["focus_fragment"]["note"],
+                                )
+                            except (AuthenticationError, InvalidModel, IntegrationError):
+                                raise
+                            except (AllowanceExhausted, OperationDeferred, RateLimited) as exc:
+                                # Not attributable to this note: retry without counting it.
+                                transport_error = transport_error or str(exc)
+                                unfinished.add(name)
+                                self.save(state)
+                                continue
+                            except VaultError as exc:
+                                # An invalid reply fails only this job. Its other output is
+                                # not registered; the remaining jobs and notes continue.
+                                failure = failure or str(exc)
+                                continue
+                            state["proposals"] = registry
+                            selection["completed"] = True
+                            ledger[operation] = {
+                                "completed_at": now(),
+                                "role": role,
+                                "focus": name,
+                            }
+                            self.save(state, changes)
+                    if failure:
+                        previous = failures.get(name) or {}
+                        failures[name] = {
+                            "fingerprint": fingerprints[name],
+                            "attempts": previous.get("attempts", 0) + 1
+                            if previous.get("fingerprint") == fingerprints[name]
+                            else 1,
+                            "error": failure,
+                            "failed_at": now(),
                         }
-                        self.save(state, changes)
-            except (AllowanceExhausted, OperationDeferred, RateLimited) as exc:
-                graph_error = str(exc)
+                        note_failures[name] = failure
+                        warnings.append(f"Conceptual reasoning incomplete for {name}: {failure}")
+                    elif name not in unfinished:
+                        # Every job for this note finished: record it immediately.
+                        state["graph_notes"][name] = fingerprints[name]
+                        failures.pop(name, None)
+                    self.save(state)
             except (AuthenticationError, IntegrationError):
                 raise
+            except (AllowanceExhausted, OperationDeferred, RateLimited) as exc:
+                transport_error = transport_error or str(exc)
             except (VaultError, OSError) as exc:
                 # A failed commit or conflict must never be treated as a recoverable inference failure.
                 if (
@@ -1289,29 +1381,60 @@ class Pipeline:
                     or inside(self.root, ".pipeline/transaction.json").exists()
                 ):
                     raise
-                graph_error = str(exc)
+                phase_error = str(exc)
                 warnings.append(f"Conceptual reasoning incomplete: {exc}")
+            limit = self.graph_retry_limit()
+            stopped = exhausted | {n for n in note_failures if failures[n]["attempts"] >= limit}
+            remaining = {
+                n for n in changed | exhausted if state["graph_notes"].get(n) != fingerprints[n]
+            }
+            parts = [p for p in (phase_error, transport_error) if p]
+            if note_failures:
+                first = sorted(note_failures)[0]
+                more = len(note_failures) - 1
+                parts.append(
+                    f"Conceptual reasoning failed for {first}: {note_failures[first]}"
+                    + (f" (and {more} more note{'s' if more > 1 else ''})" if more else "")
+                )
+            if stopped:
+                message = (
+                    f"Conceptual reasoning stopped after {limit} failed attempts for "
+                    f"{len(stopped)} note{'s' if len(stopped) > 1 else ''} "
+                    f"({', '.join(sorted(stopped))}). Edit the note, change the agent "
+                    "configuration, or use Retry Failed Work (sync --retry)."
+                )
+                parts.append(message)
+                warnings.append(message)
+            if remaining - stopped and not parts and not graph_deferred:
+                parts.append(
+                    f"Conceptual reasoning unfinished for {len(remaining - stopped)} note(s)"
+                )
+            graph_error = "; ".join(parts) or None
+            graph_retryable = bool(remaining - stopped) or bool(phase_error)
             if not graph_error and not graph_deferred:
                 state.update(
                     graph_digest=graph_signature(notes, recipe),
-                    graph_notes={n: digest(scientific_text(t)) for n, t in notes.items()},
+                    graph_notes=dict(fingerprints),
                     graph_recipe=recipe,
                     graph_membership=sorted(snapshot),
-                    graph_retry_attempts=0,
                 )
             changes = {}
             for revision in diagnostics(notes):
                 proposal("revision", revision, state["proposals"], notes, changes)
             self.save(state, changes)
         elif not graph_needed or not notes:
-            state["graph_digest"] = graph_signature(notes, recipe)
+            # Nothing is unfinished, so every note is reasoned under the current recipe.
+            state.update(
+                graph_digest=graph_signature(notes, recipe),
+                graph_recipe=recipe,
+                graph_notes={n: digest(scientific_text(t)) for n, t in notes.items()},
+            )
         refresh_pending(
             self.root, {p: v for p, v in state["proposals"].items() if p in reviews}, notes, reviews
         )
         state["graph_error"] = graph_error
         state["graph_deferred"] = bool(graph_deferred)
-        if processor.blocked_providers or processor.deferred_operations:
-            state["graph_retry_attempts"] = 0
+        state["graph_retryable"] = graph_retryable
         outstanding = {
             k: r.get("error")
             for group in (state["papers"], state["works"])
@@ -1409,7 +1532,7 @@ class Pipeline:
         )
         plan.update(
             status="incomplete_resumable"
-            if (graph_error and graph_retry_allowed) or retry_pending or deferred or graph_deferred
+            if (graph_error and graph_retryable) or retry_pending or deferred or graph_deferred
             else "failed"
             if graph_error
             or any(
@@ -2003,10 +2126,13 @@ class Pipeline:
             concept_registry.reviewed(state["proposals"], notes)
             # A link approval has already reviewed its proposed concept definition.
             # Index it deterministically rather than re-infer the same definition.
-            if all(
-                state["proposals"][p]["kind"] in {"link", "revision"} for p in selected
-            ) and graph_signature(self._baseline_notes, reasoning_recipe(self.config)) == state.get(
+            # Progress is per note, so this also holds while other notes are unfinished.
+            current_recipe = reasoning_recipe(self.config)
+            graph_clean = graph_signature(self._baseline_notes, current_recipe) == state.get(
                 "graph_digest"
+            )
+            if all(state["proposals"][p]["kind"] in {"link", "revision"} for p in selected) and (
+                graph_clean or state.get("graph_recipe") == current_recipe
             ):
 
                 class IndexOnly:
@@ -2020,8 +2146,14 @@ class Pipeline:
                     concept_registry.update(
                         self.config, name, text, {"note_fingerprint": digest(text)}, IndexOnly()
                     )
-                state["graph_digest"] = graph_signature(notes, reasoning_recipe(self.config))
-                state["graph_notes"] = {n: digest(scientific_text(t)) for n, t in notes.items()}
+                if graph_clean:
+                    state["graph_digest"] = graph_signature(notes, current_recipe)
+                    state["graph_notes"] = {n: digest(scientific_text(t)) for n, t in notes.items()}
+                    state["graph_recipe"] = current_recipe
+                else:
+                    graph_notes = state.setdefault("graph_notes", {})
+                    for name in sorted(notes.keys() - self._baseline_notes.keys()):
+                        graph_notes[name] = digest(scientific_text(notes[name]))
         updated = self.merged_reviews(state, changes)
         changes["Home.md"] = self.dashboard(state, updated)
         changes[STATE] = json.dumps(state, ensure_ascii=False, indent=2)

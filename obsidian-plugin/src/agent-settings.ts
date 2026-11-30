@@ -15,7 +15,7 @@ export class AgentSettingsEditor {
   }
   private load(report: RecordValue): void {
     this.report = report;
-    this.request = JSON.parse(JSON.stringify({ plan_token: report.plan_token, defaults: report.defaults ?? {}, agents: report.agents ?? {}, default_provider: report.default_provider ?? 'codex' })) as RecordValue;
+    this.request = JSON.parse(JSON.stringify({ plan_token: report.plan_token, defaults: report.defaults ?? {}, agents: report.agents ?? {}, default_provider: report.default_provider ?? 'codex', recommended_defaults: report.recommended_defaults !== false })) as RecordValue;
   }
   private providers(): RecordValue { return isRecord(this.report.providers) ? this.report.providers : {}; }
   private authenticated(provider: string): boolean { const status = this.providers()[provider]; return isRecord(status) && status.authenticated === true; }
@@ -26,18 +26,42 @@ export class AgentSettingsEditor {
   private store(role: string, profile: RecordValue): void {
     const agents = this.request.agents as RecordValue;
     if (role === 'consolidation' && !(role in agents) && Object.keys(profile).length) {
-      const inherited = this.resolved('linking');
-      const merged = { ...inherited, ...profile, retry_policy: { ...(isRecord(inherited.retry_policy) ? inherited.retry_policy : {}), ...(isRecord(profile.retry_policy) ? profile.retry_policy : {}) } };
+      // Keep linking's explicit choices only; unset fields still follow consolidation's
+      // own recommendation and provider settings, exactly as before the first edit.
+      const inherited = this.profile('linking');
+      const merged: RecordValue = { ...inherited, ...profile, retry_policy: { ...(isRecord(inherited.retry_policy) ? inherited.retry_policy : {}), ...(isRecord(profile.retry_policy) ? profile.retry_policy : {}) } };
+      if (!Object.keys(merged.retry_policy as RecordValue).length) delete merged.retry_policy;
       Object.assign(profile, JSON.parse(JSON.stringify(merged)) as RecordValue);
     }
     if (Object.keys(profile).length) agents[role] = profile; else delete agents[role];
   }
+  // Mirrors Config.runtime: provider settings, then the agent's recommendation, then
+  // global defaults (a null model/effort there means no global choice), then the agent.
   private resolved(role?: string): RecordValue {
-    const profile = role ? this.profile(role) : {};
-    if (role === 'consolidation' && !(role in (this.request.agents as RecordValue))) return this.resolved('linking');
+    const inheritsLinking = role === 'consolidation' && !(role in (this.request.agents as RecordValue));
+    const profile = role ? this.profile(inheritsLinking ? 'linking' : role) : {};
     const provider = String(profile.provider ?? this.request.default_provider);
-    const defaults = isRecord(this.report.provider_defaults) && isRecord(this.report.provider_defaults[provider]) ? this.report.provider_defaults[provider] : {};
-    return { ...defaults, ...(this.request.defaults as RecordValue), ...profile, provider };
+    const base = isRecord(this.report.provider_defaults) && isRecord(this.report.provider_defaults[provider]) ? this.report.provider_defaults[provider] : {};
+    const global = Object.fromEntries(Object.entries(this.request.defaults as RecordValue).filter(([key, value]) => !(value === null && (key === 'model' || key === 'reasoning_effort'))));
+    return { ...base, ...(role ? this.recommendation(provider, role, base) : {}), ...global, ...profile, provider };
+  }
+  private recommendation(provider: string, role: string, base: RecordValue): RecordValue {
+    if (this.request.recommended_defaults === false) return {};
+    const tables = isRecord(this.report.recommended) ? this.report.recommended : {};
+    const table = isRecord(tables[provider]) && isRecord(tables[provider][role]) ? tables[provider][role] : {};
+    const result: RecordValue = {};
+    if (base.model == null && base.reasoning_effort == null) {
+      if (table.model) result.model = table.model;
+      if (table.reasoning_effort) result.reasoning_effort = table.reasoning_effort;
+    }
+    if (typeof table.timeout_seconds === 'number') result.timeout_seconds = Math.max(Number(base.timeout_seconds ?? 600), table.timeout_seconds);
+    return result;
+  }
+  private recommendedLabel(role: string, resolved: RecordValue): string {
+    const provider = String(resolved.provider);
+    const base = isRecord(this.report.provider_defaults) && isRecord(this.report.provider_defaults[provider]) ? this.report.provider_defaults[provider] : {};
+    const recommended = this.recommendation(provider, role, base);
+    return recommended.model ? ` Recommended for this agent: ${String(recommended.model)}, ${String(recommended.reasoning_effort)} intensity.` : '';
   }
   private models(provider: string): RecordValue[] {
     const status = this.providers()[provider];
@@ -61,26 +85,30 @@ export class AgentSettingsEditor {
         }
       } finally { button.setDisabled(false); }
     }));
-    new Setting(el).setName('Default provider').setDesc('Changing provider resets affected model and intensity selections to provider defaults. Choose replacements before saving.').addDropdown(control => {
+    new Setting(el).setName('Default provider').setDesc('Changing provider clears model and intensity choices of agents that follow it, so they use the new provider\'s recommended settings (or its CLI defaults when recommendations are off). Agents with their own provider keep their choices.').addDropdown(control => {
       this.providerOptions(control);
       control.setValue(String(this.request.default_provider)).onChange(value => {
         if (!this.authenticated(value)) return;
         this.request.default_provider = value;
-        // A provider switch explicitly returns global model/effort to CLI defaults.
+        // The previous provider's model names do not apply to the new provider.
         const defaults = this.request.defaults as RecordValue;
-        defaults.model = null; defaults.reasoning_effort = null;
+        delete defaults.model; delete defaults.reasoning_effort;
         if (value === 'codex') delete defaults.max_output_tokens;
-        for (const entry of Object.values(this.request.agents as RecordValue)) {
+        for (const [role, entry] of Object.entries(this.request.agents as RecordValue)) {
           if (isRecord(entry) && !entry.provider) {
-            entry.model = null; entry.reasoning_effort = null;
+            delete entry.model; delete entry.reasoning_effort;
             if (value === 'codex') delete entry.max_output_tokens;
+            this.store(role, entry);
           }
         }
         this.render();
       });
     });
+    new Setting(el).setName('Recommended models per agent').setDesc('On: each agent without its own choice uses a suggested model and intensity for its provider (stronger models for rare, high-stakes agents; lighter ones for frequent or advisory agents). Off: agents use the CLI defaults. Explicit choices always win. Changing this never reprocesses completed notes.').addToggle(control => control.setValue(this.request.recommended_defaults !== false).onChange(value => {
+      this.request.recommended_defaults = value; this.render();
+    }));
     const defaultsSection = el.createEl('details'); defaultsSection.createEl('summary', { text: 'Global model and advanced defaults' });
-    this.modelFields(defaultsSection, this.request.defaults as RecordValue, this.resolved(), () => this.render());
+    this.modelFields(defaultsSection, this.request.defaults as RecordValue, this.resolved(), () => this.render(), false);
     this.advanced(defaultsSection, this.request.defaults as RecordValue, this.resolved());
     for (const role of roles) {
       const section = el.createDiv({ cls: 'research-vault-agent-settings' });
@@ -92,13 +120,14 @@ export class AgentSettingsEditor {
         control.setValue(String(profile.provider ?? '')).onChange(value => {
           if (value && !this.authenticated(value)) return;
           if (value) profile.provider = value; else delete profile.provider;
-          // Discard the previous provider's model only after an explicit user switch.
-          profile.model = null; profile.reasoning_effort = null;
+          // Discard the previous provider's model only after an explicit user switch;
+          // the agent then follows the new provider's recommendation.
+          delete profile.model; delete profile.reasoning_effort;
           if (String(profile.provider ?? this.request.default_provider) === 'codex') delete profile.max_output_tokens;
           this.store(role, profile); this.render();
         });
       });
-      this.modelFields(section, profile, resolved, () => { this.store(role, profile); this.render(); });
+      this.modelFields(section, profile, resolved, () => { this.store(role, profile); this.render(); }, true, this.recommendedLabel(role, resolved));
       const advanced = section.createEl('details'); advanced.createEl('summary', { text: 'Limits, timeout and retries' });
       this.advanced(advanced, profile, resolved, () => this.store(role, profile));
     }
@@ -123,27 +152,29 @@ export class AgentSettingsEditor {
     }
     // Existing unavailable selections remain visible; no replacement is chosen.
   }
-  private modelFields(el: HTMLElement, profile: RecordValue, resolved: RecordValue, changed: () => void): void {
+  private modelFields(el: HTMLElement, profile: RecordValue, resolved: RecordValue, changed: () => void, allowProviderDefault = true, note = ''): void {
     const provider = String(resolved.provider);
     const enabled = this.authenticated(provider);
     const models = this.models(provider);
     const model = models.find(row => row.id === resolved.model);
     const selected = profile.model === null ? providerDefault : String(profile.model ?? '');
-    new Setting(el).setName('Model').setDesc(`Models for ${labels[provider] ?? provider}. Inherited: ${resolved.model ?? 'provider default'}.`).addDropdown(control => {
-      control.addOption('', 'Inherit').addOption(providerDefault, 'Provider default');
+    new Setting(el).setName('Model').setDesc(`Models for ${labels[provider] ?? provider}. Inherited: ${resolved.model ?? 'CLI default'}.${note}`).addDropdown(control => {
+      control.addOption('', 'Inherit');
+      if (allowProviderDefault || selected === providerDefault) control.addOption(providerDefault, 'CLI default');
       for (const row of models) control.addOption(String(row.id), `${row.label ?? row.id} (${row.id})`);
       if (selected && selected !== providerDefault && !models.some(row => row.id === selected)) control.addOption(selected, `${selected} (saved; not in current list)`);
       control.setValue(selected).setDisabled(!enabled).onChange(value => {
         if (!enabled) return;
-        if (value === providerDefault) profile.model = null;
-        else if (value) profile.model = value; else delete profile.model;
+        if (value === providerDefault && allowProviderDefault) profile.model = null;
+        else if (value && value !== providerDefault) profile.model = value; else delete profile.model;
         changed();
       });
     });
     const supported = model && Array.isArray(model.reasoning_efforts) ? model.reasoning_efforts.filter((v): v is string => typeof v === 'string') : [];
     const intensity = profile.reasoning_effort === null ? providerDefault : String(profile.reasoning_effort ?? '');
     new Setting(el).setName('Reasoning intensity').setDesc(model ? `Options for this model from ${model.source}.` : 'Select a model to choose its supported intensity. Inherit/provider default leave the choice to configuration or the CLI.').addDropdown(control => {
-      control.addOption('', 'Inherit').addOption(providerDefault, 'Provider default');
+      control.addOption('', 'Inherit');
+      if (allowProviderDefault || intensity === providerDefault) control.addOption(providerDefault, 'CLI default');
       for (const effort of supported) control.addOption(effort, effort);
       if (intensity && intensity !== providerDefault && !supported.includes(intensity)) {
         control.addOption(intensity, `${intensity} (saved; support unverified)`);
@@ -152,9 +183,9 @@ export class AgentSettingsEditor {
       }
       control.setValue(intensity).setDisabled(!enabled).onChange(value => {
         if (!enabled) return;
-        if (value === providerDefault) profile.reasoning_effort = null;
+        if (value === providerDefault && allowProviderDefault) profile.reasoning_effort = null;
         else if (value && supported.includes(value)) profile.reasoning_effort = value;
-        else if (!value) delete profile.reasoning_effort;
+        else if (!value || value === providerDefault) delete profile.reasoning_effort;
         changed();
       });
     });

@@ -407,7 +407,14 @@ def test_consolidation_inherits_linking_profile_and_has_a_strict_output_schema(v
 
     config = vault[-1].config
     config.data["llm"] = {"agents": {"linking": {"provider": "claude", "model": "synthetic-model"}}}
+    provider, settings = config.runtime("consolidation")
+    # Linking's explicit choices are inherited; unset fields follow consolidation's
+    # own recommendation, like any agent.
+    assert (provider, settings["model"]) == ("claude", "synthetic-model")
+    assert settings["reasoning_effort"] == "medium"
+    config.data["llm"]["recommended_defaults"] = False
     assert config.runtime("consolidation") == config.runtime("linking")
+    del config.data["llm"]["recommended_defaults"]
     config.data["llm"]["agents"]["consolidation"] = {"provider": "codex"}
     assert config.runtime("consolidation")[0] == "codex"
 

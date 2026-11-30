@@ -53,7 +53,9 @@ def stage_recipe(config, stage, provider=None, *, legacy=False):
                 },
             ]
         )
-    selected, settings = config.runtime(stage, provider)
+    # Legacy receipts predate recommended defaults; computing them with recommendations
+    # would stop old caches from matching.
+    selected, settings = config.runtime(stage, provider, recommended=False if legacy else None)
     return digest(
         {
             "algorithm": VERSIONS[stage],
@@ -93,5 +95,7 @@ def content_recipe(config, stage):
         return stage_recipe(config, stage)
     from dataclasses import replace
 
-    data = {**config.data, "codex": {}, "claude": {}, "llm": {}}
+    # Recommended per-agent models are run-time choices too: they stay out of the
+    # scientific contract, so changing them never reprocesses completed notes.
+    data = {**config.data, "codex": {}, "claude": {}, "llm": {"recommended_defaults": False}}
     return stage_recipe(replace(config, data=data, provider_override=None), stage)

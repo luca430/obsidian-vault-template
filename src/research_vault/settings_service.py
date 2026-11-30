@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import yaml
 
-from .config import EFFORTS, ROLES, RUNTIME_FIELDS, Config
+from .config import EFFORTS, RECOMMENDED, ROLES, RUNTIME_FIELDS, Config
 from .provider_settings import provider_choices, validate_changed_profiles
 from .settings_yaml import replace_yaml_field
 from .storage import VaultError, atomic, digest, inside
@@ -21,6 +21,8 @@ def inspect_settings(config, *, check_providers=False):
     llm = config.data.get("llm", {})
     report = {
         "default_provider": llm.get("default_provider", "codex"),
+        "recommended_defaults": llm.get("recommended_defaults", True),
+        "recommended": RECOMMENDED,
         "plan_token": digest(text),
         "defaults": llm.get("defaults", {}),
         "agents": llm.get("agents", {}),
@@ -50,6 +52,7 @@ def save_settings(config, request):
         "defaults",
         "agents",
         "default_provider",
+        "recommended_defaults",
     }:
         raise VaultError("Invalid settings request")
     path = inside(config.root, "config.yaml")
@@ -58,7 +61,7 @@ def save_settings(config, request):
         raise VaultError("Configuration changed; reload agent settings before saving")
     data = deepcopy(config.data)
     llm = data.setdefault("llm", {})
-    for key in ("default_provider", "defaults", "agents"):
+    for key in ("default_provider", "defaults", "agents", "recommended_defaults"):
         if key in request:
             llm[key] = request[key]
     proposed = Config.load(config.root, data_override=data, allow_unconfigured=True)
