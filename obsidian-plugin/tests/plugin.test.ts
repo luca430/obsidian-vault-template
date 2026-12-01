@@ -987,7 +987,7 @@ test('choices stay in the window until one Apply runs them all', async () => {
   pick(el, 0, 'done');
   pick(el, 1, 'draft');
   assert.deepEqual(calls, []);  // Nothing ran yet.
-  assert.ok(walk(el).some(e => e.text === '3 choices, 1 of them run an agent.'));
+  assert.ok(walk(el).some(e => e.text === '3 choices, 1 of them runs an agent.'));
   click(el, 'Apply choices'); await settle();
   assert.deepEqual(calls.map(c => c.kind), ['confirm', 'submit']);  // The agent call is confirmed first.
   assert.deepEqual(calls[1].value, { choices: [
@@ -996,13 +996,17 @@ test('choices stay in the window until one Apply runs them all', async () => {
   assert.ok(walk(el).some(e => e.text === 'No choices yet.'));  // Fresh choices after the batch.
 });
 
-test('choosing keeps the scroll position; switching tabs returns to the top', async () => {
+test('choosing updates counts in place; switching tabs rebuilds from the top', async () => {
   const { host } = fakeHost(reviewReport);
   const window = new ReviewCenterModal(new App(), host, reviewReport(), 'revisions'); window.open();
   const el = window.contentEl;
+  const list = walk(el).find(e => e.cls === 'research-vault-review-list')!;
   el.scrollTop = 420;
   pick(el, 0, 'done');
+  assert.equal(walk(el).find(e => e.cls === 'research-vault-review-list'), list);  // Not rebuilt.
   assert.equal(el.scrollTop, 420);
+  assert.ok(walk(el).some(e => e.text === '4. Revisions (2) · 1 chosen'));
+  assert.ok(walk(el).some(e => e.text === '1 choice.'));
   click(el, '3. Links (1)');
   assert.equal(el.scrollTop, 0);
 });

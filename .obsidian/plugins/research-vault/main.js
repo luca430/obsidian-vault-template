@@ -1087,6 +1087,7 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
     // The user's version of each rewrite's new passages, kept across re-renders.
     this.replacements = /* @__PURE__ */ new Map();
     this.dropdowns = /* @__PURE__ */ new Map();
+    this.tabButtons = /* @__PURE__ */ new Map();
     this.messages = [];
     this.working = false;
     // Set when the window closes to hand over to another command.
@@ -1123,12 +1124,25 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
       this.render();
     }
   }
-  /** Rebuild the window; keep the scroll position unless the list itself changes (tab switch). */
+  /** Rebuild the window; keep the scroll position unless the list itself changes (tab switch).
+   * Choosing never rebuilds: it only updates the tab counts and the Apply bar. */
   render(keepScroll = true) {
-    const el = this.contentEl;
-    const scroll = keepScroll ? el.scrollTop : 0;
-    this.build(el);
-    el.scrollTop = scroll;
+    const scrollers = [this.modalEl, this.contentEl].filter((el) => Boolean(el));
+    const positions = scrollers.map((el) => keepScroll ? el.scrollTop : 0);
+    this.build(this.contentEl);
+    scrollers.forEach((el, index) => {
+      el.scrollTop = positions[index];
+    });
+  }
+  tabLabel(index) {
+    const tab = TABS[index], counts = tabCounts(this.report), chosen = this.chosenIn(tab.id);
+    const next = suggestedTab(this.report);
+    return `${index + 1}. ${tab.label} (${counts[tab.id]})${chosen ? ` \xB7 ${chosen} chosen` : ""}${tab.id === next && counts[tab.id] ? " \xB7 next" : ""}`;
+  }
+  /** Reflect a changed choice without touching the list, so the scroll position stays. */
+  updateChrome() {
+    TABS.forEach((tab, index) => this.tabButtons.get(tab.id)?.setText(this.tabLabel(index)));
+    this.renderFooter();
   }
   build(el) {
     el.empty();
@@ -1136,17 +1150,15 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
     el.createEl("h2", { text: "Reviews" });
     el.createEl("p", { text: "Choose what to do with each review, in any tab, then press Apply choices: everything runs together. Suggested order: Summaries, Concepts, Links, Revisions.", cls: "setting-item-description" });
     for (const message of this.messages) el.createEl("p", { text: message, cls: "research-vault-review-message" });
-    const counts = tabCounts(this.report);
-    const next = suggestedTab(this.report);
     const bar = el.createDiv({ cls: "research-vault-tabs" });
+    this.tabButtons.clear();
     TABS.forEach((tab, index) => {
-      const chosen = this.chosenIn(tab.id);
-      const label = `${index + 1}. ${tab.label} (${counts[tab.id]})${chosen ? ` \xB7 ${chosen} chosen` : ""}${tab.id === next && counts[tab.id] ? " \xB7 next" : ""}`;
-      const button = bar.createEl("button", { text: label, cls: tab.id === this.tab ? "mod-cta" : "" });
+      const button = bar.createEl("button", { text: this.tabLabel(index), cls: tab.id === this.tab ? "mod-cta" : "" });
       button.addEventListener("click", () => {
         this.tab = tab.id;
         this.render(false);
       });
+      this.tabButtons.set(tab.id, button);
     });
     const current = TABS.find((tab) => tab.id === this.tab) ?? TABS[0];
     el.createEl("p", { text: current.hint });
@@ -1172,7 +1184,7 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
     footer.empty();
     const total = this.choices.size + this.groups.size;
     const calls = agentCalls(this.choices, this.groups);
-    footer.createEl("p", { text: total ? `${total} choices${calls ? `, ${calls} of them run an agent` : ""}.` : "No choices yet." });
+    footer.createEl("p", { text: total ? `${total} ${total === 1 ? "choice" : "choices"}${calls ? `, ${calls} of them ${calls === 1 ? "runs" : "run"} an agent` : ""}.` : "No choices yet." });
     new import_obsidian3.Setting(footer).addButton((button) => button.setButtonText("Close").onClick(() => this.close())).addButton((button) => button.setButtonText(this.working ? "Working\u2026" : "Apply choices").setCta().setDisabled(this.working || !total).onClick(() => {
       if (calls) {
         this.host.confirm(
@@ -1240,7 +1252,7 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
       dropdown.setValue(this.choices.get(id)?.action ?? "");
       dropdown.onChange((value) => {
         this.choose(id, value, item);
-        this.render();
+        this.updateChrome();
       });
       this.dropdowns.set(id, dropdown);
     });
@@ -1260,7 +1272,7 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
         dropdown.onChange((value) => {
           if (value === "merge" || value === "compare") this.groups.set(id, value);
           else this.groups.delete(id);
-          this.render();
+          this.updateChrome();
         });
       });
     }
@@ -1286,9 +1298,12 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
           dropdown.addOption("", "Choose for each").addOption("approve", "Approve all").addOption("reject", "Reject all");
           dropdown.onChange((value) => {
             for (const member of members) {
-              if (value && choiceOptions(member).some(([option]) => option === value)) this.choose(text2(member.id), value);
+              if (value && choiceOptions(member).some(([option]) => option === value)) {
+                this.choose(text2(member.id), value);
+                this.dropdowns.get(text2(member.id))?.setValue(value);
+              }
             }
-            this.render();
+            this.updateChrome();
           });
         });
       }
