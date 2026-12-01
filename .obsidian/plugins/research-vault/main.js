@@ -1074,11 +1074,11 @@ function defaultChoices(report) {
 function buildRequest(choices, groups) {
   return {
     choices: [...choices].map(([id, choice]) => choice.action === "rewrite" ? { id, action: "rewrite", token: choice.token ?? "", replacements: choice.replacements ?? [] } : { id, action: choice.action }),
-    consolidations: [...groups].map(([id, group]) => ({ id, merge: group === "merge" }))
+    consolidations: [...groups].map(([id, group]) => group === "separate" ? { id, separate: true } : { id, merge: group === "merge" })
   };
 }
 function agentCalls(choices, groups) {
-  return [...choices.values()].filter((choice) => AGENT_CHOICES.includes(choice.action)).length + groups.size;
+  return [...choices.values()].filter((choice) => AGENT_CHOICES.includes(choice.action)).length + [...groups.values()].filter((group) => group !== "separate").length;
 }
 function conceptName(path3) {
   return path3.replace(/^Concepts\//, "").replace(/\.md$/, "");
@@ -1272,11 +1272,12 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
       for (const member of records(group.members)) row.createEl("p", { text: `\u2022 ${text2(member.path)}` });
       new import_obsidian3.Setting(row).setName("Choice").addDropdown((dropdown) => {
         dropdown.addOption("", "Decide later");
+        if (records(group.members).length > 1) dropdown.addOption("separate", "Keep separate: they are different (no agent)");
         dropdown.addOption("merge", "Merge: the agent drafts the merged concept");
         dropdown.addOption("compare", "Let the agent compare them");
         dropdown.setValue(this.groups.get(id) ?? "");
         dropdown.onChange((value) => {
-          if (value === "merge" || value === "compare") this.groups.set(id, value);
+          if (value === "separate" || value === "merge" || value === "compare") this.groups.set(id, value);
           else this.groups.delete(id);
           this.updateChrome();
         });

@@ -339,9 +339,11 @@ def read_request(request: object) -> tuple[list[dict], list[dict]]:
     for group in groups:
         if (
             not isinstance(group, dict)
-            or set(group) - {"id", "merge"}
+            or set(group) - {"id", "merge", "separate"}
             or not isinstance(group.get("id"), str)
             or not isinstance(group.get("merge", False), bool)
+            or not isinstance(group.get("separate", False), bool)
+            or (group.get("merge") and group.get("separate"))
         ):
             raise VaultError("Invalid concept group choice")
     return choices, groups
@@ -428,11 +430,17 @@ def batch(pipeline, request: object) -> dict:
         except VaultError as exc:
             results.append({"id": pid, "action": action, "ok": False, "error": str(exc)})
     for group in groups:
+        action = "keep-separate" if group.get("separate") else "compare"
         try:
-            pipeline.suggest_consolidation(group["id"], merge=group.get("merge", False))
-            results.append({"id": group["id"], "action": "compare", "ok": True})
+            if group.get("separate"):
+                # The user's own decision: recorded directly, without inference.
+                outcome = pipeline.keep_concepts_separate(group["id"])
+                results.append({"id": group["id"], "action": action, "ok": True, "result": outcome})
+            else:
+                pipeline.suggest_consolidation(group["id"], merge=group.get("merge", False))
+                results.append({"id": group["id"], "action": action, "ok": True})
         except VaultError as exc:
-            results.append({"id": group["id"], "action": "compare", "ok": False, "error": str(exc)})
+            results.append({"id": group["id"], "action": action, "ok": False, "error": str(exc)})
     report = pipeline.review_status()
     ready = sorted(set(approved) & set(report["ready_ids"]))
     preview = pipeline.apply(dry_run=True, proposal_ids=ready) if ready else None

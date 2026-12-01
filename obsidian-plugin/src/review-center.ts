@@ -20,8 +20,8 @@ export type TabId = typeof TABS[number]['id'];
 
 export type ChoiceAction = 'approve' | 'reject' | 'pending' | 'done' | 'dismiss' | 'rewrite' | 'draft' | 'redraft' | 'refresh';
 export interface Choice { action: ChoiceAction; token?: string; replacements?: string[] }
-export type GroupChoice = 'merge' | 'compare';
-// Choices that run an agent when applied; concept groups always do.
+export type GroupChoice = 'separate' | 'merge' | 'compare';
+// Choices that run an agent when applied; concept groups do unless kept separate.
 const AGENT_CHOICES: ChoiceAction[] = ['draft', 'redraft'];
 
 export interface ReviewHost {
@@ -90,12 +90,13 @@ export function buildRequest(choices: Map<string, Choice>, groups: Map<string, G
     choices: [...choices].map(([id, choice]) => choice.action === 'rewrite'
       ? { id, action: 'rewrite', token: choice.token ?? '', replacements: choice.replacements ?? [] }
       : { id, action: choice.action }),
-    consolidations: [...groups].map(([id, group]) => ({ id, merge: group === 'merge' })),
+    consolidations: [...groups].map(([id, group]) => group === 'separate' ? { id, separate: true } : { id, merge: group === 'merge' }),
   };
 }
 
 export function agentCalls(choices: Map<string, Choice>, groups: Map<string, GroupChoice>): number {
-  return [...choices.values()].filter(choice => AGENT_CHOICES.includes(choice.action)).length + groups.size;
+  return [...choices.values()].filter(choice => AGENT_CHOICES.includes(choice.action)).length +
+    [...groups.values()].filter(group => group !== 'separate').length;
 }
 
 function conceptName(path: string): string {
@@ -270,11 +271,12 @@ export class ReviewCenterModal extends Modal {
       for (const member of records(group.members)) row.createEl('p', { text: `• ${text(member.path)}` });
       new Setting(row).setName('Choice').addDropdown(dropdown => {
         dropdown.addOption('', 'Decide later');
+        if (records(group.members).length > 1) dropdown.addOption('separate', 'Keep separate: they are different (no agent)');
         dropdown.addOption('merge', 'Merge: the agent drafts the merged concept');
         dropdown.addOption('compare', 'Let the agent compare them');
         dropdown.setValue(this.groups.get(id) ?? '');
         dropdown.onChange(value => {
-          if (value === 'merge' || value === 'compare') this.groups.set(id, value); else this.groups.delete(id);
+          if (value === 'separate' || value === 'merge' || value === 'compare') this.groups.set(id, value); else this.groups.delete(id);
           this.updateChrome();
         });
       });

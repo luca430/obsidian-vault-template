@@ -101,9 +101,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Keep cached agent outputs, so unchanged work is not paid for again",
     )
     concepts = commands.add_parser(
-        "concepts", help="Inspect concept candidates or request a pending consolidation"
+        "concepts",
+        help="Inspect concept candidates, keep them separate, or request a pending consolidation",
     )
-    concepts.add_argument("action", choices=["candidates", "suggest"])
+    concepts.add_argument("action", choices=["candidates", "suggest", "keep-separate"])
     concepts.add_argument("id", nargs="?")
     concepts.add_argument(
         "--member",
@@ -334,6 +335,8 @@ def main(argv: list[str] | None = None) -> int:
                         )
                     elif args.command == "review":
                         result = pipeline.refresh_review(args.id)
+                    elif args.action == "keep-separate":
+                        result = pipeline.keep_concepts_separate(args.id)
                     else:
                         result = pipeline.suggest_consolidation(args.id, args.member, args.merge)
             print(json.dumps(result, ensure_ascii=False, indent=2))

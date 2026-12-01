@@ -236,6 +236,20 @@ def candidate_groups(notes: dict, registry: dict, reviews: dict, distinctions=No
                     "reason": "Similar names or aliases; scope and evidence require review.",
                 }
             )
+    # A group whose exact members already have an undecided or approved-but-unapplied
+    # consolidation is settled by that review: the question is asked there, once.
+    open_decisions = {
+        tuple(sorted(record["payload"].get("member_signatures", {}).values())): pid
+        for pid, record in registry.items()
+        if record["kind"] == "consolidation"
+        and not record["applied"]
+        and not record.get("superseded_by")
+        and not record.get("resolution")
+        and reviews.get(pid, {}).get("status") != "rejected"
+    }
     for group in groups:
-        group["id"] = digest(sorted(m["signature"] for m in group["members"]))[:24]
+        signatures = sorted(m["signature"] for m in group["members"])
+        group["id"] = digest(signatures)[:24]
+        if tuple(signatures) in open_decisions:
+            group["settled_by"] = open_decisions[tuple(signatures)]
     return groups

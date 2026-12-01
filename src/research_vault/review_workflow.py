@@ -117,19 +117,23 @@ def readiness(root, state, notes, reviews, config):
     for group in candidates:
         if len(group["members"]) < 2:
             continue
+        # Links wait until the concept question is settled, by the user or by applying
+        # the consolidation review that now carries it.
+        reason = (
+            "Awaiting the concept decision in " + registry[group["settled_by"]]["path"]
+            if group.get("settled_by")
+            else "Possible duplicate concept; choose keep separate, merge, or compare. Candidate: "
+            + group["id"]
+        )
         for member in group["members"]:
             for pid in member["proposals"]:
                 if pid in approved and items[pid]["state"] == "ready":
-                    items[pid].update(
-                        state="possible-duplicate",
-                        reason="Possible duplicate concept; compare scope and choose merge, keep separate, or relate. Candidate: "
-                        + group["id"],
-                    )
+                    items[pid].update(state="possible-duplicate", reason=reason)
     return {
         "items": list(items.values()),
         "ready_ids": [pid for pid in approved if items[pid]["state"] == "ready"],
         "blocked": [items[pid] for pid in approved if items[pid]["state"] != "ready"],
-        "concept_candidates": candidates,
+        "concept_candidates": [g for g in candidates if not g.get("settled_by")],
         "concept_catalog": [
             {"path": item["path"], "id": item["id"], "title": item["variants"][0]["title"]}
             for item in concept_catalog(notes, registry, reviews).values()

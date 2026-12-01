@@ -2116,6 +2116,58 @@ class Pipeline:
             "status": "pending",
         }
 
+    def keep_concepts_separate(self, group_id: str) -> dict:
+        """Record the user's decision that a candidate group's concepts are distinct.
+
+        No inference and no note changes: the exact compared definitions are recorded,
+        so the group is not offered again until a definition or alias changes.
+        """
+        from itertools import combinations
+
+        state = deepcopy(self.state())
+        self.baseline(state)
+        notes = read_notes(self.root)
+        reviews = read_reviews(self.root, state["proposals"])
+        groups = candidate_groups(
+            notes, state["proposals"], reviews, state.get("concept_distinctions")
+        )
+        group = next((g for g in groups if g["id"] == group_id), None)
+        if group is None:
+            raise VaultError("Concept candidates changed; reopen Review Readiness")
+        if len(group["members"]) < 2:
+            raise VaultError(
+                "Several definitions share one concept path: merge them, or give them "
+                "distinct paths through link revisions"
+            )
+        if group.get("settled_by"):
+            raise VaultError(
+                "An agent suggestion for these concepts awaits your decision: "
+                + state["proposals"][group["settled_by"]]["path"]
+                + ". Reject it first to decide yourself."
+            )
+        signatures = sorted(m["signature"] for m in group["members"])
+        decision = "user:" + digest(signatures)[:24]
+        state.setdefault("concept_decisions", {})[decision] = {
+            "decision": "keep-separate",
+            "decided_by": "user",
+            "decided_at": now(),
+            "members": [
+                {"path": m["path"], "signature": m["signature"], "variants": m["variants"]}
+                for m in group["members"]
+            ],
+        }
+        distinctions = state.setdefault("concept_distinctions", {})
+        for pair in combinations(signatures, 2):
+            distinctions[digest(sorted(pair))] = decision
+        self.save(state)
+        paths = [m["path"] for m in group["members"]]
+        return {
+            "outcome": "kept_separate",
+            "group": group_id,
+            "members": paths,
+            "message": "Kept separate: " + ", ".join(paths) + ". No notes or links changed.",
+        }
+
     def suggest_consolidation(
         self, group_id: str | None = None, members=None, merge: bool = False
     ) -> dict:

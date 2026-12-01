@@ -1136,11 +1136,18 @@ at the top of the window; the others still apply.
 - **Links** are grouped under the concept they point to, with the new concept's
   definition once and each proposed relationship below it. **Approve all** or
   **Reject all** sets every relationship of that concept.
+- **Keep separate** (Concepts tab): you decide that similar concepts are
+  different. Python records the decision directly, without an agent call; the
+  group is not offered again until a definition or alias changes, and links held
+  by it become ready. A single path with several definitions cannot be kept
+  separate: merge it, or give the definitions distinct paths.
 - **Merge** (Concepts tab): you decide that similar concepts are one. The
   consolidation agent drafts the merged definition, keeping the old names as
   aliases, and the draft appears as a pending merge to approve. **Let the agent
   compare** asks it instead to choose between merge, keep separate and relate.
-  **Choose concepts** compares concepts with different names.
+  While that suggestion is pending or approved, it replaces the group's card;
+  rejecting it offers the group again. **Choose concepts** compares concepts with
+  different names.
 - **Done** and **Dismiss** (Revisions tab) record that you handled a revision or
   that you disagree. Neither changes the note.
 - **Draft a rewrite** (Revisions tab, generated notes only): the `editing` agent
@@ -1300,7 +1307,9 @@ links keep working through retained redirects. Review the displayed impact and
 diffs before confirming. Original source proposals are superseded, not silently
 marked approved/rejected or reused as approvals of a new definition.
 
-Keeping concepts separate records the exact compared definitions so the same
+Keeping concepts separate, whether you decide it directly (**Keep separate**,
+`concepts keep-separate GROUP_ID`) or approve an agent's keep-separate suggestion,
+records the exact compared definitions so the same
 candidate is not repeatedly offered as notes are created. A scope/definition or
 alias change can require a new comparison. The relate option additionally applies
 only the exact evidenced relationships in the approved proposal. Both decisions
@@ -1583,6 +1592,7 @@ The wrapper script selects its own vault directory, even when called from elsewh
 | `review batch --request-id ID` | Apply the review window's choices from `.pipeline/review-request-ID.json` in one run; prints each result, the preview of approvals to apply and the refreshed window contents |
 | `review refresh ID` | Create a pending replacement, close an already represented duplicate, or direct alternative definitions to comparison; no Sync or inference |
 | `concepts candidates` | Read-only duplicate/conflicting concept candidate groups |
+| `concepts keep-separate GROUP_ID` | Record that a candidate group's concepts are distinct; no inference, no note changes |
 | `concepts suggest GROUP_ID` | Use configured linking inference to create one pending consolidation |
 | `concepts suggest --member "Concepts/A.md" --member "Concepts/B.md"` | Explicitly compare differently named existing/proposed concepts |
 | `concepts suggest … --merge` | You decided the concepts are one: the agent must draft a merge, still as a pending review |

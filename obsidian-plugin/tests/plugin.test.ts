@@ -10,7 +10,7 @@ import Plugin, { COMMANDS, ResearchView, ResearchSettingTab } from '../src/main'
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal } from '../src/agent-settings';
 import { ACTION_ARGS, Runner, capture, prepare, Spawn } from '../src/execution';
 import { ProjectSettingsModal } from '../src/project-settings';
-import { ReviewCenterModal, ReviewHost, suggestedTab, tabCounts } from '../src/review-center';
+import { ReviewCenterModal, ReviewHost, agentCalls, suggestedTab, tabCounts } from '../src/review-center';
 import { OutputParser, RecordValue, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
 import { defaults, defaultPython, loadSettings } from '../src/settings';
 
@@ -1051,6 +1051,18 @@ test('failed choices are shown and concept merges are sent with the batch', asyn
   click(window.contentEl, 'Apply choices'); await settle();
   assert.deepEqual(calls[1].value, { choices: [], consolidations: [{ id: GROUP, merge: true }] });
   assert.ok(walk(window.contentEl).some(e => e.text.includes('another operation')));
+});
+
+test('similar concepts can be kept separate without an agent call', async () => {
+  const { host, calls } = fakeHost(reviewReport);
+  const window = new ReviewCenterModal(new App(), host, reviewReport(), 'concepts'); window.open();
+  const select = walk(window.contentEl).filter(el => Object.keys(el.options).length)[0]!;
+  assert.ok(Object.values(select.options).includes('Keep separate: they are different (no agent)'));
+  pick(window.contentEl, 0, 'separate');
+  assert.equal(agentCalls(new Map(), new Map([[GROUP, 'separate']])), 0);
+  click(window.contentEl, 'Apply choices'); await settle();
+  assert.deepEqual(calls.map(c => c.kind), ['submit']);  // No agent confirmation.
+  assert.deepEqual(calls[0]!.value, { choices: [], consolidations: [{ id: GROUP, separate: true }] });
 });
 
 test('the batch request reaches Python through a one-time file', async () => {
