@@ -1080,3 +1080,36 @@ test('review window actions pass only validated literal arguments', async () => 
   await assert.rejects(run('status', { reviewRequestId: request }), /review request/);
   await assert.rejects(run('refresh', { id, merge: true }), /merge/);
 });
+
+test('start over previews first and deletes only with the preview token', async () => {
+  const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
+  const actions: { action: string; selection: unknown }[] = [];
+  plugin.execute = async (action, _quiet, selection) => {
+    actions.push({ action, selection }); plugin.runner.snapshot.status = 'completed';
+    if (action === 'resetPlan') return { plan_token: 'a'.repeat(64), files: 12, generated_notes: ['Literature/a.md'], review_files: 5, pipeline_files: 6,
+      notes_with_your_additions: ['Literature/a.md'], personal_notes_with_links: ['My Notes/idea.md'] };
+    return { backup: '.pipeline/backups/x.zip' };
+  };
+  plugin.openStartOver();
+  const options = Modal.opened[0].contentEl;
+  walk(options).find(el => el.events.has('change'))!.checked = true;
+  walk(options).find(el => el.events.has('change'))!.events.get('change')!();
+  click(options, 'Preview'); await settle();
+  assert.deepEqual(actions, [{ action: 'resetPlan', selection: { keepCache: true } }]);
+  const confirm = Modal.opened[1].contentEl;
+  assert.ok(walk(confirm).some(el => el.text === 'Generated notes you edited'));
+  assert.ok(walk(confirm).some(el => el.text === 'My Notes/idea.md'));
+  click(confirm, 'Delete and start over'); await settle();
+  assert.deepEqual(actions[1], { action: 'reset', selection: { planToken: 'a'.repeat(64), keepCache: true } });
+  plugin.onunload();
+});
+
+test('reset arguments are validated literally', async () => {
+  const token = 'b'.repeat(64);
+  const run = (action: keyof typeof ACTION_ARGS, selection?: object) => prepare('/synthetic-vault', native, 'linux', action, neverSpawn, noCheck, selection);
+  assert.deepEqual((await run('resetPlan', { keepCache: true })).args.slice(-2), ['reset', '--keep-cache']);
+  assert.deepEqual((await run('reset', { planToken: token })).args.slice(-4), ['reset', '--execute', '--plan-token', token]);
+  await assert.rejects(run('reset'), /preview token/);
+  await assert.rejects(run('reset', { planToken: '--all' }), /preview token/);
+  await assert.rejects(run('sync', { keepCache: true }), /reset/);
+});

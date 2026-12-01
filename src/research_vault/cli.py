@@ -88,6 +88,18 @@ def main(argv: list[str] | None = None) -> int:
     migration.add_argument("--execute", action="store_true")
     migration.add_argument("--plan-token")
     migration.add_argument("--authorize-note", action="append", default=[])
+    reset = commands.add_parser(
+        "reset",
+        help="Start over: preview, then remove generated notes, reviews and pipeline state "
+        "after a verified backup; personal notes, configuration and sources are kept",
+    )
+    reset.add_argument("--execute", action="store_true")
+    reset.add_argument("--plan-token", help="The token printed by the preview")
+    reset.add_argument(
+        "--keep-cache",
+        action="store_true",
+        help="Keep cached agent outputs, so unchanged work is not paid for again",
+    )
     concepts = commands.add_parser(
         "concepts", help="Inspect concept candidates or request a pending consolidation"
     )
@@ -222,6 +234,16 @@ def main(argv: list[str] | None = None) -> int:
                     full=args.full, dry_run=dry, startup=args.startup, retry=args.retry
                 )
 
+        if args.command == "reset":
+            from . import reset
+
+            with lock(pipeline.root):
+                if args.execute:
+                    result = reset.execute(pipeline, args.plan_token, args.keep_cache)
+                else:
+                    result = reset.plan(pipeline, args.keep_cache)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
         if args.command == "migrate":
             from .migrations import migrate
 

@@ -24,14 +24,26 @@ completeness identify current evidence coverage. Absence of a retrieved candidat
 never establishes absence of a relationship. Defer conclusions needing unavailable
 supplements, figures, uncertain equations or missing explanatory context.
 
-Each job focuses on one fragment of one note (focus_fragment). Identify the distinct
-scientific concepts that this fragment defines, derives or substantively relies on,
-and link the focus note to each of them. Reuse an existing Concepts note or a
-proposed concept only when its scope and meaning match; otherwise propose a new
-concept. Reuse never justifies skipping a concept the fragment treats substantively,
-and one fragment may need several new concepts. concept_candidates whose source is
-the focus note were extracted from that note; use those that this fragment actually
-discusses, and leave the others to the jobs for their own fragments.
+Each job focuses on one fragment of one note (focus_fragment). A Concepts note is
+for a reusable scientific notion that other sources could plausibly define or use:
+a quantity, law, inequality, method, model, structure or principle. Link the focus
+note to each such notion that the fragment defines, derives or substantively relies
+on. Reuse an existing Concepts note or a proposed concept when its scope and meaning
+match; otherwise propose a new concept named for the general notion.
+
+A source's own propositions, worked examples, derivation steps, parameter choices
+and special cases belong in its summary, not in separate concepts. When the fragment
+applies or specializes a general notion, link the focus note to that general concept
+with application or special-case. Propose a narrower concept only for a named,
+substantive result that other work could cite on its own. Most fragments need zero
+to three new concepts. concept_candidates whose source is the focus note were
+extracted from that note; use only those that this fragment discusses and that meet
+this standard.
+
+When the focus note is itself a Concepts note, relate it to existing concepts that
+are more general or more specific (generalization, special-case) when the notes
+support it. This is how a general concept gathers its narrower ones: a new concept
+is related to others in a later sync, once its note exists.
 
 proposed_concepts lists new concepts already proposed in pending reviews; they are
 not approved and their notes do not exist yet. To reuse one, set target to its exact

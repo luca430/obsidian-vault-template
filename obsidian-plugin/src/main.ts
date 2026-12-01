@@ -25,6 +25,7 @@ export const COMMANDS = [
   ['review-readiness', 'Research: Review Readiness'],
   ['agent-settings', 'Research: Agent Settings'],
   ['project-settings', 'Research: Project Setup'],
+  ['start-over', 'Research: Start Over'],
 ] as const;
 
 class SyncOptionsModal extends Modal {
@@ -67,6 +68,23 @@ class ConfirmModal extends Modal {
       .addButton(button => button.setButtonText(this.confirmLabel).setWarning().onClick(() => {
         this.close(); this.proceed();
       }));
+  }
+  onClose(): void { this.contentEl.empty(); }
+}
+
+class StartOverModal extends Modal {
+  constructor(app: App, private proceed: (keepCache: boolean) => void) { super(app); }
+  onOpen(): void {
+    let keepCache = false;
+    const el = this.contentEl;
+    el.createEl('h2', { text: 'Start over' });
+    el.createEl('p', { text: 'Removes everything synchronization produced: generated notes, reviews, review history and pipeline state. Nothing is deleted yet: the next step shows exactly what would go.' });
+    new Setting(el).setName('Keep cached agent outputs')
+      .setDesc('Unchanged work is reused instead of paid for again. Leave off after a fix that should change every result.')
+      .addToggle(toggle => toggle.setValue(false).onChange(value => { keepCache = value; }));
+    new Setting(el)
+      .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
+      .addButton(button => button.setButtonText('Preview').setCta().onClick(() => { this.close(); this.proceed(keepCache); }));
   }
   onClose(): void { this.contentEl.empty(); }
 }
@@ -244,6 +262,7 @@ export default class ResearchVaultPlugin extends Plugin {
         else if (id === 'agent-settings') void this.openAgentSettings();
         else if (id === 'project-settings') void this.openProjectSettings();
         else if (id === 'sync-options') this.openSyncOptions();
+        else if (id === 'start-over') this.openStartOver();
         else if (id === 'review-readiness') void this.previewReviews();
         else if (id === 'interrupt') void this.runner.interrupt().catch(error => new Notice(`Cannot interrupt synchronization: ${redact(String(error))}`));
         else this.request(id);
@@ -374,6 +393,43 @@ export default class ResearchVaultPlugin extends Plugin {
       }, 'Apply selected reviews').open();
   }
 
+  openStartOver(): void {
+    if (this.runner.busy) { new Notice('A Research Vault command is already running.'); return; }
+    new StartOverModal(this.app, keepCache => { void this.previewStartOver(keepCache); }).open();
+  }
+
+  /** Show exactly what a reset removes; delete only that, on confirmation. */
+  async previewStartOver(keepCache: boolean): Promise<void> {
+    const plan = await this.execute('resetPlan', true, keepCache ? { keepCache } : undefined);
+    if (!plan || this.runner.snapshot.status !== 'completed' || this.runner.disposed || typeof plan.plan_token !== 'string') return;
+    const list = (value: unknown) => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+    const notes = list(plan.generated_notes), additions = list(plan.notes_with_your_additions), linked = list(plan.personal_notes_with_links);
+    new ConfirmModal(this.app, 'Start over',
+      `${String(plan.files)} files will be deleted after a verified backup. The next Sync rebuilds everything from your sources${keepCache ? ', reusing cached agent outputs where the input is unchanged' : ' and runs every agent again'}.`,
+      () => {
+        void this.execute('reset', false, { planToken: String(plan.plan_token), ...(keepCache ? { keepCache } : {}) }).then(result => {
+          if (result && typeof result.backup === 'string') new Notice(`Research Vault reset. Backup: ${redact(result.backup)}`);
+        });
+      },
+      el => {
+        el.createEl('p', { text: `${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? '' : ', cache'}).` });
+        el.createEl('p', { text: 'Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero.' });
+        if (additions.length) {
+          el.createEl('h3', { text: 'Generated notes you edited' });
+          el.createEl('p', { text: 'Your additions in these notes are deleted with them; they stay in the backup.' });
+          el.createEl('pre', { text: redact(additions.join('\n')), cls: 'research-vault-diagnostic' });
+        }
+        if (linked.length) {
+          el.createEl('h3', { text: 'Your notes with approved links' });
+          el.createEl('p', { text: 'Links that Python added to these notes are left in place and may point to notes that no longer exist.' });
+          el.createEl('pre', { text: redact(linked.join('\n')), cls: 'research-vault-diagnostic' });
+        }
+        const details = el.createEl('details');
+        details.createEl('summary', { text: 'Generated notes to delete' });
+        details.createEl('pre', { text: redact(notes.join('\n')), cls: 'research-vault-diagnostic' });
+      }, 'Delete and start over').open();
+  }
+
   async refreshReview(id: string): Promise<void> {
     const result = await this.execute('refresh', false, { id });
     if (result?.outcome === 'concept_comparison_needed') {
@@ -403,7 +459,7 @@ export default class ResearchVaultPlugin extends Plugin {
         if (isRecord(result.last_report)) this.runner.snapshot.status = outcome(0, result.last_report);
         else this.runner.snapshot.status = 'idle';
         if (result.status === 'needs_setup') this.runner.snapshot.stage = 'Project setup required';
-      } else if (['sync', 'full', 'startup', 'apply', 'refresh', 'consolidate'].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
+      } else if (['sync', 'full', 'startup', 'apply', 'refresh', 'consolidate', 'reset'].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
         // Ask Python for authoritative pending counts and last_success; never read
         // or interpret state.json/review approval rules in TypeScript.
         const finished = { ...this.runner.snapshot };
@@ -532,6 +588,8 @@ export class ResearchSettingTab extends PluginSettingTab {
         if (report && !this.plugin.runner.disposed) new AgentSettingsEditor(agents, report, request => this.plugin.saveAgentConfiguration(request), () => this.plugin.execute('agentSettings', true));
       } finally { button.setDisabled(false); }
     }));
+    new Setting(el).setName('Start over').setDesc('Delete generated notes, reviews and pipeline state after a verified backup, then rebuild with the next Sync. Shows exactly what goes first.')
+      .addButton(button => button.setButtonText('Start over').setWarning().onClick(() => this.plugin.openStartOver()));
     el.createEl('h3', { text: 'Execution and interface' });
     const settings = this.plugin.settings;
     new Setting(el).setName('Execution environment').setDesc('Windows defaults to WSL; Linux defaults to Native. The virtual environment must match the selected environment.')

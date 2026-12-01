@@ -12,6 +12,7 @@ export const ACTION_ARGS = {
   status: ['status'], doctor: ['doctor'],
   readiness: ['review', 'status'], refresh: ['review', 'refresh'], consolidate: ['concepts', 'suggest'],
   batch: ['review', 'batch'],
+  resetPlan: ['reset'], reset: ['reset', '--execute'],
   history: ['review', 'history'],
   agentSettings: ['settings', 'show'], saveAgentSettings: ['settings', 'save'],
   projectSettings: ['settings', 'project'], saveProjectSettings: ['settings', 'save-project'],
@@ -26,7 +27,7 @@ export interface SyncOptions {
 }
 export interface ReviewSelection {
   proposalIds?: string[]; planToken?: string; id?: string; memberPaths?: string[];
-  merge?: boolean; reviewRequestId?: string;
+  merge?: boolean; reviewRequestId?: string; keepCache?: boolean;
   controlId?: string; settingsRequestId?: string; library?: string; localSetup?: boolean; syncOptions?: SyncOptions;
 }
 export interface Command { executable: string; args: string[]; options: SpawnOptions }
@@ -151,9 +152,13 @@ export async function prepare(
     if (!['apply', 'preview'].includes(action) || !selection.proposalIds.length || selection.proposalIds.some(id => !/^[a-f0-9]{24}$/.test(id))) throw new Error('Select valid approved proposal IDs.');
     for (const id of selection.proposalIds) args.push('--proposal', id);
   }
-  if (selection?.planToken) {
-    if (action !== 'apply' || !/^[a-f0-9]{64}$/.test(selection.planToken)) throw new Error('Invalid review preview token.');
-    args.push('--plan-token', selection.planToken);
+  if (selection?.planToken || action === 'reset') {
+    if (!['apply', 'reset'].includes(action) || !/^[a-f0-9]{64}$/.test(selection?.planToken ?? '')) throw new Error('Invalid preview token.');
+    args.push('--plan-token', selection!.planToken!);
+  }
+  if (selection?.keepCache) {
+    if (action !== 'reset' && action !== 'resetPlan') throw new Error('Only a reset can keep the cache.');
+    args.push('--keep-cache');
   }
   const required: [string, boolean][] = [[python, true], [script, false]];
   if (!['status', 'projectSettings', 'saveProjectSettings', 'agentSettings', 'saveAgentSettings'].includes(action)) {

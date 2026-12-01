@@ -901,6 +901,7 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 | Research: Open Review History | Search approved and rejected review records |
 | Research: Review Readiness | Opens the review window |
 | Research: Project Setup | Choose the Zotero collection and register personal works |
+| Research: Start Over | Delete everything sync produced, after a preview and a verified backup (see [Starting over](#starting-over)) |
 
 Click the **microscope ribbon icon** or **Settings → Research Vault → Open sidebar**
 to open the Research Vault sidebar. The ribbon can be disabled in settings (reload
@@ -1246,9 +1247,17 @@ definition and approving them creates a single concept note. This reduces near-d
 cannot guarantee their absence; the comparison below remains the way to resolve
 the ones that still appear. Pending definitions are context, never evidence.
 Each proposed concept also lists the relationships already proposed to it, so a
-later batch does not repeat one or add a second type for the same source. Reuse is
-only for a concept with the same scope and meaning: each batch is asked to cover
-every concept its own fragment treats substantively, proposing new ones as needed.
+later batch does not repeat one or add a second type for the same source.
+
+A concept note is for a reusable notion that other sources could plausibly use (a
+quantity, law, inequality, method, model or principle). A source's own propositions,
+worked examples and derivation steps stay in its summary; the source links to the
+general concept as an `application` or `special-case` instead. Narrower concepts are
+proposed only for named, substantive results. General and narrower concepts are
+related across syncs: once a concept note exists, the next sync runs linking on it
+too and can propose `generalization` / `special-case` links to other concepts. A
+link's source must exist, so two concepts proposed in the same sync are related in
+the following one.
 
 Readiness compares both existing concept notes and unapplied concept proposals.
 Conflicting definitions for one target are grouped together. Similar names and
@@ -1511,6 +1520,28 @@ An inaccessible supplement leaves parent coverage partial while allowing current
 main-article findings. If no attachment can be summarized, the old note is retained. Removing a parent from a verified collection snapshot
 continues to create a removal review rather than deleting a note.
 
+### Starting over
+
+After a major fix you may want results that never saw the old behavior. **Research:
+Start Over** (also in the plugin settings) removes everything synchronization
+produced: generated literature, manuscript and concept notes, review files, review
+history and pipeline state. It keeps your own notes, `config.yaml`, `works.yaml`,
+agent instructions, manuscript sources, Zotero and the logs. The next Sync rebuilds
+from your sources.
+
+- **Preview first.** The window lists what goes, including generated notes where you
+  wrote in the user-editable section and your own notes that contain approved links.
+  Those links are left in place and may point to notes that no longer exist.
+- **Verified backup.** Every removed file goes into a ZIP in `.pipeline/backups/`
+  with a SHA-256 manifest, checked before anything is deleted. Like deletions, a
+  reset needs the vault to be its own Git repository with no uncommitted tracked
+  changes.
+- **Keep cached agent outputs** reuses earlier results wherever an agent's input and
+  settings are unchanged, so only work affected by the fix is paid for again. Leave
+  it off when every result should be produced again.
+
+To undo a reset, extract the backup ZIP into the vault.
+
 ## Commands, status and troubleshooting
 
 All commands accept `--vault PATH` before the command when invoked as a module:
@@ -1529,6 +1560,8 @@ The wrapper script selects its own vault directory, even when called from elsewh
 | `sync --full` | Reprocess all active papers/available works and reconsider graph context |
 | `sync --dry-run` | Inspect metadata, fingerprints and native text availability; show operations/selection reasons; no authentication, writes or inference |
 | `sync --retry` | Explicitly retry unchanged failures and persistent extraction limitations |
+| `reset [--keep-cache]` | Preview what starting over removes; changes nothing |
+| `reset --execute --plan-token TOKEN [--keep-cache]` | Remove exactly that, after a verified backup |
 | `migrate` | Preview title filenames, bibliographic presentation, reference changes and finalized-review archiving; no PDF extraction or inference |
 | `migrate --execute --plan-token TOKEN` | Apply the exact migration preview transactionally |
 | `review history [ID]` | List archived reviews, or read one complete original record and Markdown |
