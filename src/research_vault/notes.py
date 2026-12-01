@@ -285,9 +285,23 @@ def impact(target: str, notes: dict[str, str]) -> dict:
     }
 
 
-def diagnostics(notes: dict[str, str]) -> list[dict]:
-    findings = []
+def orphans(notes: dict[str, str]) -> set[str]:
+    """Notes with no resolved link in either direction."""
     connected = set()
+    for name, text in notes.items():
+        for ref in references(text, name, notes):
+            if ref.target is not None:
+                connected.update((name, ref.target))
+    return set(notes) - connected
+
+
+def diagnostics(
+    notes: dict[str, str], considered: set[str] | frozenset = frozenset()
+) -> list[dict]:
+    """Structural findings. Orphans are reported only for notes in `considered`:
+    notes whose linking has finished and for which no relationship was ever proposed.
+    A note whose links are pending, or not yet reasoned, is not neglected."""
+    findings = []
     for name, text in notes.items():
         for ref in references(text, name, notes):
             target = ref.target
@@ -300,18 +314,15 @@ def diagnostics(notes: dict[str, str]) -> list[dict]:
                         "evidence": [],
                     }
                 )
-            else:
-                connected.update((name, target))
-    for name in notes:
-        if name not in connected:
-            findings.append(
-                {
-                    "note": name,
-                    "reason": "Orphaned note",
-                    "suggestion": "Consider a scientifically justified conceptual relationship; disconnected notes are allowed.",
-                    "evidence": [],
-                }
-            )
+    for name in sorted(orphans(notes) & set(considered)):
+        findings.append(
+            {
+                "note": name,
+                "reason": "Orphaned note",
+                "suggestion": "Consider a scientifically justified conceptual relationship; disconnected notes are allowed.",
+                "evidence": [],
+            }
+        )
     titles = {}
     for name, text in notes.items():
         if name.startswith("Concepts/"):

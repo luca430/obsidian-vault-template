@@ -607,7 +607,16 @@ request budget. New documents can retrieve older literature, manuscripts and
 personal notes. Availability/completeness labels distinguish retained historical
 findings from currently accessible evidence.
 
-Linking, synthesis and maintenance use the same bounded context. Retrieval proposes
+Linking, synthesis and maintenance use the same bounded context, except that
+maintenance does not receive the private registry annotations: they repeat by
+design (one extraction per fragment) and are not notes you can review. A
+`duplicate:` revision from any agent enters the queue only when its evidence quotes
+at least two supplied notes, one of them the revised note; Python discards other
+duplicate reports. Orphan advisories come only from Python, and only for a note
+whose linking has finished without any relationship ever proposed for it: a note
+with pending links is not an orphan. A pending orphan advisory closes itself (moved
+to review history as resolved) once its note is linked or gains a proposal.
+Retrieval proposes
 candidates; shared words and citations never authorize links. Outputs need exact
 quotes from supplied notes and validation against the full current notes. Only
 Python creates pending reviews. The separate `apply` command retains all existing

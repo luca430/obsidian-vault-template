@@ -25,7 +25,15 @@ from .inference_errors import (
     OperationDeferred,
     RateLimited,
 )
-from .notes import bibliography, diagnostics, impact, read_notes, summary_content, update_note
+from .notes import (
+    bibliography,
+    diagnostics,
+    impact,
+    orphans,
+    read_notes,
+    summary_content,
+    update_note,
+)
 from .operations import OperationStore
 from .paths import environment
 from .processing import Processor, size, terms
@@ -41,8 +49,10 @@ from .reviews import (
     counts,
     link_proposal,
     proposal,
+    proposed_endpoints,
     read_reviews,
     refresh_pending,
+    reviewable_revision,
     revise_proposals,
 )
 from .runtimes import LLMRunner
@@ -72,6 +82,10 @@ from .storage import (
 from .zotero import Zotero
 
 STATE = ".pipeline/state.json"
+RESOLVED_ORPHAN = (
+    "\n\n## Resolution\n\nThe note is linked, has proposed relationships, or no longer "
+    "exists. Sync closed this advisory without changing any note.\n"
+)
 
 
 class IntegrationError(VaultError):
@@ -1326,13 +1340,18 @@ class Pipeline:
                                 else "scientific focus changed",
                             }
                             plan["reasoning_operations"].append(selection)
-                            job = (
-                                self.with_pending_concepts(
+                            if role == "linking":
+                                job = self.with_pending_concepts(
                                     payload, self.pending_concepts(state["proposals"], notes)
                                 )
-                                if role == "linking"
-                                else payload
-                            )
+                            elif role == "maintenance":
+                                # Registry annotations are private, per-fragment and repetitive
+                                # by design; maintenance reviews notes the user can see.
+                                job = {
+                                    k: v for k, v in payload.items() if k != "concept_candidates"
+                                }
+                            else:
+                                job = payload
                             task_id, _ = processor.plan_inference(role, job)
                             if startup and processor.calls >= self.config.processing(
                                 "startup_max_operations"
@@ -1444,8 +1463,15 @@ class Pipeline:
                     graph_membership=sorted(snapshot),
                 )
             changes = {}
-            for revision in diagnostics(notes):
+            # An orphan is worth reporting only once linking has finished for the note
+            # and never proposed a relationship touching it, at any status.
+            reasoned = {
+                n for n, h in (state.get("graph_notes") or {}).items() if fingerprints.get(n) == h
+            }
+            considered = reasoned - proposed_endpoints(state["proposals"])
+            for revision in diagnostics(notes, considered):
                 proposal("revision", revision, state["proposals"], notes, changes)
+            self.resolve_orphan_reviews(state, reviews, orphans(notes) & considered, changes)
             self.save(state, changes)
         elif not graph_needed or not notes:
             # Nothing is unfinished, so every note is reasoned under the current recipe.
@@ -1831,6 +1857,35 @@ class Pipeline:
                 result = candidate
         return result if result["proposed_concepts"] else payload
 
+    def resolve_orphan_reviews(self, state, reviews, reportable, changes):
+        """Close pending orphan reviews whose note is no longer a reportable orphan.
+
+        A note gains links, gets a relationship proposed, or disappears: the advisory
+        no longer applies. The review moves to history; nothing else changes.
+        """
+        for pid, record in state["proposals"].items():
+            payload = record.get("payload") or {}
+            if (
+                record["kind"] != "revision"
+                or payload.get("reason") != "Orphaned note"
+                or payload.get("note") in reportable
+                or (reviews.get(pid) or {}).get("status") != "pending"
+                or record.get("applied")
+                or record.get("resolution")
+                or record.get("superseded_by")
+                or record.get("archived_at")
+            ):
+                continue
+            record["resolution"] = {"code": "no_longer_orphaned", "resolved_at": now()}
+            text = changes.get(record["path"])
+            if text is None:
+                text = inside(self.root, record["path"]).read_text(encoding="utf-8")
+            meta, body = frontmatter(text)
+            changes[record["path"]] = markdown(
+                {**meta, "resolved": "no_longer_orphaned"},
+                body + RESOLVED_ORPHAN,
+            )
+
     def reasoning_changes(self, result, payload, state, notes):
         """Validate against both the retrieved context and current full notes before caching."""
         if result.get("consolidations"):
@@ -1854,6 +1909,8 @@ class Pipeline:
             warnings = validate_note_evidence(
                 revision["evidence"], payload["notes"]
             ) + validate_note_evidence(revision["evidence"], notes)
+            if not reviewable_revision(revision, payload["notes"]):
+                continue
             if warnings:
                 revision = {**revision, "validation_warnings": warnings}
             proposal("revision", revision, registry, notes, changes)

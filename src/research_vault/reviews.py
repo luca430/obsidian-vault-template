@@ -251,6 +251,40 @@ def link_proposal(
     return proposal("link", payload, registry, notes, changes)
 
 
+def proposed_endpoints(registry: dict) -> set[str]:
+    """Notes touched by any link or consolidation relationship ever proposed, at any status."""
+    endpoints = set()
+    for record in registry.values():
+        payload = record.get("payload") or {}
+        if record["kind"] == "link":
+            endpoints.update((payload.get("source"), payload.get("target")))
+        elif record["kind"] == "consolidation":
+            for link in payload.get("links") or []:
+                endpoints.update((link.get("source"), link.get("target")))
+    endpoints.discard(None)
+    return endpoints
+
+
+def reviewable_revision(revision: dict, notes: dict[str, str]) -> bool:
+    """Whether an agent revision may enter the review queue.
+
+    - orphan: dropped. Python owns orphan detection, which knows the pending link
+      proposals and reasoning progress that an agent's bounded context lacks.
+    - duplicate: reviewable only between notes the user can see. The evidence must
+      quote at least two distinct supplied notes, one of them the revised note.
+      Other duplicate reports (for example repetition among private registry
+      annotations) concern nothing visible.
+    Other categories are unaffected.
+    """
+    category = revision["reason"].partition(":")[0].strip().casefold()
+    if category == "orphan":
+        return False
+    if category != "duplicate":
+        return True
+    quoted = {e["note"] for e in revision["evidence"] if e["note"] in notes}
+    return revision["note"] in quoted and len(quoted) >= 2
+
+
 def claim_proposal(result, warnings, context, registry, notes, changes, revised_from=None):
     payload = {
         "note": context["note"],
