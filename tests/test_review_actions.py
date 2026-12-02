@@ -199,6 +199,33 @@ def drafting(agent, edits):
     agent.run = run
 
 
+@pytest.mark.parametrize("kept", [True, False])
+def test_applied_edit_is_not_reasoned_again_on_the_next_sync(vault, monkeypatch, kept):
+    """Applying reviewed revisions alone must not make the next sync propose new reviews
+    about the reviewed wording. The control shows the edit would otherwise be re-reasoned."""
+    root, _, _, agent, pipeline = vault
+    revisions = with_revisions(vault)
+    if not kept:
+        monkeypatch.setattr(review_actions, "keep_reasoned", lambda *args: None)
+    drafting(agent, [{"original": PASSAGE, "replacement": "Figures were not interpreted."}])
+    pid = revisions[LITERATURE]
+    draft = review_actions.draft_edit(pipeline, pid)
+    review_actions.apply_edit(pipeline, pid, draft["plan_token"])
+    assert PASSAGE not in (root / LITERATURE).read_text(encoding="utf-8")
+    calls = len(agent.calls)
+    report = pipeline.sync()
+    reasoned = [
+        role
+        for role, payload in agent.calls[calls:]
+        if role in {"linking", "synthesis", "maintenance"} and LITERATURE in payload["notes"]
+    ]
+    assert bool(reasoned) is not kept
+    if kept:
+        # The concept index still follows the edited text, without proposing anything.
+        assert report["status"] in {"completed_reviews_pending", "up_to_date"}
+        assert report["new_proposals"] == 0
+
+
 def test_batch_applies_window_choices_in_one_run(vault):
     root, _, _, agent, pipeline = vault
     revisions = with_revisions(vault)

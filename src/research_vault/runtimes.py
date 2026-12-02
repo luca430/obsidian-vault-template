@@ -96,7 +96,9 @@ class ClaudeCode(CLIAdapter):
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_AUTOUPDATER": "1",
             "CLAUDE_CODE_MAX_RETRIES": "0",
-            "MAX_STRUCTURED_OUTPUT_RETRIES": "1",
+            # A schema mismatch (e.g. an array sent as a JSON string) is corrected in the
+            # same cached session; failing at once discards the whole request instead.
+            "MAX_STRUCTURED_OUTPUT_RETRIES": "3",
         }
 
     def authenticate(self) -> None:

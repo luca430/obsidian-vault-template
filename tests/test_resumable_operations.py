@@ -358,7 +358,7 @@ def test_provider_adapters_translate_effort_timeout_and_limits(vault, monkeypatc
     env = inference[1][2]["env"]
     assert args[args.index("--effort") + 1] == "low"
     assert env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "2048"
-    assert env["CLAUDE_CODE_MAX_RETRIES"] == "0" and env["MAX_STRUCTURED_OUTPUT_RETRIES"] == "1"
+    assert env["CLAUDE_CODE_MAX_RETRIES"] == "0" and env["MAX_STRUCTURED_OUTPUT_RETRIES"] == "3"
     assert inference[1][2]["timeout"] == 234
     settings = json.loads(args[args.index("--settings") + 1])
     assert settings["fallbackModel"] == [] and settings["autoContinueAtUsageLimit"] is False

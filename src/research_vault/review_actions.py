@@ -208,6 +208,29 @@ def decide(pipeline, pid: str, status: str) -> dict:
     return {"proposal": pid, "status": status, "path": record["path"]}
 
 
+def keep_reasoned(pipeline, state: dict, notes: dict, changes: dict) -> None:
+    """A reviewed edit is the outcome of reasoning, not new input for it.
+
+    When the note was fully reasoned before the edit, its edited text counts as
+    reasoned too, so the next sync does not run linking, synthesis and maintenance
+    again on text the user has just reviewed (which would otherwise produce fresh
+    reviews about the reviewed wording). The concept index still refreshes it.
+    """
+    from .recipes import reasoning_recipe
+    from .scientific import scientific_text
+
+    if state.get("graph_recipe") != reasoning_recipe(pipeline.config):
+        return
+    done = state.get("graph_notes") or {}
+    for name, text in changes.items():
+        if (
+            name in notes
+            and text is not None
+            and done.get(name) == digest(scientific_text(notes[name]))
+        ):
+            done[name] = digest(scientific_text(text))
+
+
 def finish(pipeline, state: dict, pid: str, changes: dict, outcome: str) -> dict:
     record = state["proposals"][pid]
     set_status(pipeline.root, record, changes, "approved")
@@ -287,9 +310,9 @@ def apply_edit(pipeline, pid: str, plan_token: str | None) -> dict:
     target = draft["note"]
     if editable_kind(notes, target) is None or digest(notes[target]) != draft["note_digest"]:
         raise VaultError(f"{target} changed after the draft; draft the edit again")
-    result = finish(
-        pipeline, state, pid, {target: apply_edits(notes[target], draft["edits"])}, "edited"
-    )
+    changes = {target: apply_edits(notes[target], draft["edits"])}
+    keep_reasoned(pipeline, state, notes, changes)
+    result = finish(pipeline, state, pid, changes, "edited")
     return {**result, "note": target}
 
 
@@ -415,6 +438,7 @@ def batch(pipeline, request: object) -> dict:
         except VaultError as exc:
             results.append({"id": pid, "action": action, "ok": False, "error": str(exc)})
     if changes or any(r["ok"] for r in results):
+        keep_reasoned(pipeline, state, notes, changes)
         pipeline.save(state, changes)
     for choice in choices:
         pid, action = choice["id"], choice["action"]

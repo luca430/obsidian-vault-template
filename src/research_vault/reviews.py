@@ -59,6 +59,8 @@ def proposal(kind: str, payload: dict, registry: dict, notes: dict[str, str], ch
         for existing, record in registry.items():
             if record["kind"] != kind:
                 continue
+            if (record.get("resolution") or {}).get("code") == "no_longer_orphaned":
+                continue  # A note orphaned again is reported again.
             previous = (
                 digest(registered_relationship_key(record, notes))
                 if kind == "link"

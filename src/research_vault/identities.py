@@ -108,6 +108,10 @@ def revision_identity(payload, notes):
     context = (
         {n: sorted(parts) for n, parts in sorted(anchors.items())}
         if anchors
+        # Being orphaned is structural: rewording the note (for example by an applied
+        # review edit) is not a new finding.
+        else "structural"
+        if category == "orphan"
         else {
             endpoint(payload["note"], notes): digest(
                 scientific_text(notes.get(payload["note"], ""))
