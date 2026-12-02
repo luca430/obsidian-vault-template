@@ -428,6 +428,27 @@ class Pipeline:
                     state["graph_digest"] = graph_signature(notes, recipe)
                 state["graph_recipe"] = recipe
             state["recipe_policy"] = 2
+        if state.get("concept_link_policy") != 1:
+            # Concepts created by approved links used to be recorded as reasoned at
+            # creation, so linking never took them as its focus. Queue each concept
+            # the ledger shows was never a linking focus for that pass alone.
+            linked = {
+                r.get("focus")
+                for r in (state.get("reasoning_operations") or {}).values()
+                if r.get("role") == "linking"
+            }
+            reasoned = state.get("graph_notes") or {}
+            for name, text in notes.items():
+                fingerprint = digest(scientific_text(text))
+                if (
+                    name.startswith("Concepts/")
+                    and name not in linked
+                    and reasoned.get(name) == fingerprint
+                ):
+                    del reasoned[name]
+                    state.setdefault("link_focus", {})[name] = fingerprint
+                    state["graph_digest"] = None  # The graph stage has work again.
+            state["concept_link_policy"] = 1
         processor = Processor(
             self.config,
             self.agent,
@@ -1295,7 +1316,11 @@ class Pipeline:
                                 "active_literature",
                             }
                         }
-                        for role in ("linking", "synthesis", "maintenance"):
+                        link_only = (state.get("link_focus") or {}).get(name) == fingerprints[name]
+                        roles = (
+                            ("linking",) if link_only else ("linking", "synthesis", "maintenance")
+                        )
+                        for role in roles:
                             # Keyed by the focus fragment, not by its retrieved neighbors:
                             # a finished fragment is not re-reasoned because another note changed.
                             operation = digest(
@@ -1340,7 +1365,11 @@ class Pipeline:
                                 else "scientific focus changed",
                             }
                             plan["reasoning_operations"].append(selection)
-                            if role == "linking":
+                            if role == "linking" and link_only:
+                                # A just-approved concept is related to notes that exist;
+                                # it never starts new concepts, so approvals cannot cascade.
+                                job = {**payload, "existing_targets_only": True}
+                            elif role == "linking":
                                 job = self.with_pending_concepts(
                                     payload, self.pending_concepts(state["proposals"], notes)
                                 )
@@ -1365,16 +1394,24 @@ class Pipeline:
                                 graph_deferred = True
                                 unfinished.add(name)
                                 continue
+                            def admitted(result, job=job):
+                                if not job.get("existing_targets_only"):
+                                    return result
+                                return {
+                                    **result,
+                                    "links": [x for x in result["links"] if x["target"] in notes],
+                                }
+
                             try:
                                 result = processor.run(
                                     role,
                                     job,
                                     lambda result: self.reasoning_changes(
-                                        result, job, state, notes
+                                        admitted(result), job, state, notes
                                     ),
                                 )
                                 registry, changes = self.reasoning_changes(
-                                    result, job, state, notes
+                                    admitted(result), job, state, notes
                                 )
                             except (AuthenticationError, InvalidModel, IntegrationError):
                                 raise
@@ -1472,6 +1509,13 @@ class Pipeline:
             for revision in diagnostics(notes, considered):
                 proposal("revision", revision, state["proposals"], notes, changes)
             self.resolve_orphan_reviews(state, reviews, orphans(notes) & considered, changes)
+            if "link_focus" in state:
+                # A queued note leaves the queue once linked, edited or removed.
+                state["link_focus"] = {
+                    n: h
+                    for n, h in state["link_focus"].items()
+                    if fingerprints.get(n) == h and state["graph_notes"].get(n) != h
+                }
             self.save(state, changes)
         elif not graph_needed or not notes:
             # Nothing is unfinished, so every note is reasoned under the current recipe.
@@ -1479,6 +1523,7 @@ class Pipeline:
                 graph_digest=graph_signature(notes, recipe),
                 graph_recipe=recipe,
                 graph_notes={n: digest(scientific_text(t)) for n, t in notes.items()},
+                link_focus={},
             )
         refresh_pending(
             self.root, {p: v for p, v in state["proposals"].items() if p in reviews}, notes, reviews
@@ -2356,19 +2401,22 @@ class Pipeline:
                     def run(self, role, payload, validator):
                         return {"concepts": []}
 
-                for name in sorted(notes.keys() - self._baseline_notes.keys()):
+                created = notes.keys() - self._baseline_notes.keys()
+                for name in sorted(created):
                     text = scientific_text(notes[name])
                     concept_registry.update(
                         self.config, name, text, {"note_fingerprint": digest(text)}, IndexOnly()
                     )
+                    # Its definition was reviewed with the link, but its relationships
+                    # to other notes were not: the next sync runs linking on it alone.
+                    state.setdefault("link_focus", {})[name] = digest(text)
                 if graph_clean:
-                    state["graph_digest"] = graph_signature(notes, current_recipe)
-                    state["graph_notes"] = {n: digest(scientific_text(t)) for n, t in notes.items()}
+                    state["graph_notes"] = {
+                        n: digest(scientific_text(t)) for n, t in notes.items() if n not in created
+                    }
                     state["graph_recipe"] = current_recipe
-                else:
-                    graph_notes = state.setdefault("graph_notes", {})
-                    for name in sorted(notes.keys() - self._baseline_notes.keys()):
-                        graph_notes[name] = digest(scientific_text(notes[name]))
+                    if not created:
+                        state["graph_digest"] = graph_signature(notes, current_recipe)
         updated = self.merged_reviews(state, changes)
         changes["Home.md"] = self.dashboard(state, updated)
         changes[STATE] = json.dumps(state, ensure_ascii=False, indent=2)

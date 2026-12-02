@@ -53,20 +53,28 @@ def test_interrupted_reasoning_resumes_only_unfinished_notes_after_apply(vault):
     assert set(state["graph_notes"]) == {"My Notes/a.md", "My Notes/b.md"}
     assert state["graph_recipe"]
 
-    # Approving a link that creates a concept must not re-open finished notes,
-    # and the reviewed concept itself is indexed without new reasoning.
+    # Approving a link that creates a concept must not re-open finished notes. The
+    # reviewed concept is indexed without new extraction and only queued for linking:
+    # its definition was reviewed with the link, its relationships were not.
     pid = next(p for p, r in state["proposals"].items() if r["kind"] == "link")
     decide(root, state, pid)
     pipeline.apply()
     assert (root / "Concepts/mechanism.md").exists()
-    assert "Concepts/mechanism.md" in pipeline.state()["graph_notes"]
+    assert "Concepts/mechanism.md" not in pipeline.state()["graph_notes"]
+    assert "Concepts/mechanism.md" in pipeline.state()["link_focus"]
 
     agent.callback = None
     before = len(agent.calls)
     resumed = Pipeline(pipeline.config, z, agent).sync()
     assert resumed["complete"]
-    assert focus_notes(agent, before) == {"My Notes/c.md"}
-    assert {r["focus"] for r in resumed["reasoning_operations"]} == {"My Notes/c.md"}
+    assert focus_notes(agent, before) == {"My Notes/c.md", "Concepts/mechanism.md"}
+    concept_roles = {
+        role
+        for role, p in graph_calls(agent, before)
+        if p["focus_fragment"]["note"] == "Concepts/mechanism.md"
+    }
+    assert concept_roles == {"linking"}
+    assert not pipeline.state()["link_focus"]
 
     before = len(agent.calls)
     assert Pipeline(pipeline.config, z, agent).sync()["complete"]
@@ -245,3 +253,78 @@ def test_later_batches_reuse_a_pending_concept_instead_of_a_near_duplicate(vault
     assert (root / "Concepts/mechanism.md").exists()
     for name in notes:
         assert "Concepts/mechanism" in (root / name).read_text(encoding="utf-8")
+
+
+def test_concepts_recorded_as_reasoned_but_never_linked_are_linked_once(vault):
+    """Vaults that marked approved concepts as reasoned at creation get one linking
+    pass for each concept never taken as a linking focus, and nothing more."""
+    import json
+
+    root, _, z, agent, pipeline = vault
+    write_notes(root)
+    agent.links = [link(source="My Notes/a.md")]
+    pipeline.sync()
+    state = pipeline.state()
+    pid = next(p for p, r in state["proposals"].items() if r["kind"] == "link")
+    decide(root, state, pid)
+    pipeline.apply()
+
+    # The earlier state: the concept recorded as reasoned, no queue, no policy marker.
+    path = root / ".pipeline/state.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["graph_notes"].update(state.pop("link_focus"))
+    state.pop("concept_link_policy")
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+    before = len(agent.calls)
+    assert Pipeline(pipeline.config, z, agent).sync()["complete"]
+    assert {(r, p["focus_fragment"]["note"]) for r, p in graph_calls(agent, before)} == {
+        ("linking", "Concepts/mechanism.md")
+    }
+
+    # Once linked, the upgrade finds nothing left to queue.
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state.pop("concept_link_policy")
+    path.write_text(json.dumps(state), encoding="utf-8")
+    before = len(agent.calls)
+    assert Pipeline(pipeline.config, z, agent).sync()["complete"]
+    assert not graph_calls(agent, before)
+
+
+def test_new_concept_links_only_to_existing_notes(vault):
+    """A just-approved concept is related to existing notes; links from it to concepts
+    that do not exist are discarded, so approving its links creates no new notes."""
+    root, _, z, agent, pipeline = vault
+    write_notes(root)
+    agent.links = [link(source="My Notes/a.md")]
+    pipeline.sync()
+    state = pipeline.state()
+    decide(root, state, next(p for p, r in state["proposals"].items() if r["kind"] == "link"))
+    pipeline.apply()
+
+    concept = "Concepts/mechanism.md"
+    quote = "A scoped scientific mechanism grounded in source evidence."
+    existing = {
+        **link(source=concept, target="My Notes/a.md"),
+        "relationship": "application",
+        "target_concept": None,
+        "evidence": [
+            {"note": concept, "quote": quote},
+            {"note": "My Notes/a.md", "quote": "Entropy production in a driven harmonic trap."},
+        ],
+    }
+    new = {
+        **link(source=concept, target="Concepts/brand new.md"),
+        "evidence": [{"note": concept, "quote": quote}],
+    }
+    agent.links = [existing, new]
+    before = len(agent.calls)
+    Pipeline(pipeline.config, z, agent).sync()
+    jobs = [p for r, p in graph_calls(agent, before) if p["focus_fragment"]["note"] == concept]
+    assert jobs and all(p["existing_targets_only"] and "proposed_concepts" not in p for p in jobs)
+    targets = {
+        r["payload"]["target"]
+        for r in pipeline.state()["proposals"].values()
+        if r["kind"] == "link" and r["payload"]["source"] == concept
+    }
+    assert targets == {"My Notes/a.md"}

@@ -34,6 +34,15 @@ def test_noop_after_success_or_link_decision_has_zero_inference(vault, decision)
         assert record["path"].startswith(f".pipeline/review_history/{decision}/")
         assert (root / record["path"]).exists()
         assert not (root / record["original_path"]).exists()
+    if decision == "approved":
+        # The approved link created a concept: one linking pass relates it to existing
+        # notes, and that pass alone. Its definition was reviewed with the link.
+        before = len(agent.calls)
+        report = pipeline.sync()
+        assert [(r, p["focus_fragment"]["note"]) for r, p in agent.calls[before:]] == [
+            ("linking", "Concepts/mechanism.md")
+        ]
+        assert report["new_proposals"] == 0
     before = len(agent.calls)
     report = pipeline.sync()
     assert report["inference_operations"] == report["new_proposals"] == 0
@@ -402,6 +411,12 @@ def test_personal_approved_graph_lines_do_not_reenter_scientific_index(vault):
     decide(root, pipeline.state(), pid)
     pipeline.apply()
     assert scientific_text((root / source).read_text(encoding="utf-8")) == before_science
+    before = len(agent.calls)
+    pipeline.sync()
+    # Only the new concept is reasoned (linking alone), never the personal note.
+    assert [(r, p["focus_fragment"]["note"]) for r, p in agent.calls[before:]] == [
+        ("linking", "Concepts/mechanism.md")
+    ]
     before = len(agent.calls)
     assert not pipeline.sync()["inference_operations"]
     assert len(agent.calls) == before
