@@ -10,6 +10,13 @@ For every top-level `evidence` item and every `claims[].evidence` item, copy
 Keep the full path when supplied and preserve the locator exactly as given. Quote
 the supplied text verbatim.
 
+Evidence coverage is checked by Python, and a response that misses it is rejected.
+The top-level `evidence` array must contain at least one verbatim excerpt from every
+distinct `source` in the current `pages` array, including each supplement. Records
+whose locator is `bibliography (attribution only)` or `attribution/commentary only`
+are exempt: they may be cited but never need evidence. During consolidation the
+sources are the chunk records (`chunk-1`, `chunk-2`, ...), so cite each of them.
+
 Consult page_processing and coverage for PDFs. Unprocessed pages were not read;
 incomplete native text does not establish full-page coverage. Identify supplied OCR
 text as uncertain recognition, not verified mathematics or figure interpretation.

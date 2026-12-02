@@ -726,3 +726,48 @@ def test_renamed_work_drops_the_unfinished_record_of_its_old_id(vault):
     pipeline.sync()
     assert "Fixed" in pipeline.state()["works"] and (root / "My Work/Fixed.md").exists()
     assert any("summary was retained" in w for w in pipeline.state()["warnings"])
+
+
+@pytest.mark.parametrize("cited", ["manuscript", "bibliography"])
+def test_bibliography_never_needs_summary_evidence(vault, cited):
+    """The bibliography is attribution only: a summary may omit it, but every source
+    with scientific text still needs evidence."""
+    root, source, _, agent, pipeline = vault
+    original_run = agent.run
+
+    def run(role, payload):
+        result = original_run(role, payload)
+        if role == "manuscript":
+            keep = [
+                e
+                for e in result["evidence"]
+                if (e["locator"] == "LaTeX source") == (cited == "manuscript")
+            ]
+            result = {
+                **result,
+                "evidence": keep,
+                "claims": [{**c, "evidence": keep} for c in result["claims"]],
+            }
+        return result
+
+    agent.run = run
+    main = source / "main.tex"
+    main.write_text("Objective: synthetic study of a shared mechanism.")
+    references = source / "refs.bib"
+    references.write_text("@article{key, title={Synthetic attribution record}}")
+    work = {
+        "id": "draft1",
+        "title": "Draft",
+        "document_type": "manuscript",
+        "status": "draft",
+        "source_type": "latex",
+        "source_path": str(main),
+        "bibliography_path": str(references),
+    }
+    (root / "works.yaml").write_text(yaml.safe_dump({"works": [work]}))
+    result = pipeline.sync()
+    if cited == "manuscript":
+        assert result["complete"] and (root / "My Work/draft1.md").exists()
+    else:
+        assert "evidence from every processed source" in result["failed"]["work:draft1"]
+        assert str(main) in result["failed"]["work:draft1"]

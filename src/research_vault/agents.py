@@ -258,6 +258,17 @@ def normalized(text: str) -> str:
     return " ".join(text.split())
 
 
+# Records supplied for attribution only (sources.manuscript, Processor.summarize).
+# They may be cited, but a summary never needs scientific evidence from them.
+ATTRIBUTION_ONLY = frozenset({"bibliography (attribution only)", "attribution/commentary only"})
+
+
+def missing_evidence_sources(result: dict, pages: list[dict]) -> set[str]:
+    """Processed sources with scientific content that no top-level evidence item cites."""
+    required = {p["source"] for p in pages if p["locator"] not in ATTRIBUTION_ONLY}
+    return required - {e["source"] for e in result["evidence"]}
+
+
 def validate_summary(result: dict, pages: list[dict]) -> list[dict]:
     """Reject false provenance; return quote mismatches for scientific review."""
     warnings = []
@@ -471,7 +482,9 @@ class CLIAdapter:
         for name, data in (("partial-stdout.txt", exc.output), ("stderr.txt", exc.stderr)):
             if data:
                 atomic(staging / name, data)
-        return InferenceTimeout(f"{self.label} {role} request timed out after {exc.timeout} seconds")
+        return InferenceTimeout(
+            f"{self.label} {role} request timed out after {exc.timeout} seconds"
+        )
 
 
 class Codex(CLIAdapter):

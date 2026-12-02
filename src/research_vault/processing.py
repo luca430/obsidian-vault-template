@@ -6,7 +6,14 @@ import json
 import re
 from collections import Counter
 
-from .agents import fits, payload_budget, validate_note_evidence, validate_output, validate_summary
+from .agents import (
+    fits,
+    missing_evidence_sources,
+    payload_budget,
+    validate_note_evidence,
+    validate_output,
+    validate_summary,
+)
 from .cancellation import check_cancelled
 from .chunking import outline, section_chunks
 from .inference_errors import (
@@ -330,11 +337,11 @@ class Processor:
             warnings = []
             if role in {"literature", "manuscript"}:
                 self.remember(result, validate_summary(result, payload["pages"]))
-                if {p["source"] for p in payload["pages"]} - {
-                    e["source"] for e in result["evidence"]
-                }:
+                missing = missing_evidence_sources(result, payload["pages"])
+                if missing:
                     raise VaultError(
-                        "Summary must provide evidence from every processed source, including supplements"
+                        "Summary must provide evidence from every processed source, including "
+                        f"supplements; none cites {', '.join(sorted(missing))}"
                     )
                 warnings = self.warnings_for(result)
             elif role != "editing":  # Edit drafts quote one note; the caller checks them.
