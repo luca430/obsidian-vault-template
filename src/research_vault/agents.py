@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import time
+import unicodedata
 import uuid
 from pathlib import Path
 
@@ -264,6 +265,18 @@ def normalized(text: str) -> str:
     return " ".join(text.split())
 
 
+# PDF text often keeps typographic ligatures (U+FB00-FB06, such as "\ufb01" for "fi"),
+# while a quote spells the letters out. Only these presentation forms are folded.
+LIGATURES = str.maketrans(
+    {chr(c): unicodedata.normalize("NFKC", chr(c)) for c in range(0xFB00, 0xFB07)}
+)
+
+
+def source_normalized(text: str) -> str:
+    """Whitespace- and ligature-insensitive form for matching quotes to source text."""
+    return normalized(text.translate(LIGATURES))
+
+
 # Records supplied for attribution only (sources.manuscript, Processor.summarize).
 # They may be cited, but a summary never needs scientific evidence from them.
 ATTRIBUTION_ONLY = frozenset({"bibliography (attribution only)", "attribution/commentary only"})
@@ -273,6 +286,16 @@ def missing_evidence_sources(result: dict, pages: list[dict]) -> set[str]:
     """Processed sources with scientific content that no top-level evidence item cites."""
     required = {p["source"] for p in pages if p["locator"] not in ATTRIBUTION_ONLY}
     return required - {e["source"] for e in result["evidence"]}
+
+
+def page_text(page: dict) -> str:
+    """A processed page with the neighbouring chunk context it was summarized with."""
+    return page.get("context_before", "") + page["text"] + page.get("context_after", "")
+
+
+def quote_in_pages(quote: str, pages: list[dict]) -> bool:
+    expected = source_normalized(plain_quote(quote))
+    return any(expected in source_normalized(page_text(p)) for p in pages)
 
 
 def validate_summary(result: dict, pages: list[dict]) -> list[dict]:
@@ -294,11 +317,7 @@ def validate_summary(result: dict, pages: list[dict]) -> list[dict]:
         ]
         if not matches:
             raise VaultError("Summary evidence source/locator is absent from the processed sources")
-        if not any(
-            normalized(plain_quote(evidence["quote"]))
-            in normalized(p.get("context_before", "") + p["text"] + p.get("context_after", ""))
-            for p in matches
-        ):
+        if not quote_in_pages(evidence["quote"], matches):
             warnings.append(
                 {
                     "code": "source_quote_not_found",

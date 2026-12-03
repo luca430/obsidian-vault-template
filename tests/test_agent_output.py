@@ -85,6 +85,27 @@ def test_links_and_reserved_syntax_remain_forbidden(text):
         no_edges(text)
 
 
+def test_source_quotes_match_through_typographic_ligatures():
+    pages = [
+        {
+            "source": "SYNTH001",
+            "locator": "page 1",
+            "text": "Such relations seem not to\nhave been explored in speci\ufb01c systems; \ufb02ow.",
+        }
+    ]
+    evidence = [
+        {
+            "source": "SYNTH001",
+            "locator": "page 1",
+            "quote": "have been explored in specific systems; flow.",
+        }
+    ]
+    result = {"evidence": evidence, "claims": []}
+    assert validate_summary(result, pages) == []
+    different = [{**evidence[0], "quote": "have been explored in general systems"}]
+    assert validate_summary({"evidence": different, "claims": []}, pages)
+
+
 @pytest.mark.parametrize(
     "text",
     [

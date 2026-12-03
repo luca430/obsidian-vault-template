@@ -12,7 +12,9 @@ from research_vault.processing import Processor
 from research_vault.storage import VaultError, frontmatter, markdown
 
 
-def uncertain_summaries(agent, item="PAPER001", stage=None):
+def uncertain_summaries(
+    agent, item="PAPER001", stage=None, quote="Approximate quotation requiring verification."
+):
     original = agent.run
 
     def run(role, payload):
@@ -24,9 +26,7 @@ def uncertain_summaries(agent, item="PAPER001", stage=None):
             result = deepcopy(result)
             result["summary"] = "UNCERTAIN SCIENTIFIC CLAIM"
             result["claims"][0]["statement"] = "UNCERTAIN SCIENTIFIC CLAIM"
-            result["claims"][0]["evidence"][0]["quote"] = (
-                "Approximate quotation requiring verification."
-            )
+            result["claims"][0]["evidence"][0]["quote"] = quote
         return result
 
     agent.run = run
@@ -215,6 +215,45 @@ def test_claim_approval_rejects_stale_source_or_destination(vault, change):
     with pytest.raises(VaultError, match="Stale claim approval"):
         pipeline.apply()
     assert not pipeline.state()["proposals"][pid]["applied"]
+
+
+def test_claim_review_window_lists_warnings_with_closest_source_text(vault):
+    root, _, _, agent, pipeline = vault
+    add_paper(vault)
+    uncertain_summaries(agent, quote="Synthetic scientific evidense about a shared mechanism.")
+    pipeline.sync()
+    pid = next(iter(proposals(pipeline, "claim")))
+    item = next(i for i in pipeline.review_status()["items"] if i["id"] == pid)
+    assert item["summary"]["warnings"] == 1
+    assert item["summary"]["warning_details"] == [
+        {
+            "code": "source_quote_not_found",
+            "message": "The quote was not found in the extracted text of the cited page.",
+            "source": "PDF00001",
+            "locator": "page 1",
+            "quote": "Synthetic scientific evidense about a shared mechanism.",
+            "found_now": False,
+            "closest": "Synthetic scientific evidence about a shared mechanism.",
+        }
+    ]
+
+
+def test_claim_review_window_marks_warnings_the_current_check_accepts(vault):
+    root, _, _, agent, pipeline = vault
+    add_paper(vault)
+    uncertain_summaries(agent)
+    pipeline.sync()
+    pid = next(iter(proposals(pipeline, "claim")))
+    # As if recorded by an older, stricter check: the quote is on the cited page.
+    warning = pipeline.state()["proposals"][pid]["payload"]["validation_warnings"][0]
+    warning["evidence"]["quote"] = "Synthetic scientific evidence"
+    from research_vault.review_actions import claim_warning
+
+    pages = pipeline.state()["proposals"][pid]["claim_context"]["pages"]
+    detail = claim_warning(warning, pages)
+    assert detail["found_now"] is True and detail["closest"] == ""
+    unrelated = {**warning, "evidence": {**warning["evidence"], "quote": "Zzzz qqqq xxxx."}}
+    assert claim_warning(unrelated, pages)["closest"] == ""
 
 
 @pytest.mark.parametrize("change", [None, "source"])

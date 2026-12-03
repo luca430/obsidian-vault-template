@@ -12,7 +12,7 @@ from __future__ import annotations
 import difflib
 from copy import deepcopy
 
-from .agents import no_edges
+from .agents import no_edges, plain_quote, quote_in_pages, source_normalized
 from .notes import read_notes
 from .reviews import read_reviews
 from .storage import VaultError, digest, frontmatter, inside, markdown, now
@@ -28,6 +28,11 @@ PERSISTENCE = {
     "concept": "The edit stays until you or an approved consolidation change this concept.",
 }
 CLIP = 4000
+# Verification warnings listed per claim review; the count covers the rest.
+SHOWN_WARNINGS = 50
+WARNING_TEXT = {
+    "source_quote_not_found": "The quote was not found in the extracted text of the cited page.",
+}
 
 
 def clip(text: str, limit: int = CLIP) -> str:
@@ -136,10 +141,13 @@ def review_summary(record: dict, notes: dict[str, str], pid: str = "") -> dict:
             "draft_stale": bool(draft) and not current,
         }
     if kind == "claim":
+        warnings = payload.get("validation_warnings", [])
+        pages = record.get("claim_context", {}).get("pages", [])
         return {
             "note": payload["note"],
             "title": payload["draft"]["title"],
-            "warnings": len(payload.get("validation_warnings", [])),
+            "warnings": len(warnings),
+            "warning_details": [claim_warning(w, pages) for w in warnings[:SHOWN_WARNINGS]],
         }
     if kind == "consolidation":
         canonical = payload.get("canonical")
@@ -158,6 +166,52 @@ def review_summary(record: dict, notes: dict[str, str], pid: str = "") -> dict:
             "distinctions": clip(payload["distinctions"]),
         }
     return {"note": payload.get("note")}
+
+
+def claim_warning(warning: dict, pages: list[dict]) -> dict:
+    """One verification warning with the cited page's closest passage, for the reviewer.
+
+    The passage is located by text similarity only, to help a human compare the quote
+    with the source; it is never treated as evidence.
+    """
+    evidence = warning.get("evidence", {})
+    cited = [
+        p
+        for p in pages
+        if p.get("source") == evidence.get("source")
+        and p.get("locator") == evidence.get("locator")
+        and p.get("text", "").strip()
+    ]
+    quote = evidence.get("quote", "")
+    found = bool(cited) and quote_in_pages(quote, cited)
+    return {
+        "code": warning.get("code", ""),
+        "message": WARNING_TEXT.get(warning.get("code", ""), warning.get("reason", "")),
+        "source": evidence.get("source", ""),
+        "locator": evidence.get("locator", ""),
+        "quote": clip(plain_quote(quote), 1000),
+        # The current check accepts the quote, for example after a matching fix.
+        "found_now": found,
+        "closest": "" if found or not cited else closest_passage(quote, cited),
+    }
+
+
+def closest_passage(quote: str, pages: list[dict]) -> str:
+    """The run of words on the cited pages that most resembles the quote, if any does."""
+    expected = source_normalized(plain_quote(quote))
+    size = len(expected.split())
+    best, passage = 0.5, ""  # Below this similarity nothing on the page is shown.
+    for page in pages:
+        words = source_normalized(page["text"]).split()
+        for start in range(max(1, len(words) - size + 1)):
+            candidate = " ".join(words[start : start + size])
+            matcher = difflib.SequenceMatcher(None, expected, candidate, autojunk=False)
+            if matcher.real_quick_ratio() <= best or matcher.quick_ratio() <= best:
+                continue
+            ratio = matcher.ratio()
+            if ratio > best:
+                best, passage = ratio, candidate
+    return clip(passage, 1000)
 
 
 def draft_token(pid: str, draft: dict) -> str:

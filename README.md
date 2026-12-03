@@ -1337,6 +1337,11 @@ in private caches/state for validation and revision; pending reviews reuse compl
 inference on later runs.
 
 Approve, reject or revise these claim drafts in Obsidian using the same workflow.
+The review window's Summaries tab lists each verification warning: the cited source
+and page, the quoted text, and the most similar passage of the extracted page text,
+found by text similarity only, for comparison with the PDF. A warning whose quote the
+current check now finds on the cited page is marked as outdated. Quote matching
+ignores whitespace and typographic ligatures (such as `ﬁ` for `fi`) and nothing else.
 `apply` checks unchanged source files, processing identity, destination ownership
 and note hashes before publishing the exact approved draft in the managed section.
 Published drafts carry their human approval ID; automatic verification warnings

@@ -1011,6 +1011,27 @@ test('choosing updates counts in place; switching tabs rebuilds from the top', a
   assert.equal(el.scrollTop, 0);
 });
 
+test('a held-back summary lists each verification warning beside the closest source text', () => {
+  const claim = (summary: RecordValue) => ({ items: [{ id: 'e'.repeat(24), kind: 'claim', decision: 'pending', state: 'needs-review',
+    path: 'Reviews/Revisions/e.md', reason: 'Awaiting explicit approval.', summary }], concept_candidates: [], concept_catalog: [] });
+  const { host } = fakeHost(() => ({ items: [] }));
+  const window = new ReviewCenterModal(new App(), host, claim({ note: 'Literature/paper.md', title: 'Synthetic', warnings: 3, warning_details: [
+    { code: 'source_quote_not_found', message: 'Not found on the page.', source: 'PDF00001', locator: 'page 2',
+      quote: 'Quoted text.', found_now: false, closest: 'Quoted text, as extracted.' },
+    { code: 'source_quote_not_found', message: 'Not found on the page.', source: 'PDF00001', locator: 'page 3',
+      quote: 'Another quote.', found_now: true, closest: '' },
+  ] }), 'summaries'); window.open();
+  const texts = walk(window.contentEl).map(e => e.text);
+  assert.ok(texts.includes('Verification warnings (3): compare each quote with the PDF before approving'));
+  assert.ok(texts.includes('PDF00001, page 2: Not found on the page.'));
+  assert.ok(texts.includes('Quoted text.') && texts.includes('Quoted text, as extracted.'));
+  assert.ok(texts.includes('The current check finds this quote on the cited page, so this warning is outdated.'));
+  assert.ok(texts.includes('1 more warning is listed in the review file.'));
+  // A report without details still says how many warnings there are.
+  const older = new ReviewCenterModal(new App(), host, claim({ note: 'Literature/paper.md', title: 'Synthetic', warnings: 2 }), 'summaries'); older.open();
+  assert.ok(walk(older.contentEl).some(e => e.text === '2 more warnings are listed in the review file.'));
+});
+
 test('a drafted rewrite can be changed before it is applied', async () => {
   const drafted = () => {
     const report = reviewReport();

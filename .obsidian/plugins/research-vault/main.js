@@ -1387,6 +1387,33 @@ function heading(kind, summary, path3) {
   if (kind === "consolidation") return `Proposed ${text2(summary.operation)}: ${Array.isArray(summary.members) ? summary.members.join(", ") : path3}`;
   return path3;
 }
+function claimWarnings(row, summary) {
+  const count = typeof summary.warnings === "number" ? summary.warnings : 0;
+  if (!count) return;
+  const details = row.createEl("details");
+  details.open = true;
+  details.createEl("summary", { text: `Verification warnings (${count}): compare each quote with the PDF before approving` });
+  const shown = records(summary.warning_details);
+  for (const warning of shown) {
+    const box = details.createDiv({ cls: "research-vault-claim-warning" });
+    box.createEl("p", { text: `${text2(warning.source)}, ${text2(warning.locator)}: ${text2(warning.message)}` });
+    if (warning.found_now === true) {
+      box.createEl("p", { text: "The current check finds this quote on the cited page, so this warning is outdated.", cls: "setting-item-description" });
+    }
+    box.createEl("p", { text: "Quoted in the draft:", cls: "setting-item-description" });
+    box.createEl("pre", { text: text2(warning.quote), cls: "research-vault-diagnostic" });
+    if (text2(warning.closest)) {
+      box.createEl("p", { text: "Closest extracted text on that page (found by similarity; check the PDF):", cls: "setting-item-description" });
+      box.createEl("pre", { text: text2(warning.closest), cls: "research-vault-diagnostic" });
+    } else if (warning.found_now !== true) {
+      box.createEl("p", { text: "No similar passage was found on that page.", cls: "setting-item-description" });
+    }
+  }
+  if (count > shown.length) {
+    const more = count - shown.length;
+    details.createEl("p", { text: `${more} more ${more === 1 ? "warning is" : "warnings are"} listed in the review file.`, cls: "setting-item-description" });
+  }
+}
 function describe(row, kind, summary) {
   const line = (label, value) => {
     if (text2(value)) row.createEl("p", { text: `${label}: ${text2(value)}` });
@@ -1397,7 +1424,7 @@ function describe(row, kind, summary) {
     if (summary.editable !== true) row.createEl("p", { text: "This is your own note: edit it yourself, then mark the revision done.", cls: "setting-item-description" });
   } else if (kind === "claim") {
     line("Draft title", summary.title);
-    if (typeof summary.warnings === "number" && summary.warnings) line("Verification warnings", String(summary.warnings));
+    claimWarnings(row, summary);
   } else if (kind === "consolidation") {
     if (isRecord(summary.canonical)) {
       line(`Merged concept "${text2(summary.canonical.title)}" at ${text2(summary.canonical.path)}`, summary.canonical.body);
