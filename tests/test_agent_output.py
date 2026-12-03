@@ -85,6 +85,33 @@ def test_links_and_reserved_syntax_remain_forbidden(text):
         no_edges(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "inferred from experiments [514, 515] (p. 37).",
+        "see [3] (p. 2) and [12–14] (Sec. 4)",
+        "earlier work [7; 9-11]\n(page 5)",
+    ],
+)
+def test_numeric_citations_before_a_parenthetical_are_not_links(text):
+    no_edges(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[514](target)",
+        "[514, 515](target)",
+        "[note] (target) after [3] (p. 2)",
+        "[see [3] ](target)",
+        "[3] (p. 2) then [[note]]",
+    ],
+)
+def test_numeric_citation_allowance_does_not_admit_links(text):
+    with pytest.raises(VaultError, match="links or reserved"):
+        no_edges(text)
+
+
 @pytest.mark.parametrize("opener,closer", [("$", "$"), ("$$", "$$"), (r"\(", r"\)")])
 def test_math_cannot_mask_links_in_a_different_json_field(opener, closer):
     result = {

@@ -192,6 +192,12 @@ def _without_math(text: str) -> str:
     return "".join(parts)
 
 
+# A numeric citation followed by whitespace and a parenthetical, as in
+# "[514, 515] (p. 37)". Whitespace before "(" never forms an inline link, and a
+# bracket holding only reference numbers cannot be link text for another note.
+NUMERIC_CITATION = re.compile(r"\[\d+(?:\s*[-–—,;]\s*\d+)*\]\s+(?=\()")
+
+
 def no_edges(text: str | dict | list) -> None:
     # Check decoded fields separately: math delimiters cannot span JSON values.
     if isinstance(text, dict):
@@ -209,7 +215,7 @@ def no_edges(text: str | dict | list) -> None:
     if (
         "[[" in text
         or "]](" in text
-        or re.search(r"\]\s*\(", _without_math(text))
+        or re.search(r"\]\s*\(", NUMERIC_CITATION.sub(" ", _without_math(text)))
         or "<!--" in text
         or text.startswith("---\n")
     ):
