@@ -2473,7 +2473,7 @@ class Pipeline:
             },
             "progress": read_json(inside(self.root, ".pipeline/progress.json")),
             "last_report": state.get("last_report"),
-            "task_status": OperationStore(self.root).summary(),
+            "task_status": (state.get("last_report") or {}).get("task_status", {}),
             "usage_by_agent": (state.get("last_report") or {}).get("usage_by_agent", {}),
             "provider_interruptions": (state.get("last_report") or {}).get(
                 "provider_interruptions", {}

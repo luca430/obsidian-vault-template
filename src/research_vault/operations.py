@@ -18,6 +18,8 @@ class OperationStore:
         self.path = inside(root, ".pipeline/operations.json")
         self.directory = inside(root, ".pipeline/operations")
         self.data = read_json(self.path, {"schema": 1, "operations": {}})
+        # Tasks this process planned or changed: a run reports only its own work.
+        self.touched: set[str] = set()
         if self.data.get("schema") != 1 or not isinstance(self.data.get("operations"), dict):
             raise VaultError("Invalid operation journal; restore it from backup")
         for path in sorted(self.directory.glob("*.json")):
@@ -53,6 +55,7 @@ class OperationStore:
         )
 
     def plan(self, key, **details):
+        self.touched.add(key)
         record = self.records.get(key)
         if record is None:
             record = {"id": key, "status": "pending", "created_at": now(), "attempts": 0, **details}
@@ -63,6 +66,7 @@ class OperationStore:
     def update(self, key, status, **details):
         if status not in STATUSES:
             raise VaultError("Invalid task transition")
+        self.touched.add(key)
         record = self.records[key]
         record.setdefault("events", []).append(
             {
@@ -97,7 +101,13 @@ class OperationStore:
         return not stamp or datetime.now(timezone.utc) >= datetime.fromisoformat(stamp)
 
     def summary(self):
+        """Status counts of the tasks this run planned or changed.
+
+        The journal keeps every receipt, including failures that a later run replaced
+        with a different task (for example after the input changed), so counting the
+        whole journal would report those old failures on every run.
+        """
         return {
-            status: sum(r["status"] == status for r in self.records.values())
+            status: sum(self.records[k]["status"] == status for k in self.touched)
             for status in sorted(STATUSES)
         }

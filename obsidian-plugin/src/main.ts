@@ -191,7 +191,7 @@ export class ResearchView extends ItemView {
       stats.createEl('dd', { text: typeof value === 'number' || typeof value === 'string' ? redact(String(value)) : 'Not reported' });
     }
     if (state.resumeInstructions) el.createEl('p', { text: state.resumeInstructions });
-    if (state.taskCounts) el.createEl('p', { text: `Tasks: ${Object.entries(state.taskCounts).map(([name, count]) => `${name}: ${count}`).join(' · ')}` });
+    if (state.taskCounts) el.createEl('p', { text: `Tasks in the last sync: ${Object.entries(state.taskCounts).map(([name, count]) => `${name}: ${count}`).join(' · ')}` });
     if (state.agentUsage && Object.keys(state.agentUsage).length) {
       el.createEl('h3', { text: 'Inference usage by agent' });
       for (const [agent, usage] of Object.entries(state.agentUsage)) {

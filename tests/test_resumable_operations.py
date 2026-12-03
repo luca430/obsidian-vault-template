@@ -571,3 +571,31 @@ def test_claude_error_array_is_classified_without_result_text(vault, monkeypatch
         Processor(config, runner, reasoning_recipe(config), lambda *a, **k: None).run(
             "linking", {"notes": {}}
         )
+
+
+def test_task_counts_cover_the_run_not_failures_a_later_task_replaced(vault):
+    root, source, z, agent, pipeline = vault
+    from conftest import write_pdf
+
+    from research_vault.operations import OperationStore
+
+    path = add_paper(vault)
+
+    def invalid(role, payload):
+        if role == "literature":
+            raise InvalidOutput("Agent output contains links or reserved managed-note syntax")
+
+    agent.callback = invalid
+    first = Pipeline(pipeline.config, z, agent).sync()
+    assert first["task_status"]["failed"] >= 1
+    agent.callback = None
+    path.unlink()
+    write_pdf(path, "Revised synthetic scientific evidence.")  # New input, new task.
+    add_paper(vault, version=2)
+    second = Pipeline(pipeline.config, z, agent).sync()
+    assert second["complete"]
+    journal = OperationStore(root).records.values()
+    assert any(r["status"] == "failed" for r in journal)  # The old receipt is kept.
+    assert second["task_status"]["failed"] == 0
+    assert second["task_status"]["completed"] >= 1
+    assert pipeline.status()["task_status"] == second["task_status"]
