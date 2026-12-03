@@ -46,6 +46,7 @@ from .reviews import (
     archive_finalized,
     checkpoint,
     claim_proposal,
+    claim_sources_changed,
     counts,
     link_proposal,
     proposal,
@@ -2085,11 +2086,8 @@ class Pipeline:
                 }
         elif record["kind"] == "claim":
             context = record["claim_context"]
-            for path, expected in context["files"].items():
-                if file_hash(self.config.authorized(path)) != expected:
-                    raise VaultError(
-                        "Claim source changed; synchronize it before refreshing its draft"
-                    )
+            if claim_sources_changed(self.config, context):
+                raise VaultError("Claim source changed; synchronize it before refreshing its draft")
             current = state[context["category"]].get(context["key"], {})
             if (
                 current.get("claim_review") != pid

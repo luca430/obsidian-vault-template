@@ -25,6 +25,7 @@ from .notes import (
     update_note,
     valid_note,
 )
+from .paths import local_path
 from .review_state import capture_dependencies, dependency_text, note_differences
 from .sources import usable_pages
 from .storage import (
@@ -285,6 +286,24 @@ def reviewable_revision(revision: dict, notes: dict[str, str]) -> bool:
         return True
     quoted = {e["note"] for e in revision["evidence"] if e["note"] in notes}
     return revision["note"] in quoted and len(quoted) >= 2
+
+
+def claim_sources_changed(config, context) -> list[str]:
+    """Recorded source files of a claim draft whose content no longer matches.
+
+    Manuscript sources must stay inside the configured source_roots. A paper's
+    attachment paths were resolved by Python from Zotero during synchronization and
+    may live anywhere Zotero keeps files, so only their recorded content is checked.
+    """
+    changed = []
+    for path, expected in context["files"].items():
+        if context["category"] == "works":
+            current = config.authorized(path)
+        else:
+            current = local_path(path).resolve()
+        if file_hash(current) != expected:
+            changed.append(path)
+    return changed
 
 
 def claim_proposal(result, warnings, context, registry, notes, changes, revised_from=None):

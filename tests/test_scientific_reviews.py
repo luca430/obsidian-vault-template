@@ -217,6 +217,30 @@ def test_claim_approval_rejects_stale_source_or_destination(vault, change):
     assert not pipeline.state()["proposals"][pid]["applied"]
 
 
+@pytest.mark.parametrize("change", [None, "source"])
+def test_paper_claim_approval_accepts_zotero_files_outside_source_roots(vault, change):
+    # Zotero keeps attachments wherever its own storage is; source_roots covers manuscripts.
+    root, _, _, agent, pipeline = vault
+    source = add_paper(vault)
+    uncertain_summaries(agent)
+    pipeline.sync()
+    pid = next(iter(proposals(pipeline, "claim")))
+    decide(root, pipeline.state(), pid)
+    pipeline.config.data["source_roots"] = []
+    if change == "source":
+        write_pdf(source, "Different scientific source content.")
+        item = next(i for i in pipeline.review_status()["items"] if i["id"] == pid)
+        assert item["state"] == "blocked" and "source file changed" in item["reason"]
+        with pytest.raises(VaultError, match="Stale claim approval"):
+            pipeline.apply()
+        assert not pipeline.state()["proposals"][pid]["applied"]
+        return
+    assert pipeline.review_status()["ready_ids"] == [pid]
+    pipeline.apply(proposal_ids=[pid])
+    assert pipeline.state()["proposals"][pid]["applied"]
+    assert "Human-reviewed draft" in (root / "Literature/Synthetic item — PAPER001.md").read_text()
+
+
 def test_claim_revision_is_separately_pending_before_approval(vault):
     root, _, _, agent, pipeline = vault
     add_paper(vault)

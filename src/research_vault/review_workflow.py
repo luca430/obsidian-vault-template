@@ -5,12 +5,12 @@ from __future__ import annotations
 from copy import deepcopy
 
 from .review_state import candidate_groups, concept_catalog, note_differences
-from .storage import VaultError, file_hash
+from .storage import VaultError
 
 
 def readiness(root, state, notes, reviews, config):
     from .review_actions import review_summary
-    from .reviews import apply_decisions
+    from .reviews import apply_decisions, claim_sources_changed
 
     registry = state["proposals"]
     items = {}
@@ -51,11 +51,10 @@ def readiness(root, state, notes, reviews, config):
             continue
         try:
             if record["kind"] == "claim":
-                for path, expected in record["claim_context"]["files"].items():
-                    if file_hash(config.authorized(path)) != expected:
-                        raise VaultError(
-                            f"Stale claim approval: source file changed: {path}; synchronize this source again"
-                        )
+                for path in claim_sources_changed(config, record["claim_context"]):
+                    raise VaultError(
+                        f"Stale claim approval: source file changed: {path}; synchronize this source again"
+                    )
             isolated_reviews = deepcopy(reviews)
             for other in isolated_reviews:
                 if other != pid and isolated_reviews[other]["status"] == "approved":
