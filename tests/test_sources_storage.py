@@ -311,3 +311,55 @@ def test_internal_markdown_links_in_removal_impact_and_diagnostics():
     problems = diagnostics(notes)
     assert any("missing.md" in r["reason"] for r in problems)
     assert not any("example.invalid" in r["reason"] for r in problems)
+
+
+def test_brackets_in_math_and_code_are_not_links():
+    from research_vault.notes import diagnostics, references
+
+    notes = {
+        "Concepts/target.md": "Target.",
+        "My Work/draft.md": "\n".join(
+            [
+                r"Exchange $\mathcal C:=-\int\log r\,[P'-P](\mathrm{d}x)$ and $[[0,1]]$.",
+                r"$$",
+                r"\mu[A](\mathrm{d}y) + [[a,b]]",
+                r"$$",
+                r"Code `[x](not-a-note)` and ``[[double]]``.",
+                r"```python",
+                r"value = data[[1]]  # [y](nowhere)",
+                r"```",
+                r"~~~~",
+                r"[z](also-nowhere)",
+                r"~~~~",
+                r"Costs \$5 and $10 then [[target]] and [real](missing.md).",
+                r"A lone $ sign, then [kept](missing-two.md).",
+                "Math across a paragraph $x\n\n[after](missing-three.md)$ is not math.",
+            ]
+        ),
+    }
+    text = notes["My Work/draft.md"]
+    found = references(text, "My Work/draft.md", notes)
+    assert [r.raw for r in found] == [
+        "target",
+        "missing.md",
+        "missing-two.md",
+        "missing-three.md",
+    ]
+    assert found[0].target == "Concepts/target.md"
+    # Offsets still point into the original text, so callers can rewrite links in place.
+    assert text[found[0].start : found[0].end] == "[[target]]"
+    assert text[found[1].start : found[1].end] == "[real](missing.md)"
+    reasons = [r["reason"] for r in diagnostics(notes)]
+    assert reasons == [
+        "Broken or ambiguous link: missing.md",
+        "Broken or ambiguous link: missing-two.md",
+        "Broken or ambiguous link: missing-three.md",
+    ]
+
+
+def test_unclosed_code_fence_hides_the_rest_of_the_note():
+    from research_vault.notes import references
+
+    notes = {"My Work/draft.md": "Before [a](one.md)\n```\n[b](two.md)\n[[three]]\n"}
+    found = references(notes["My Work/draft.md"], "My Work/draft.md", notes)
+    assert [r.raw for r in found] == ["one.md"]

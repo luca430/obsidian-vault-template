@@ -249,7 +249,50 @@ MARKDOWN_LINK = re.compile(
 )
 
 
+FENCE_OPEN = re.compile(r" {0,3}(`{3,}|~{3,})")
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)((?:(?!\n[ \t]*\n).)+?)(?<!`)\1(?!`)", re.S)
+DISPLAY_MATH = re.compile(r"(?<!\\)\$\$.*?(?<!\\)\$\$", re.S)
+# Inline math as Obsidian renders it: no space just inside either dollar, no digit
+# right after the closing one, and never across a blank line.
+INLINE_MATH = re.compile(
+    r"(?<![\\$])\$(?![\s$])(?:[^$\\\n]|\\.|\n(?![ \t]*\n))+?(?<!\s)(?<!\\)\$(?!\d)"
+)
+
+
+def _blank(text: str, start: int, end: int) -> str:
+    """Spaces over text[start:end], keeping newlines, so every offset stays put."""
+    return text[:start] + re.sub(r"[^\n]", " ", text[start:end]) + text[end:]
+
+
+def link_scope(text: str) -> str:
+    """The text with code and math blanked out: brackets there are not links.
+
+    A formula such as $[P'-P](\\mathrm{d}x)$ or $[[0,1]]$ only looks like a link.
+    """
+    lines, fence, start, offset = text.splitlines(keepends=True), None, 0, 0
+    spans = []
+    for line in lines:
+        stripped = line.rstrip("\r\n")
+        if fence is None:
+            opened = FENCE_OPEN.match(stripped)
+            if opened and not (opened[1][0] == "`" and "`" in stripped[opened.end() :]):
+                fence, start = opened[1], offset
+        elif re.fullmatch(r" {0,3}" + re.escape(fence[0]) + "{%d,}[ \t]*" % len(fence), stripped):
+            spans.append((start, offset + len(line)))
+            fence = None
+        offset += len(line)
+    if fence is not None:
+        spans.append((start, len(text)))  # An unclosed fence runs to the end.
+    for span in spans:
+        text = _blank(text, *span)
+    for pattern in (INLINE_CODE, DISPLAY_MATH, INLINE_MATH):
+        for match in list(pattern.finditer(text)):
+            text = _blank(text, match.start(), match.end())
+    return text
+
+
 def references(text: str, source: str, notes: dict[str, str]) -> list[Reference]:
+    text = link_scope(text)
     output = [
         Reference(m.start(), m.end(), m.group(1), resolve_link(m.group(1), source, notes))
         for m in WIKILINK.finditer(text)
