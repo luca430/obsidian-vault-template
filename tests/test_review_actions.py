@@ -315,3 +315,71 @@ def test_batch_approvals_return_their_preview(vault):
     assert not (root / "Concepts/mechanism.md").exists()  # Nothing applied before the preview.
     pipeline.apply(proposal_ids=[first], plan_token=result["preview"]["plan_token"])
     assert (root / "Concepts/mechanism.md").exists()
+
+
+def test_passages_are_located_by_line_across_wrapping_and_ligatures():
+    text = "---\nid: x\n---\n# Title\n\nThe ﬁrst result holds\nunder the stated assumption.\n\nThe first result holds.\n"
+    assert review_actions.passage_lines(text, "The first result holds under the stated") == [[6, 7]]
+    assert review_actions.passage_lines(text, "The first result holds") == [[6, 6], [9, 9]]
+    assert review_actions.passage_lines(text, "Absent passage.") == []
+    assert review_actions.passage_lines(text, "   ") == []
+
+
+def test_revision_locations_point_to_quotes_and_broken_links():
+    notes = {
+        "Concepts/a.md": "# A\n\nA definition.\n\nSee [[Missing note]] for more.\n",
+        "Concepts/b.md": "# B\n\nAnother definition.\n",
+    }
+    broken = {
+        "note": "Concepts/a.md",
+        "reason": "Broken or ambiguous link: Missing note",
+        "evidence": [],
+    }
+    assert review_actions.revision_locations(broken, notes) == [
+        {"note": "Concepts/a.md", "quote": "Missing note", "lines": [[5, 5]]}
+    ]
+    duplicate = {
+        "note": "Concepts/a.md",
+        "reason": "duplicate: same notion.",
+        "evidence": [
+            {"note": "Concepts/b.md", "quote": "Another definition."},
+            {"note": "Concepts/a.md", "quote": "A definition."},
+            {"note": "Concepts/a.md", "quote": "Text that was since removed."},
+        ],
+    }
+    # The revised note comes first; a passage no longer present has no lines.
+    assert [
+        (n["note"], n["lines"]) for n in review_actions.revision_locations(duplicate, notes)
+    ] == [
+        ("Concepts/a.md", [[3, 3]]),
+        ("Concepts/a.md", []),
+        ("Concepts/b.md", [[3, 3]]),
+    ]
+
+
+def test_the_window_shows_the_current_lines_of_a_revision(vault):
+    root, pipeline = vault[0], vault[4]
+    with_revisions(vault)
+    coverage = {
+        r["payload"]["note"]: p
+        for p, r in proposals(pipeline, "revision").items()
+        if r["payload"]["reason"].startswith("coverage:")
+    }
+
+    def location(note):
+        [found] = items(pipeline)[coverage[note]]["summary"]["locations"]
+        return found
+
+    assert location(PERSONAL) == {
+        "note": PERSONAL,
+        "quote": "Synthetic scientific evidence.",
+        "lines": [[1, 1]],
+    }
+    # Lines are found on every load, so they follow the user's edits.
+    (root / PERSONAL).write_text(
+        "New first line.\n\nSynthetic scientific evidence. A personal hypothesis.\n"
+    )
+    assert location(PERSONAL)["lines"] == [[3, 3]]
+    first, last = location(LITERATURE)["lines"][0]
+    lines = (root / LITERATURE).read_text(encoding="utf-8").splitlines()
+    assert "Synthetic scientific evidence." in "\n".join(lines[first - 1 : last])

@@ -1,4 +1,5 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
+import { keepScroll } from './dom';
 import { RecordValue, isRecord, redact } from './protocol';
 
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
@@ -21,6 +22,8 @@ export class ProjectSettingsModal extends Modal {
   private busy = false;
   private closed = false;
   private savedWorks: Set<RecordValue>;
+  // Works whose section the user collapsed; the others open, as new works should.
+  private collapsed = new WeakSet<RecordValue>();
 
   constructor(
     app: App, private report: RecordValue,
@@ -39,7 +42,9 @@ export class ProjectSettingsModal extends Modal {
   onOpen(): void { this.render(); }
   onClose(): void { this.closed = true; this.contentEl.empty(); }
 
-  private render(): void {
+  private render(): void { keepScroll(this.contentEl, () => this.build()); }
+
+  private build(): void {
     const el = this.contentEl; el.empty();
     const locked = this.report.collection_locked === true;
     el.createEl('h2', { text: 'Research Vault project setup' });
@@ -80,7 +85,9 @@ export class ProjectSettingsModal extends Modal {
     new Setting(el).setName('Authorized source folders').setDesc('One folder per line. Add the folders that contain originals, LaTeX includes, and bibliographies.')
       .addTextArea(input => input.setValue(this.roots).setDisabled(this.busy).onChange(value => { this.roots = value; }));
     for (const [index, work] of this.works.entries()) {
-      const group = el.createEl('details', { attr: { open: '' } });
+      const group = el.createEl('details');
+      group.open = !this.collapsed.has(work);
+      group.addEventListener('toggle', () => { if (group.open) this.collapsed.delete(work); else this.collapsed.add(work); });
       group.createEl('summary', { text: text(work.title) || `Work ${index + 1}` });
       for (const [field, label, description] of workFields) {
         new Setting(group).setName(label).setDesc(description).addText(input => input

@@ -338,6 +338,10 @@ def orphans(notes: dict[str, str]) -> set[str]:
     return set(notes) - connected
 
 
+# Reason of a broken-link revision; the review window locates the link from it.
+BROKEN_LINK = "Broken or ambiguous link: "
+
+
 def diagnostics(
     notes: dict[str, str], considered: set[str] | frozenset = frozenset()
 ) -> list[dict]:
@@ -352,7 +356,7 @@ def diagnostics(
                 findings.append(
                     {
                         "note": name,
-                        "reason": f"Broken or ambiguous link: {ref.raw}",
+                        "reason": f"{BROKEN_LINK}{ref.raw}",
                         "suggestion": "Review the link target manually; no content was changed.",
                         "evidence": [],
                     }

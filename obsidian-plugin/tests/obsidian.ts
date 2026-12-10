@@ -9,16 +9,22 @@ export class Element {
   options: Record<string,string> = {};
   optionDisabled: Record<string,boolean> = {};
   scrollTop = 0;
+  parentElement: Element | null = null;
+  open = false;
   scrollHeight = 0;
   clientHeight = 0;
   events = new Map<string, () => void>();
   createEl(_tag: string, options: { text?: string; cls?: string } = {}): Element {
-    const child = new Element(); Object.assign(child, options); this.children.push(child); return child;
+    const child = new Element(); Object.assign(child, options); child.parentElement = this; this.children.push(child); return child;
   }
   createDiv(options?: { cls?: string }): Element { return this.createEl('div', options); }
   addClass(cls: string): void { this.cls = cls; }
   setText(text: string): void { this.text = text; }
-  empty(): void { this.children = []; }
+  // Emptied content collapses, and every element that scrolled it jumps to the top.
+  empty(): void {
+    this.children = [];
+    for (let node: Element | null = this; node; node = node.parentElement) node.scrollTop = 0;
+  }
   addEventListener(name: string, callback: () => void): void { this.events.set(name, callback); }
   querySelector(cls: string): Element | undefined { return this.children.find(child => child.cls === cls.slice(1)); }
 }
@@ -31,6 +37,9 @@ export class App {
   ready: (() => void)[] = [];
   files: TFile[] = [];
   opened: string[] = [];
+  // Where each open asked the editor to go, and the selection it then made.
+  located: { line?: number; selection?: [number, number] }[] = [];
+  editorView?: MarkdownView;
   leaves: WorkspaceLeaf[] = [];
   metadataCache = { getFileCache: (_file: TFile) => ({ frontmatter: { status: 'pending' } }) };
   vault = {
@@ -43,7 +52,16 @@ export class App {
     getLeavesOfType: (_type: string) => this.leaves,
     getRightLeaf: (_split: boolean) => new WorkspaceLeaf(),
     revealLeaf: async (_leaf: WorkspaceLeaf) => {},
-    getLeaf: (_newLeaf: boolean) => ({ openFile: async (file: TFile) => { this.opened.push(file.path); } }),
+    getLeaf: (_newLeaf: boolean) => {
+      const app = this;
+      return {
+        get view() { return app.editorView; },
+        openFile: async (file: TFile, state?: { eState?: { line?: number } }) => {
+          this.opened.push(file.path);
+          if (state) this.located.push({ line: state.eState?.line });
+        },
+      };
+    },
   };
 }
 export class Plugin {
@@ -57,6 +75,20 @@ export class Plugin {
   addSettingTab(tab: PluginSettingTab): void { this.tabs.push(tab); }
   addCommand(command: { id: string; name: string; callback: () => void }): void { this.commands.push(command); }
   addRibbonIcon(_icon: string, _label: string, _callback: () => void): void {}
+}
+type Position = { line: number; ch: number };
+export class MarkdownView {
+  constructor(private app: App, private lines: string[]) {}
+  getMode(): string { return 'source'; }
+  editor = {
+    lineCount: () => this.lines.length,
+    getLine: (line: number) => this.lines[line],
+    setSelection: (from: Position, to: Position) => {
+      const last = this.app.located[this.app.located.length - 1];
+      if (last) last.selection = [from.line, to.line];
+    },
+    scrollIntoView: (_range: { from: Position; to: Position }, _center?: boolean) => {},
+  };
 }
 export class WorkspaceLeaf { async setViewState(_state: unknown): Promise<void> {} }
 export class ItemView {

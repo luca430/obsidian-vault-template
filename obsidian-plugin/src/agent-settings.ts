@@ -1,4 +1,5 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
+import { keepScroll, section } from './dom';
 import { RecordValue, isRecord, redact } from './protocol';
 
 export const roles = ['literature', 'manuscript', 'concepts', 'linking', 'synthesis', 'maintenance', 'consolidation', 'editing'];
@@ -9,6 +10,8 @@ type Refresh = () => Promise<RecordValue | undefined>;
 
 export class AgentSettingsEditor {
   private request!: RecordValue;
+  // Collapsible sections the user has open; a rebuild after each change keeps them open.
+  private expanded = new Set<string>();
   constructor(private el: HTMLElement, private report: RecordValue, private save: Save, private refresh?: Refresh, private saved?: () => void) {
     this.load(report);
     this.render();
@@ -67,7 +70,9 @@ export class AgentSettingsEditor {
     const status = this.providers()[provider];
     return isRecord(status) && Array.isArray(status.models) ? status.models.filter(isRecord) : [];
   }
-  render(): void {
+  /** Rebuild after a change: inherited values and options depend on every choice. */
+  render(): void { keepScroll(this.el, () => this.build()); }
+  private build(): void {
     const el = this.el; el.empty();
     el.createEl('h3', { text: 'Agent-specific models and reasoning' });
     for (const [provider, label] of Object.entries(labels)) {
@@ -107,15 +112,15 @@ export class AgentSettingsEditor {
     new Setting(el).setName('Recommended models per agent').setDesc('On: each agent without its own choice uses a suggested model and intensity for its provider (stronger models for rare, high-stakes agents; lighter ones for frequent or advisory agents). Off: agents use the CLI defaults. Explicit choices always win. Changing this never reprocesses completed notes.').addToggle(control => control.setValue(this.request.recommended_defaults !== false).onChange(value => {
       this.request.recommended_defaults = value; this.render();
     }));
-    const defaultsSection = el.createEl('details'); defaultsSection.createEl('summary', { text: 'Global model and advanced defaults' });
+    const defaultsSection = section(el, 'Global model and advanced defaults', this.expanded);
     this.modelFields(defaultsSection, this.request.defaults as RecordValue, this.resolved(), () => this.render(), false);
     this.advanced(defaultsSection, this.request.defaults as RecordValue, this.resolved());
     for (const role of roles) {
-      const section = el.createDiv({ cls: 'research-vault-agent-settings' });
-      section.createEl('h4', { text: role });
+      const agent = el.createDiv({ cls: 'research-vault-agent-settings' });
+      agent.createEl('h4', { text: role });
       const profile = this.profile(role);
       const resolved = this.resolved(role);
-      new Setting(section).setName('Provider').setDesc(`${role === 'consolidation' ? 'Inherits linking unless this agent has overrides.' : 'Inherits the default provider unless overridden.'} Changing provider resets its model and intensity to provider defaults.`).addDropdown(control => {
+      new Setting(agent).setName('Provider').setDesc(`${role === 'consolidation' ? 'Inherits linking unless this agent has overrides.' : 'Inherits the default provider unless overridden.'} Changing provider resets its model and intensity to provider defaults.`).addDropdown(control => {
         control.addOption('', 'Inherit'); this.providerOptions(control);
         control.setValue(String(profile.provider ?? '')).onChange(value => {
           if (value && !this.authenticated(value)) return;
@@ -127,8 +132,8 @@ export class AgentSettingsEditor {
           this.store(role, profile); this.render();
         });
       });
-      this.modelFields(section, profile, resolved, () => { this.store(role, profile); this.render(); }, true, this.recommendedLabel(role, resolved));
-      const advanced = section.createEl('details'); advanced.createEl('summary', { text: 'Limits, timeout and retries' });
+      this.modelFields(agent, profile, resolved, () => { this.store(role, profile); this.render(); }, true, this.recommendedLabel(role, resolved));
+      const advanced = section(agent, 'Limits, timeout and retries', this.expanded, `${role} limits`);
       this.advanced(advanced, profile, resolved, () => this.store(role, profile));
     }
     el.createEl('p', { text: 'Login is checked in the selected execution environment. Model access is verified on actual requests. Codex choices use local model metadata; Claude aliases do not certify account access. Configured model catalogs take precedence. Changes apply after Save to future tasks; completed scientific notes are retained.' });

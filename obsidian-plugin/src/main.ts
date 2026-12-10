@@ -5,6 +5,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { keepScroll } from './dom';
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal, roles } from './agent-settings';
 import { Action, ReviewSelection, Runner, SyncOptions } from './execution';
 import { ProjectSettingsModal } from './project-settings';
@@ -165,7 +166,9 @@ export class ResearchView extends ItemView {
   getDisplayText(): string { return 'Research Vault'; }
   getIcon(): string { return 'microscope'; }
   async onOpen(): Promise<void> { this.render(); }
-  render(): void {
+  /** Redrawn on every throttled progress update: the panel and its log keep their place. */
+  render(): void { keepScroll(this.contentEl, () => this.build()); }
+  private build(): void {
     const el = this.contentEl;
     // Preserve log scroll position during throttled progress redraws.
     const previous = el.querySelector('.research-vault-logs');

@@ -12,8 +12,8 @@ from __future__ import annotations
 import difflib
 from copy import deepcopy
 
-from .agents import no_edges, plain_quote, quote_in_pages, source_normalized
-from .notes import read_notes
+from .agents import LIGATURES, no_edges, plain_quote, quote_in_pages, source_normalized
+from .notes import BROKEN_LINK, read_notes, references
 from .reviews import read_reviews
 from .storage import VaultError, digest, frontmatter, inside, markdown, now
 
@@ -30,6 +30,8 @@ PERSISTENCE = {
 CLIP = 4000
 # Verification warnings listed per claim review; the count covers the rest.
 SHOWN_WARNINGS = 50
+# Occurrences of one passage listed in the window; more are rarely useful.
+SHOWN_OCCURRENCES = 5
 WARNING_TEXT = {
     "source_quote_not_found": "The quote was not found in the extracted text of the cited page.",
 }
@@ -37,6 +39,71 @@ WARNING_TEXT = {
 
 def clip(text: str, limit: int = CLIP) -> str:
     return text if len(text) <= limit else text[:limit] + " …"
+
+
+def line_of(text: str, offset: int) -> int:
+    """1-based line of a character offset, counted in the whole file as editors do."""
+    return text.count("\n", 0, offset) + 1
+
+
+def passage_lines(text: str, passage: str) -> list[list[int]]:
+    """First and last line of each place where the passage occurs in the note.
+
+    Matching ignores whitespace and typographic ligatures, as quote verification
+    does, so a quote that runs across a line break is still found.
+    """
+    expected = source_normalized(plain_quote(passage))
+    if not expected:
+        return []
+    folded, origin = [], []
+    for index, character in enumerate(text):
+        if character.isspace():
+            if folded and folded[-1] != " ":
+                folded.append(" ")
+                origin.append(index)
+            continue
+        for part in character.translate(LIGATURES):
+            folded.append(part)
+            origin.append(index)
+    haystack, found = "".join(folded), []
+    start = haystack.find(expected)
+    while start != -1 and len(found) < SHOWN_OCCURRENCES:
+        found.append(
+            [line_of(text, origin[start]), line_of(text, origin[start + len(expected) - 1])]
+        )
+        start = haystack.find(expected, start + len(expected))
+    return found
+
+
+def revision_locations(payload: dict, notes: dict[str, str]) -> list[dict]:
+    """Where the issue a revision raises sits in the current notes, by line.
+
+    Lines are found anew on every load, so they follow later edits; a passage that
+    is no longer in the note is listed without lines.
+    """
+    locations = []
+    if payload["reason"].startswith(BROKEN_LINK) and payload["note"] in notes:
+        raw, text = payload["reason"].removeprefix(BROKEN_LINK), notes[payload["note"]]
+        lines = [
+            [line_of(text, ref.start), line_of(text, ref.end - 1)]
+            for ref in references(text, payload["note"], notes)
+            if ref.target is None and ref.raw == raw
+        ]
+        locations.append(
+            {"note": payload["note"], "quote": raw, "lines": lines[:SHOWN_OCCURRENCES]}
+        )
+    # The revised note first, then the other notes the evidence quotes.
+    evidence = sorted(payload.get("evidence", []), key=lambda e: e["note"] != payload["note"])
+    for item in evidence:
+        text = notes.get(item["note"])
+        locations.append(
+            {
+                "note": item["note"],
+                "quote": clip(plain_quote(item["quote"]), 600),
+                "lines": [] if text is None else passage_lines(text, item["quote"]),
+            }
+        )
+    return locations
 
 
 def managed_span(text: str) -> tuple[int, int]:
@@ -123,6 +190,7 @@ def review_summary(record: dict, notes: dict[str, str], pid: str = "") -> dict:
             "note": payload["note"],
             "reason": clip(payload["reason"]),
             "suggestion": clip(payload["suggestion"]),
+            "locations": revision_locations(payload, notes),
             "editable": kind is not None,
             "has_draft": bool(draft),
             # The window shows the rewrite and lets the user change each new passage;
@@ -132,7 +200,11 @@ def review_summary(record: dict, notes: dict[str, str], pid: str = "") -> dict:
                 "explanation": clip(draft["explanation"]),
                 "persistence": PERSISTENCE[kind],
                 "edits": [
-                    {"original": clip(e["original"]), "replacement": e["replacement"]}
+                    {
+                        "original": clip(e["original"]),
+                        "replacement": e["replacement"],
+                        "lines": passage_lines(notes[payload["note"]], e["original"]),
+                    }
                     for e in draft["edits"]
                 ],
             }

@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { mkdtemp, mkdir, writeFile, chmod, readFile, readdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { App, Element, FileSystemAdapter, Modal, Notice, TFile, WorkspaceLeaf } from 'obsidian';
+import { App, Element, FileSystemAdapter, MarkdownView, Modal, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import Plugin, { COMMANDS, ResearchView, ResearchSettingTab } from '../src/main';
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal } from '../src/agent-settings';
 import { ACTION_ARGS, Runner, capture, prepare, Spawn } from '../src/execution';
@@ -621,6 +621,16 @@ test('dry-run sidebar control and interrupt command are available; only sync can
   plugin.onunload();
 });
 
+test('the sidebar keeps its scroll position when progress redraws it', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  const view = new ResearchView(new WorkspaceLeaf(), plugin); view.render();
+  const content = view.contentEl as unknown as Element;
+  content.scrollTop = 250;
+  view.render();
+  assert.equal(content.scrollTop, 250);
+  plugin.onunload();
+});
+
 test('technical completion, source limitations and interruption have distinct presentation', () => {
   assert.equal(outcome(2, { status: 'completed_with_limitations', technical_complete: true, complete: false }), 'completed');
   assert.equal(outcome(0, { status: 'failed', complete: true }), 'failed');
@@ -662,6 +672,33 @@ test('agent settings editor stages dependent provider/model/intensity overrides 
   assert.deepEqual((captured!.agents as Record<string, unknown>).linking, { provider: 'claude', model: 'sonnet', reasoning_effort: 'high', retry_policy: {max_attempts: 4, retry_after_seconds: 120} });
   assert.equal(captured!.plan_token, 'a'.repeat(64));
   assert.ok(!('consolidation' in (captured!.agents as object)));
+  plugin.onunload();
+});
+
+// A window as Obsidian shows it: the content sits in a frame that scrolls.
+const framed = (content: Element): Element => { const frame = new Element(); content.parentElement = frame; return frame; };
+
+test('agent settings keep their scroll position and open sections when a choice rebuilds them', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  const modal = new AgentSettingsModal(plugin.app, pickerReport(), async () => true);
+  const frame = framed(modal.contentEl as unknown as Element);
+  modal.open();
+  frame.scrollTop = 900;
+  const limits = () => tree(agentSection(modal.contentEl, 'linking')).find(node => node.children[0]?.text === 'Limits, timeout and retries')!;
+  const global = () => tree(modal.contentEl).find(node => node.children[0]?.text === 'Global model and advanced defaults')!;
+  for (const details of [limits(), global()]) { details.open = true; details.events.get('toggle')!(); }
+  choose(agentSection(modal.contentEl, 'linking'), 'Provider', 'claude');
+  choose(global(), 'Model', 'precise-model');
+  assert.equal(frame.scrollTop, 900);
+  assert.ok(limits().open && global().open);
+  // Other agents' sections stay as they were.
+  assert.equal(tree(agentSection(modal.contentEl, 'synthesis')).find(node => node.children[0]?.text === 'Limits, timeout and retries')!.open, false);
+  // The same editor in the settings tab keeps the tab's scroll position too.
+  const pane = new Element(), host = pane.createDiv();
+  new AgentSettingsEditor(host as unknown as HTMLElement, pickerReport(), async () => true);
+  pane.scrollTop = 400;
+  choose(agentSection(host, 'linking'), 'Provider', 'claude');
+  assert.equal(pane.scrollTop, 400);
   plugin.onunload();
 });
 
@@ -819,6 +856,25 @@ test('project setup stages a collection and personal work until Save', async () 
   assert.deepEqual(saved?.zotero, { library: 'users/0', collection_key: 'COLLECT1', include_subcollections: false });
   assert.deepEqual(saved?.source_roots, ['/work sources']);
   assert.deepEqual(saved?.works, [{ id: 'work-1', title: 'Draft', document_type: 'manuscript', status: 'draft', source_type: 'latex', source_path: '/work sources/draft.tex' }]);
+});
+
+test('project setup keeps its scroll position and collapsed works across rebuilds', () => {
+  const plugin = new Plugin();
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: '', include_subcollections: false },
+    source_roots: [], works: [{ id: 'work-1', title: 'Draft', source_type: 'latex', source_path: 'a.tex' }],
+  };
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => report, async () => report);
+  const frame = framed(modal.contentEl as unknown as Element);
+  modal.open();
+  const work = () => tree(modal.contentEl).find(node => node.children[0]?.text === 'Draft')!;
+  assert.equal(work().open, true);
+  work().open = false; work().events.get('toggle')!();
+  frame.scrollTop = 700;
+  tree(modal.contentEl).find(node => node.text === 'Add work')!.events.get('click')!();
+  assert.equal(frame.scrollTop, 700);
+  assert.equal(work().open, false);
+  assert.equal(tree(modal.contentEl).find(node => node.children[0]?.text === 'Work 2')!.open, true);
 });
 
 test('personal works save independently of an unconfigured collection', async () => {
@@ -1032,17 +1088,43 @@ test('a held-back summary lists each verification warning beside the closest sou
   assert.ok(walk(older.contentEl).some(e => e.text === '2 more warnings are listed in the review file.'));
 });
 
+test('a revision lists the lines of each quoted passage and goes to them', async () => {
+  const located = () => {
+    const report = reviewReport();
+    (report.items[2].summary as RecordValue).locations = [
+      { note: 'Literature/paper.md', quote: 'Synthetic evidence.', lines: [[12, 14], [30, 30]] },
+      { note: 'Concepts/X.md', quote: 'A definition.', lines: [[5, 5]] },
+      { note: 'Literature/paper.md', quote: 'Removed text.', lines: [] },
+    ];
+    return report;
+  };
+  const app = new App();
+  app.files = [new TFile('Literature/paper.md')];
+  app.editorView = new MarkdownView(app, Array.from({ length: 40 }, () => 'text'));
+  const { host } = fakeHost(located);
+  const window = new ReviewCenterModal(app, host, located(), 'revisions'); window.open();
+  const texts = walk(window.contentEl).map(e => e.text);
+  assert.ok(texts.includes('Lines 12–14, Line 30') && texts.includes('Synthetic evidence.'));
+  assert.ok(texts.includes('Line 5 in Concepts/X.md'));
+  assert.ok(texts.includes('Not found in the current note'));
+  click(window.contentEl, 'Go to line 12'); await settle();
+  assert.deepEqual(app.opened, ['Literature/paper.md']);
+  // The editor counts lines from 0 and selects the whole passage.
+  assert.deepEqual(app.located, [{ line: 11, selection: [11, 13] }]);
+});
+
 test('a drafted rewrite can be changed before it is applied', async () => {
   const drafted = () => {
     const report = reviewReport();
     (report.items[2].summary as RecordValue).draft = { token: 'f'.repeat(64), explanation: 'Qualified.', persistence: 'Until reprocessed.',
-      edits: [{ original: 'Old passage.', replacement: 'New passage.' }] };
+      edits: [{ original: 'Old passage.', replacement: 'New passage.', lines: [[7, 8]] }] };
     return report;
   };
   const { host, calls } = fakeHost(drafted);
   const window = new ReviewCenterModal(new App(), host, drafted(), 'revisions'); window.open();
   const el = window.contentEl;
   assert.ok(walk(el).some(e => e.text === 'Old passage.'));
+  assert.ok(walk(el).some(e => e.text === 'Passage 1: current text (Lines 7–8)'));
   const area = walk(el).find(e => e.cls === 'research-vault-rewrite-text')!;
   assert.equal(area.value, 'New passage.');
   area.value = 'My better passage.'; area.events.get('input')!();

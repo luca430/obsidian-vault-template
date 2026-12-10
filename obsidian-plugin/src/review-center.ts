@@ -1,5 +1,6 @@
-import { App, Modal, Notice, Setting, TFile } from 'obsidian';
+import { App, MarkdownView, Modal, Notice, Setting, TFile } from 'obsidian';
 import type { DropdownComponent } from 'obsidian';
+import { keepScroll } from './dom';
 import { RecordValue, isRecord } from './protocol';
 
 // Tabs follow the order that keeps reviews valid: each step changes notes that the
@@ -124,10 +125,23 @@ export class ReviewCenterModal extends Modal {
 
   private handOff(next: () => void): void { this.handedOff = true; this.close(); next(); }
 
-  private openFile(file: string): void {
+  /** Open a note; with lines, scroll to them and select them when the note is in the editor. */
+  private openFile(file: string, lines?: number[]): void {
     const target = this.app.vault.getAbstractFileByPath(file);
-    if (target instanceof TFile) void this.app.workspace.getLeaf(false).openFile(target);
-    else new Notice(`${file} is not in this vault.`);
+    if (!(target instanceof TFile)) { new Notice(`${file} is not in this vault.`); return; }
+    const leaf = this.app.workspace.getLeaf(false);
+    if (!lines) { void leaf.openFile(target); return; }
+    // Editor lines count from 0; review lines count from 1, as the editor shows them.
+    const [first, last] = [lines[0] - 1, (lines[1] ?? lines[0]) - 1];
+    void leaf.openFile(target, { eState: { line: first } }).then(() => {
+      const view = leaf.view;
+      if (!(view instanceof MarkdownView) || view.getMode() !== 'source') return;
+      const editor = view.editor;
+      if (last >= editor.lineCount()) return;  // The note changed since the window loaded.
+      const from = { line: first, ch: 0 }, to = { line: last, ch: editor.getLine(last).length };
+      editor.setSelection(from, to);
+      editor.scrollIntoView({ from, to }, true);
+    });
   }
 
   private reset(report: RecordValue): void {
@@ -144,12 +158,11 @@ export class ReviewCenterModal extends Modal {
 
   /** Rebuild the window; keep the scroll position unless the list itself changes (tab switch).
    * Choosing never rebuilds: it only updates the tab counts and the Apply bar. */
-  render(keepScroll = true): void {
-    // Depending on the theme, the frame or the content area scrolls; keep both.
-    const scrollers = [this.modalEl, this.contentEl].filter((el): el is HTMLElement => Boolean(el));
-    const positions = scrollers.map(el => keepScroll ? el.scrollTop : 0);
+  render(keep = true): void {
+    if (keep) { keepScroll(this.contentEl, () => this.build(this.contentEl)); return; }
     this.build(this.contentEl);
-    scrollers.forEach((el, index) => { el.scrollTop = positions[index]; });
+    // Depending on the theme, the frame or the content area scrolls; reset both.
+    for (const el of [this.modalEl, this.contentEl]) if (el) el.scrollTop = 0;
   }
 
   private tabLabel(index: number): string {
@@ -199,7 +212,10 @@ export class ReviewCenterModal extends Modal {
 
   private renderFooter(): void {
     const footer = this.footer;
-    if (!footer) return;
+    if (footer) keepScroll(footer, () => this.buildFooter(footer));
+  }
+
+  private buildFooter(footer: HTMLElement): void {
     footer.empty();
     const total = this.choices.size + this.groups.size;
     const calls = agentCalls(this.choices, this.groups);
@@ -345,7 +361,7 @@ export class ReviewCenterModal extends Modal {
     row.createEl('p', { text: `${STATES[text(item.state)] ?? text(item.state)}${item.decision === 'approved' ? ' · approved' : ''}. ${text(item.reason)}`, cls: 'setting-item-description' });
     describe(row, kind, summary);
     this.differences(row, item);
-    if (kind === 'revision') this.renderRewrite(row, item, summary);
+    if (kind === 'revision') { this.renderLocations(row, summary); this.renderRewrite(row, item, summary); }
     const controls = new Setting(row);
     controls.addButton(button => button.setButtonText('Open review').onClick(() => this.openFile(text(item.path))));
     if (kind === 'revision') {
@@ -359,6 +375,23 @@ export class ReviewCenterModal extends Modal {
     this.choiceControl(controls, item);
   }
 
+  /** Where the revision applies: the lines of each quoted passage, with a button to go there. */
+  private renderLocations(row: HTMLElement, summary: RecordValue): void {
+    const locations = records(summary.locations);
+    if (!locations.length) return;
+    const box = row.createDiv({ cls: 'research-vault-locations' });
+    for (const location of locations) {
+      const note = text(location.note), ranges = lineRanges(location.lines);
+      const other = note === text(summary.note) ? '' : ` in ${note}`;
+      const setting = new Setting(box)
+        .setName(ranges.length ? `${ranges.map(describeLines).join(', ')}${other}` : `Not found in the current note${other}`)
+        .setDesc(ranges.length ? text(location.quote) : `The passage may have changed since this review was proposed: ${text(location.quote)}`);
+      for (const range of ranges) {
+        setting.addButton(button => button.setButtonText(`Go to line ${range[0]}`).onClick(() => this.openFile(note, range)));
+      }
+    }
+  }
+
   /** The drafted rewrite: each new passage can be changed before it is applied. */
   private renderRewrite(row: HTMLElement, item: RecordValue, summary: RecordValue): void {
     if (summary.draft_stale === true) row.createEl('p', { text: 'The note changed after the rewrite was drafted. Draft a new rewrite to apply one.', cls: 'setting-item-description' });
@@ -370,7 +403,8 @@ export class ReviewCenterModal extends Modal {
     const replacements = this.replacementsFor(id, draft);
     records(draft.edits).forEach((edit, index) => {
       const current = box.createEl('details');
-      current.createEl('summary', { text: `Passage ${index + 1}: current text` });
+      const ranges = lineRanges(edit.lines);
+      current.createEl('summary', { text: `Passage ${index + 1}: current text${ranges.length ? ` (${ranges.map(describeLines).join(', ')})` : ''}` });
       current.createEl('pre', { text: text(edit.original), cls: 'research-vault-diagnostic' });
       box.createEl('p', { text: `Passage ${index + 1}: new text (you can change it)`, cls: 'setting-item-description' });
       const area = box.createEl('textarea', { cls: 'research-vault-rewrite-text' });
@@ -386,6 +420,17 @@ export class ReviewCenterModal extends Modal {
       });
     });
   }
+}
+
+/** Valid [first, last] line pairs from a review summary. */
+function lineRanges(value: unknown): number[][] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((range): range is number[] => Array.isArray(range) && range.length === 2
+    && range.every(line => Number.isInteger(line) && line > 0) && range[0] <= range[1]);
+}
+
+function describeLines(range: number[]): string {
+  return range[0] === range[1] ? `Line ${range[0]}` : `Lines ${range[0]}–${range[1]}`;
 }
 
 function heading(kind: string, summary: RecordValue, path: string): string {

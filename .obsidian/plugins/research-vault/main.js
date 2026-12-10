@@ -43,6 +43,26 @@ var import_node_crypto2 = require("node:crypto");
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = __toESM(require("node:path"));
 
+// src/dom.ts
+function keepScroll(el, rebuild) {
+  const scrolled = [];
+  for (let node = el; node; node = node.parentElement) {
+    if (node.scrollTop) scrolled.push([node, node.scrollTop]);
+  }
+  rebuild();
+  for (const [node, top] of scrolled) node.scrollTop = top;
+}
+function section(parent, label, open, key = label) {
+  const details = parent.createEl("details");
+  details.open = open.has(key);
+  details.createEl("summary", { text: label });
+  details.addEventListener("toggle", () => {
+    if (details.open) open.add(key);
+    else open.delete(key);
+  });
+  return details;
+}
+
 // src/agent-settings.ts
 var import_obsidian = require("obsidian");
 
@@ -170,6 +190,8 @@ var AgentSettingsEditor = class {
     this.save = save;
     this.refresh = refresh;
     this.saved = saved;
+    // Collapsible sections the user has open; a rebuild after each change keeps them open.
+    this.expanded = /* @__PURE__ */ new Set();
     this.load(report);
     this.render();
   }
@@ -231,7 +253,11 @@ var AgentSettingsEditor = class {
     const status = this.providers()[provider];
     return isRecord(status) && Array.isArray(status.models) ? status.models.filter(isRecord) : [];
   }
+  /** Rebuild after a change: inherited values and options depend on every choice. */
   render() {
+    keepScroll(this.el, () => this.build());
+  }
+  build() {
     const el = this.el;
     el.empty();
     el.createEl("h3", { text: "Agent-specific models and reasoning" });
@@ -276,16 +302,15 @@ var AgentSettingsEditor = class {
       this.request.recommended_defaults = value;
       this.render();
     }));
-    const defaultsSection = el.createEl("details");
-    defaultsSection.createEl("summary", { text: "Global model and advanced defaults" });
+    const defaultsSection = section(el, "Global model and advanced defaults", this.expanded);
     this.modelFields(defaultsSection, this.request.defaults, this.resolved(), () => this.render(), false);
     this.advanced(defaultsSection, this.request.defaults, this.resolved());
     for (const role of roles) {
-      const section = el.createDiv({ cls: "research-vault-agent-settings" });
-      section.createEl("h4", { text: role });
+      const agent = el.createDiv({ cls: "research-vault-agent-settings" });
+      agent.createEl("h4", { text: role });
       const profile = this.profile(role);
       const resolved = this.resolved(role);
-      new import_obsidian.Setting(section).setName("Provider").setDesc(`${role === "consolidation" ? "Inherits linking unless this agent has overrides." : "Inherits the default provider unless overridden."} Changing provider resets its model and intensity to provider defaults.`).addDropdown((control) => {
+      new import_obsidian.Setting(agent).setName("Provider").setDesc(`${role === "consolidation" ? "Inherits linking unless this agent has overrides." : "Inherits the default provider unless overridden."} Changing provider resets its model and intensity to provider defaults.`).addDropdown((control) => {
         control.addOption("", "Inherit");
         this.providerOptions(control);
         control.setValue(String(profile.provider ?? "")).onChange((value) => {
@@ -299,12 +324,11 @@ var AgentSettingsEditor = class {
           this.render();
         });
       });
-      this.modelFields(section, profile, resolved, () => {
+      this.modelFields(agent, profile, resolved, () => {
         this.store(role, profile);
         this.render();
       }, true, this.recommendedLabel(role, resolved));
-      const advanced = section.createEl("details");
-      advanced.createEl("summary", { text: "Limits, timeout and retries" });
+      const advanced = section(agent, "Limits, timeout and retries", this.expanded, `${role} limits`);
       this.advanced(advanced, profile, resolved, () => this.store(role, profile));
     }
     el.createEl("p", { text: "Login is checked in the selected execution environment. Model access is verified on actual requests. Codex choices use local model metadata; Claude aliases do not certify account access. Configured model catalogs take precedence. Changes apply after Save to future tasks; completed scientific notes are retained." });
@@ -882,6 +906,8 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     this.save = save;
     this.busy = false;
     this.closed = false;
+    // Works whose section the user collapsed; the others open, as new works should.
+    this.collapsed = /* @__PURE__ */ new WeakSet();
     this.zotero = isRecord(report.zotero) ? { ...report.zotero } : {};
     this.library = text(this.zotero.library);
     this.catalog = report;
@@ -897,6 +923,9 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     this.contentEl.empty();
   }
   render() {
+    keepScroll(this.contentEl, () => this.build());
+  }
+  build() {
     const el = this.contentEl;
     el.empty();
     const locked = this.report.collection_locked === true;
@@ -936,7 +965,12 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
       this.roots = value;
     }));
     for (const [index, work] of this.works.entries()) {
-      const group = el.createEl("details", { attr: { open: "" } });
+      const group = el.createEl("details");
+      group.open = !this.collapsed.has(work);
+      group.addEventListener("toggle", () => {
+        if (group.open) this.collapsed.delete(work);
+        else this.collapsed.add(work);
+      });
       group.createEl("summary", { text: text(work.title) || `Work ${index + 1}` });
       for (const [field, label, description] of workFields) {
         new import_obsidian2.Setting(group).setName(label).setDesc(description).addText((input) => input.setValue(text(work[field])).setDisabled(this.busy || field === "id" && this.savedWorks.has(work)).onChange((value) => {
@@ -1112,10 +1146,28 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
     this.close();
     next();
   }
-  openFile(file) {
+  /** Open a note; with lines, scroll to them and select them when the note is in the editor. */
+  openFile(file, lines) {
     const target = this.app.vault.getAbstractFileByPath(file);
-    if (target instanceof import_obsidian3.TFile) void this.app.workspace.getLeaf(false).openFile(target);
-    else new import_obsidian3.Notice(`${file} is not in this vault.`);
+    if (!(target instanceof import_obsidian3.TFile)) {
+      new import_obsidian3.Notice(`${file} is not in this vault.`);
+      return;
+    }
+    const leaf = this.app.workspace.getLeaf(false);
+    if (!lines) {
+      void leaf.openFile(target);
+      return;
+    }
+    const [first, last] = [lines[0] - 1, (lines[1] ?? lines[0]) - 1];
+    void leaf.openFile(target, { eState: { line: first } }).then(() => {
+      const view = leaf.view;
+      if (!(view instanceof import_obsidian3.MarkdownView) || view.getMode() !== "source") return;
+      const editor = view.editor;
+      if (last >= editor.lineCount()) return;
+      const from = { line: first, ch: 0 }, to = { line: last, ch: editor.getLine(last).length };
+      editor.setSelection(from, to);
+      editor.scrollIntoView({ from, to }, true);
+    });
   }
   reset(report) {
     this.report = report;
@@ -1132,13 +1184,13 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
   }
   /** Rebuild the window; keep the scroll position unless the list itself changes (tab switch).
    * Choosing never rebuilds: it only updates the tab counts and the Apply bar. */
-  render(keepScroll = true) {
-    const scrollers = [this.modalEl, this.contentEl].filter((el) => Boolean(el));
-    const positions = scrollers.map((el) => keepScroll ? el.scrollTop : 0);
+  render(keep = true) {
+    if (keep) {
+      keepScroll(this.contentEl, () => this.build(this.contentEl));
+      return;
+    }
     this.build(this.contentEl);
-    scrollers.forEach((el, index) => {
-      el.scrollTop = positions[index];
-    });
+    for (const el of [this.modalEl, this.contentEl]) if (el) el.scrollTop = 0;
   }
   tabLabel(index) {
     const tab = TABS[index], counts = tabCounts(this.report), chosen = this.chosenIn(tab.id);
@@ -1186,7 +1238,9 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
   }
   renderFooter() {
     const footer = this.footer;
-    if (!footer) return;
+    if (footer) keepScroll(footer, () => this.buildFooter(footer));
+  }
+  buildFooter(footer) {
     footer.empty();
     const total = this.choices.size + this.groups.size;
     const calls = agentCalls(this.choices, this.groups);
@@ -1342,7 +1396,10 @@ ${diff.slice(0, 16e3)}`, cls: "research-vault-diagnostic" });
     row.createEl("p", { text: `${STATES[text2(item.state)] ?? text2(item.state)}${item.decision === "approved" ? " \xB7 approved" : ""}. ${text2(item.reason)}`, cls: "setting-item-description" });
     describe(row, kind, summary);
     this.differences(row, item);
-    if (kind === "revision") this.renderRewrite(row, item, summary);
+    if (kind === "revision") {
+      this.renderLocations(row, summary);
+      this.renderRewrite(row, item, summary);
+    }
     const controls = new import_obsidian3.Setting(row);
     controls.addButton((button) => button.setButtonText("Open review").onClick(() => this.openFile(text2(item.path))));
     if (kind === "revision") {
@@ -1355,6 +1412,20 @@ ${diff.slice(0, 16e3)}`, cls: "research-vault-diagnostic" });
     }
     this.choiceControl(controls, item);
   }
+  /** Where the revision applies: the lines of each quoted passage, with a button to go there. */
+  renderLocations(row, summary) {
+    const locations = records(summary.locations);
+    if (!locations.length) return;
+    const box = row.createDiv({ cls: "research-vault-locations" });
+    for (const location of locations) {
+      const note = text2(location.note), ranges = lineRanges(location.lines);
+      const other = note === text2(summary.note) ? "" : ` in ${note}`;
+      const setting = new import_obsidian3.Setting(box).setName(ranges.length ? `${ranges.map(describeLines).join(", ")}${other}` : `Not found in the current note${other}`).setDesc(ranges.length ? text2(location.quote) : `The passage may have changed since this review was proposed: ${text2(location.quote)}`);
+      for (const range of ranges) {
+        setting.addButton((button) => button.setButtonText(`Go to line ${range[0]}`).onClick(() => this.openFile(note, range)));
+      }
+    }
+  }
   /** The drafted rewrite: each new passage can be changed before it is applied. */
   renderRewrite(row, item, summary) {
     if (summary.draft_stale === true) row.createEl("p", { text: "The note changed after the rewrite was drafted. Draft a new rewrite to apply one.", cls: "setting-item-description" });
@@ -1366,7 +1437,8 @@ ${diff.slice(0, 16e3)}`, cls: "research-vault-diagnostic" });
     const replacements = this.replacementsFor(id, draft);
     records(draft.edits).forEach((edit, index) => {
       const current = box.createEl("details");
-      current.createEl("summary", { text: `Passage ${index + 1}: current text` });
+      const ranges = lineRanges(edit.lines);
+      current.createEl("summary", { text: `Passage ${index + 1}: current text${ranges.length ? ` (${ranges.map(describeLines).join(", ")})` : ""}` });
       current.createEl("pre", { text: text2(edit.original), cls: "research-vault-diagnostic" });
       box.createEl("p", { text: `Passage ${index + 1}: new text (you can change it)`, cls: "setting-item-description" });
       const area = box.createEl("textarea", { cls: "research-vault-rewrite-text" });
@@ -1382,6 +1454,13 @@ ${diff.slice(0, 16e3)}`, cls: "research-vault-diagnostic" });
     });
   }
 };
+function lineRanges(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((range) => Array.isArray(range) && range.length === 2 && range.every((line) => Number.isInteger(line) && line > 0) && range[0] <= range[1]);
+}
+function describeLines(range) {
+  return range[0] === range[1] ? `Line ${range[0]}` : `Lines ${range[0]}\u2013${range[1]}`;
+}
 function heading(kind, summary, path3) {
   if (kind === "revision" || kind === "claim" || kind === "removal") return text2(summary.note) || path3;
   if (kind === "consolidation") return `Proposed ${text2(summary.operation)}: ${Array.isArray(summary.members) ? summary.members.join(", ") : path3}`;
@@ -1653,7 +1732,11 @@ var ResearchView = class extends import_obsidian4.ItemView {
   async onOpen() {
     this.render();
   }
+  /** Redrawn on every throttled progress update: the panel and its log keep their place. */
   render() {
+    keepScroll(this.contentEl, () => this.build());
+  }
+  build() {
     const el = this.contentEl;
     const previous = el.querySelector(".research-vault-logs");
     const scroll = previous?.scrollTop ?? 0;
@@ -1922,9 +2005,9 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
           panel.createEl("pre", { text: redact(JSON.stringify(impacts, null, 2)), cls: "research-vault-diagnostic" });
         }
         for (const file of changes) {
-          const section = panel.createEl("details");
-          section.createEl("summary", { text: redact(file) });
-          section.createEl("pre", { text: redact(String(diffs[file])), cls: "research-vault-diagnostic" });
+          const section2 = panel.createEl("details");
+          section2.createEl("summary", { text: redact(file) });
+          section2.createEl("pre", { text: redact(String(diffs[file])), cls: "research-vault-diagnostic" });
         }
       },
       "Apply selected reviews"
