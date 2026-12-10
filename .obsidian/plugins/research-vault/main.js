@@ -926,6 +926,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     this.savedWorks = new Set(this.works);
     this.roots = Array.isArray(report.source_roots) ? report.source_roots.map(text).join("\n") : "";
     this.literature = Array.isArray(report.literature) ? report.literature.filter(isRecord) : [];
+    if (isRecord(report.ocr)) this.ocr = { ...report.ocr, dpi: String(report.ocr.dpi ?? ""), timeout_seconds: String(report.ocr.timeout_seconds ?? "") };
     if (Array.isArray(report.summary_only)) {
       this.originalSummary = report.summary_only.map(text).filter(Boolean);
       const known = new Set(this.literature.map((row) => text(row.key)));
@@ -1002,6 +1003,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
       this.zotero.include_subcollections = value;
     }));
     if (this.originalSummary) this.buildSummaryOnly(el);
+    if (this.ocr) this.buildOcr(el, this.ocr);
     el.createEl("h3", { text: "Personal works" });
     new import_obsidian2.Setting(el).setName("Authorized source folders").setDesc("One folder per line. Add the folders that contain originals, LaTeX includes, and bibliographies.").addTextArea((input) => input.setValue(this.roots).setDisabled(this.busy).onChange((value) => {
       this.roots = value;
@@ -1030,11 +1032,11 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     new import_obsidian2.Setting(el).addButton((button) => button.setButtonText("Add work").setDisabled(this.busy).onClick(() => {
       this.works.push({ id: "", title: "", document_type: "manuscript", status: "draft", source_type: "latex", source_path: "" });
       this.render();
-    })).addButton((button) => button.setButtonText("Save personal works").setDisabled(this.busy).onClick(() => this.persist(false))).addButton((button) => button.setButtonText("Save project settings").setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
+    })).addButton((button) => button.setButtonText("Save without collection").setDisabled(this.busy).onClick(() => this.persist(false))).addButton((button) => button.setButtonText("Save project settings").setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
   }
   buildSummaryOnly(el) {
     el.createEl("h3", { text: "Summary-only literature" });
-    el.createEl("p", { text: "For books and long reviews: a selected item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. Either save button below keeps these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes." });
+    el.createEl("p", { text: "For books and long reviews: a selected item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. Both save buttons at the bottom save these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes." });
     const tag = text(this.report.summary_only_tag);
     if (tag) el.createEl("p", { text: `Items tagged ${tag} in Zotero are always summary-only. Remove the tag in Zotero to analyze one in full.` });
     if (this.literatureStatus) el.createEl("p", { text: this.literatureStatus });
@@ -1051,6 +1053,57 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     new import_obsidian2.Setting(el).setName("Other parent item keys").setDesc("One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.").addTextArea((input) => input.setValue(this.otherKeys).setDisabled(this.busy).onChange((value) => {
       this.otherKeys = value;
     }));
+  }
+  buildOcr(el, ocr) {
+    el.createEl("h3", { text: "OCR for scanned pages" });
+    el.createEl("p", { text: "Reads pages without extractable text, such as scanned books, with Tesseract on this computer. Nothing is uploaded. Recognized text is marked unverified in the notes, and figures are not interpreted. At the next sync, only items with such pages are processed again." });
+    const check = isRecord(this.report.ocr_check) ? this.report.ocr_check : {};
+    const languages = Array.isArray(check.languages) ? check.languages.map(text) : [];
+    el.createEl("p", { text: typeof check.error === "string" ? `Tesseract cannot be used: ${redact(check.error)}. Install it, or enter its path below.` : `Tesseract found at ${text(check.executable)}. Installed languages: ${languages.join(", ") || "none"}.` });
+    const documents = Array.isArray(this.report.ocr_documents) ? this.report.ocr_documents.filter(isRecord) : [];
+    if (documents.length) {
+      el.createEl("p", { text: "Items whose last processing had pages without text, or OCR-read pages:" });
+      const list = el.createEl("ul");
+      for (const row of documents) {
+        const missing = Number(row.missing_pages) || 0, recognized = Number(row.ocr_pages) || 0;
+        const counts = [missing ? `${missing} ${missing === 1 ? "page" : "pages"} without text` : "", recognized ? `${recognized} read by OCR` : ""].filter(Boolean).join(", ");
+        list.createEl("li", { text: `${text(row.title)} (${text(row.key)}): ${counts}` });
+      }
+    } else {
+      el.createEl("p", { text: "No processed item has pages without text." });
+    }
+    new import_obsidian2.Setting(el).setName("Use OCR").setDesc("OCR runs only on pages without enough native text. A long scanned book can take many minutes on its first sync; the result is cached.").addToggle((input) => input.setValue(ocr.enabled === true).setDisabled(this.busy).onChange((value) => {
+      ocr.enabled = value;
+    }));
+    new import_obsidian2.Setting(el).setName("Languages").setDesc(`Tesseract language codes; join several with +, such as eng+ita.${languages.length ? ` Installed: ${languages.join(", ")}.` : ""}`).addText((input) => input.setValue(text(ocr.language)).setDisabled(this.busy).onChange((value) => {
+      ocr.language = value.trim();
+    }));
+    new import_obsidian2.Setting(el).setName("Tesseract executable").setDesc("A command on PATH or a path to the executable, without arguments.").addText((input) => input.setValue(text(ocr.executable)).setDisabled(this.busy).onChange((value) => {
+      ocr.executable = value.trim();
+    }));
+    new import_obsidian2.Setting(el).setName("Resolution (DPI)").setDesc("Up to 600. Higher can read small print better and takes longer.").addText((input) => input.setValue(text(ocr.dpi)).setDisabled(this.busy).onChange((value) => {
+      ocr.dpi = value.trim();
+    }));
+    new import_obsidian2.Setting(el).setName("Time limit per page (seconds)").addText((input) => input.setValue(text(ocr.timeout_seconds)).setDisabled(this.busy).onChange((value) => {
+      ocr.timeout_seconds = value.trim();
+    }));
+  }
+  ocrRequest() {
+    if (!this.ocr) return void 0;
+    const number = (value, label, max) => {
+      const parsed = Number(value);
+      if (!Number.isInteger(parsed) || parsed <= 0 || max !== void 0 && parsed > max) {
+        throw new Error(`${label} must be a whole number above 0${max !== void 0 ? ` and at most ${max}` : ""}.`);
+      }
+      return parsed;
+    };
+    return {
+      enabled: this.ocr.enabled === true,
+      executable: text(this.ocr.executable),
+      language: text(this.ocr.language),
+      dpi: number(this.ocr.dpi, "Resolution", 600),
+      timeout_seconds: number(this.ocr.timeout_seconds, "Time limit per page")
+    };
   }
   /** Rebuilds only the list, so typing in the filter keeps its focus. */
   buildLiterature(list) {
@@ -1083,18 +1136,20 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
   async persist(includeCollection) {
     if (includeCollection) {
       if (this.library !== this.zotero.library || !zoteroKey.test(text(this.zotero.collection_key))) {
-        new import_obsidian2.Notice("Choose a Zotero collection, or use Save personal works to save the registry on its own.");
+        new import_obsidian2.Notice("Choose a Zotero collection, or use Save without collection to save the other settings.");
         return;
       }
     }
     await this.run(async () => {
       const summaryOnly = this.summaryOnly();
+      const ocr = this.ocrRequest();
       const request = {
         plan_token: this.report.plan_token,
         ...includeCollection ? { zotero: this.zotero } : {},
         source_roots: this.roots.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
         works: this.works,
-        ...summaryOnly ? { summary_only: summaryOnly } : {}
+        ...summaryOnly ? { summary_only: summaryOnly } : {},
+        ...ocr ? { ocr } : {}
       };
       let result = await this.save(request);
       if (result && Array.isArray(result.confirm_summary_only)) {
@@ -1109,7 +1164,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
       this.report = { ...this.report, ...result };
       this.savedWorks = new Set(this.works);
       if (summaryOnly) this.originalSummary = summaryOnly;
-      new import_obsidian2.Notice(includeCollection ? "Research Vault project settings saved." : "Personal works saved.");
+      new import_obsidian2.Notice(includeCollection ? "Research Vault project settings saved." : "Saved. The Zotero collection was not changed.");
       if (includeCollection) this.close();
     });
   }

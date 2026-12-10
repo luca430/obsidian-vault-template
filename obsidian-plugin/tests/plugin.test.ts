@@ -891,9 +891,9 @@ test('personal works save independently of an unconfigured collection', async ()
     async request => { saved = request; return { ...report, plan_token: 'b'.repeat(64) }; });
   modal.open();
   const root = modal.contentEl;
-  await tree(root).find(node => node.text === 'Save personal works')!.events.get('click')!();
+  await tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!();
   assert.deepEqual(saved, { plan_token: 'a'.repeat(64), source_roots: [], works: [] });
-  await tree(root).find(node => node.text === 'Save personal works')!.events.get('click')!();
+  await tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!();
   assert.equal(saved?.plan_token, 'b'.repeat(64));
 });
 
@@ -913,7 +913,7 @@ test('project setup chooses summary-only literature without rewriting unchanged 
     async request => { saved = request; return report; });
   modal.open();
   const root = modal.contentEl;
-  const save = () => tree(root).find(node => node.text === 'Save personal works')!.events.get('click')!();
+  const save = () => tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!();
   assert.equal(field(root, 'Other parent item keys').value, 'NOTSYNC1');
   assert.equal(field(root, 'A Long Book').checked, true);
   assert.equal(field(root, 'A Short Paper').checked, false);
@@ -982,7 +982,7 @@ test('switching analyzed papers to summary-only saves only after confirmation', 
   modal.open();
   const root = modal.contentEl;
   const paper = field(root, 'Analyzed Paper'); paper.checked = true; paper.events.get('change')!();
-  const save = () => tree(root).find(node => node.text === 'Save personal works')!.events.get('click')!() as unknown as Promise<void>;
+  const save = () => tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!() as unknown as Promise<void>;
   const confirmation = async (label: string) => {
     Modal.opened = []; Notice.messages = [];
     const pending = save(); await new Promise(resolve => setImmediate(resolve));
@@ -1000,7 +1000,41 @@ test('switching analyzed papers to summary-only saves only after confirmation', 
   await confirmation('Switch to summary-only');
   assert.deepEqual(requests.slice(1).map(request => [request.summary_only, request.confirm_summary_only]),
     [[['PAPER001'], undefined], [['PAPER001'], ['PAPER001']]]);
-  assert.deepEqual(Notice.messages, ['Personal works saved.']);
+  assert.deepEqual(Notice.messages, ['Saved. The Zotero collection was not changed.']);
+});
+
+test('project setup shows OCR status and saves validated OCR settings', async () => {
+  const plugin = new Plugin();
+  let saved: Record<string, unknown> | undefined;
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: 'REPLACE_ME', include_subcollections: false },
+    source_roots: [], works: [],
+    ocr: { enabled: false, executable: 'tesseract', language: 'eng', dpi: 150, timeout_seconds: 60 },
+    ocr_check: { executable: '/usr/bin/tesseract', languages: ['eng', 'ita'], error: null },
+    ocr_documents: [{ key: 'SCAN0001', title: 'Scanned Book', missing_pages: 511, ocr_pages: 0 }],
+  };
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => report, async request => { saved = request; return report; });
+  modal.open();
+  const root = modal.contentEl;
+  assert.ok(tree(root).some(node => node.text === 'Tesseract found at /usr/bin/tesseract. Installed languages: eng, ita.'));
+  assert.ok(tree(root).some(node => node.text === 'Scanned Book (SCAN0001): 511 pages without text'));
+  const toggle = field(root, 'Use OCR'); toggle.checked = true; toggle.events.get('change')!();
+  choose(root, 'Languages', 'eng+ita ');
+  choose(root, 'Resolution (DPI)', '900');
+  const save = () => tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!() as unknown as Promise<void>;
+  Notice.messages = [];
+  await save();
+  assert.equal(saved, undefined);
+  assert.match(Notice.messages.at(-1)!, /Resolution must be a whole number above 0 and at most 600/);
+  choose(root, 'Resolution (DPI)', '300');
+  await save();
+  assert.deepEqual(saved?.ocr, { enabled: true, executable: 'tesseract', language: 'eng+ita', dpi: 300, timeout_seconds: 60 });
+
+  const missing = new ProjectSettingsModal(plugin.app, { ...report, ocr_documents: [], ocr_check: { executable: null, languages: [], error: 'Tesseract was not found: tesseract' } },
+    async () => report, async () => report);
+  missing.open();
+  assert.ok(tree(missing.contentEl).some(node => node.text === 'Tesseract cannot be used: Tesseract was not found: tesseract. Install it, or enter its path below.'));
+  assert.ok(tree(missing.contentEl).some(node => node.text === 'No processed item has pages without text.'));
 });
 
 test('editing consolidation retains linking inheritance without sharing mutable retry settings', async () => {

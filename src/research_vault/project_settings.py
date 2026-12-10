@@ -1,6 +1,7 @@
 """Validated Zotero and personal-work setup without running synchronization."""
 
 import re
+import subprocess
 from copy import deepcopy
 
 import yaml
@@ -9,7 +10,9 @@ from .config import KEY, SUMMARY_ONLY_TAG, Config, load_yaml, tagged_summary_onl
 from .notes import impact, read_notes, references
 from .paths import accessible, local_path
 from .pipeline import STATE, Pipeline, initial_state
+from .recipes import OCR_RUN_SETTINGS
 from .settings_yaml import replace_yaml_field
+from .sources import ocr_diagnostics, ocr_languages
 from .storage import VaultError, commit, digest, frontmatter, inside, read_json
 from .zotero import Zotero
 
@@ -92,6 +95,56 @@ def _literature(config, live):
         )
     rows.sort(key=lambda row: (row["title"].casefold(), row["key"]))
     return rows, source, error
+
+
+def _ocr_check(settings):
+    """Whether the configured Tesseract runs, and its languages; never reads a source."""
+    check = {"executable": None, "languages": [], "error": None}
+    try:
+        check["executable"] = ocr_diagnostics({**settings, "enabled": True})["resolved_executable"]
+        check["languages"] = ocr_languages(settings)
+    except (VaultError, OSError, subprocess.SubprocessError) as exc:
+        check["error"] = str(exc)
+    return check
+
+
+def _ocr_documents(state):
+    """Documents whose last extraction had pages without native text, or OCR'd pages."""
+    rows = []
+    records = [
+        (
+            key,
+            record,
+            [
+                p
+                for e in record.get("attachment_processing", {}).values()
+                if isinstance(e, dict)
+                for p in e.get("page_processing") or []
+            ],
+        )
+        for key, record in state.get("papers", {}).items()
+        if isinstance(record, dict) and record.get("disposition") != "absent"
+    ] + [
+        (f"work:{key}", record, record.get("page_processing") or [])
+        for key, record in state.get("works", {}).items()
+        if isinstance(record, dict)
+    ]
+    for key, record, pages in records:
+        pages = [p for p in pages if isinstance(p, dict)]
+        missing = sum(bool(p.get("incomplete")) for p in pages)
+        recognized = sum(p.get("extraction_status") == "ocr" for p in pages)
+        if not missing and not recognized:
+            continue
+        data = (record.get("metadata") or {}).get("data") or record.get("metadata") or {}
+        rows.append(
+            {
+                "key": key,
+                "title": str(data.get("title") or "").strip() or key,
+                "missing_pages": missing,
+                "ocr_pages": recognized,
+            }
+        )
+    return sorted(rows, key=lambda row: (row["title"].casefold(), row["key"]))
 
 
 def _undecided_links(root, state, note):
@@ -225,6 +278,9 @@ def inspect_project(config, library=None, *, list_collections=True, list_literat
         "literature": literature,
         "literature_source": literature_source,
         "literature_error": literature_error,
+        "ocr": {k: config.ocr[k] for k in OCR_RUN_SETTINGS},
+        "ocr_check": _ocr_check(config.ocr),
+        "ocr_documents": _ocr_documents(_state(config.root)),
     }
 
 
@@ -232,7 +288,7 @@ def save_project(config, request):
     required = {"plan_token", "source_roots", "works"}
     if (
         not isinstance(request, dict)
-        or set(request) - {"zotero", "summary_only", "confirm_summary_only"} != required
+        or set(request) - {"zotero", "summary_only", "confirm_summary_only", "ocr"} != required
     ):
         raise VaultError("Invalid project settings request")
     if request["plan_token"] != _token(config.root):
@@ -261,9 +317,29 @@ def save_project(config, request):
         if keys or "literature" in data:
             data["literature"] = {**data.get("literature", {}), "summary_only": keys}
             fields.append("literature")
+    ocr_changed = False
+    if "ocr" in request:
+        ocr = request["ocr"]
+        if not isinstance(ocr, dict) or set(ocr) - set(OCR_RUN_SETTINGS):
+            raise VaultError("Invalid OCR settings")
+        ocr_changed = {**config.ocr, **ocr} != config.ocr
+        if ocr_changed:
+            data["ocr"] = {**data.get("ocr", {}), **ocr}
+            fields.append("ocr")
     proposed = Config.load(
         config.root, data_override=data, allow_unconfigured=not update_collection
     )
+    if ocr_changed and proposed.ocr["enabled"]:
+        # A sync with unusable OCR would only record failed pages; check before saving.
+        try:
+            installed = ocr_languages(proposed.ocr)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise VaultError(f"Tesseract could not be run: {exc}") from exc
+        missing = [name for name in proposed.ocr["language"].split("+") if name not in installed]
+        if missing:
+            raise VaultError(
+                f"Tesseract language not installed: {', '.join(missing)}. Installed: {', '.join(installed) or 'none'}"
+            )
     identity = _saved_identity(config.root)
     if identity not in (None, proposed.identity):
         raise VaultError(

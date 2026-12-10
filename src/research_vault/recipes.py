@@ -35,6 +35,35 @@ NAMESPACES = {
 }
 
 
+# OCR run settings change only pages lacking native text. Summaries depend on them only
+# through documents that had such pages (see document_recipe); the threshold deciding
+# which pages lack text can affect any document and stays in every summary recipe.
+OCR_RUN_SETTINGS = ("enabled", "executable", "language", "dpi", "timeout_seconds")
+
+
+def needs_ocr(page_processing) -> bool:
+    """Whether recorded page coverage shows a page that was OCR'd or lacked native text."""
+    return any(
+        isinstance(page, dict)
+        and (page.get("extraction_status") == "ocr" or page.get("incomplete"))
+        for page in page_processing or []
+    )
+
+
+def document_recipe(config, recipe, page_processing):
+    """A document's summary recipe, including OCR run settings only when its pages need OCR."""
+    if not needs_ocr(page_processing):
+        return recipe
+    return digest([recipe, {k: config.ocr[k] for k in OCR_RUN_SETTINGS}])
+
+
+def _without_ocr_run_settings(config):
+    from dataclasses import replace
+
+    ocr = {k: v for k, v in config.data.get("ocr", {}).items() if k not in OCR_RUN_SETTINGS}
+    return replace(config, data={**config.data, "ocr": ocr})
+
+
 def stage_recipe(config, stage, provider=None, *, legacy=False):
     if stage == "extraction":
         from .sources import pdf
@@ -79,7 +108,7 @@ def stage_recipe(config, stage, provider=None, *, legacy=False):
             else {k: config.processing(k) for k in ("overview_chars", "chunk_context_chars")}
             if stage == "overview"
             else {},
-            "upstream_extraction": stage_recipe(config, "extraction")
+            "upstream_extraction": stage_recipe(_without_ocr_run_settings(config), "extraction")
             if stage in {"literature", "overview", "manuscript"}
             else None,
         }

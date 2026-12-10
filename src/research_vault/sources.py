@@ -27,6 +27,25 @@ def ocr_diagnostics(settings: dict) -> dict:
     return result
 
 
+def ocr_languages(settings: dict) -> list[str]:
+    """Recognition languages the configured Tesseract reports; reads no source material."""
+    executable = ocr_diagnostics({**settings, "enabled": True})["resolved_executable"]
+    if not executable:
+        raise VaultError(f"Tesseract was not found: {settings['executable']}")
+    result = run_process([executable, "--list-langs"], capture_output=True, timeout=30)
+    output = (result.stdout + result.stderr).decode("utf-8", errors="replace")
+    if result.returncode:
+        raise VaultError(f"Tesseract exited {result.returncode}: {output.strip()[:500]}")
+    # The first line names the data folder; "osd" detects orientation, not text.
+    return sorted(
+        {
+            line.strip()
+            for line in output.splitlines()[1:]
+            if re.fullmatch(r"[A-Za-z0-9_]+", line.strip()) and line.strip() != "osd"
+        }
+    )
+
+
 def ocr_page(page, settings: dict) -> str:
     """Render only a deficient page; stream PNG bytes to local Tesseract, without a shell."""
     import pymupdf

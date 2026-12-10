@@ -40,7 +40,7 @@ from .notes import (
 from .operations import OperationStore
 from .paths import environment
 from .processing import Processor, size, terms
-from .recipes import content_recipe, reasoning_recipe, stage_recipe
+from .recipes import content_recipe, document_recipe, reasoning_recipe, stage_recipe
 from .registry import Registry
 from .review_state import candidate_groups, concept_catalog, migrate_matching_dependencies
 from .review_workflow import readiness, select_reviews
@@ -408,6 +408,17 @@ class Pipeline:
         paper_recipes = {
             role: content_recipe(self.config, role) for role in ("literature", "overview")
         }
+
+        def paper_recipe(key):
+            # OCR settings matter only to papers whose recorded pages needed OCR.
+            pages = [
+                page
+                for entry in state["papers"].get(key, {}).get("attachment_processing", {}).values()
+                if isinstance(entry, dict)
+                for page in entry.get("page_processing") or []
+            ]
+            return document_recipe(self.config, paper_recipes[paper_roles[key]], pages)
+
         notes = deepcopy(self._baseline_notes)
         self._run_initial_notes = dict(notes)
         self._run_initial_proposals = set(state["proposals"])
@@ -530,7 +541,7 @@ class Pipeline:
         def select_paper(key, item):
             old = state["papers"].get(key, {})
             role = paper_roles[key]
-            recipe = paper_recipes[role]
+            recipe = paper_recipe(key)
             attempt = digest([source_signature(item), recipe, stage_recipe(self.config, role)])
             previous_source = old.get("source_signature")
             changed = (
@@ -611,7 +622,8 @@ class Pipeline:
                 unchanged = (
                     not full
                     and old.get("metadata") == work
-                    and old.get("recipe") == manuscript_recipe
+                    and old.get("recipe")
+                    == document_recipe(self.config, manuscript_recipe, old.get("page_processing"))
                     and not (
                         retry
                         and (
@@ -855,11 +867,11 @@ class Pipeline:
                 else 1,
                 attempt_fingerprint=attempt,
                 source_signature=source_signature(snapshot[key]),
-                summary_recipe=paper_recipes[paper_roles[key]],
+                summary_recipe=paper_recipe(key),
                 agent_recipe=stage_recipe(self.config, paper_roles[key]),
                 processing_role=paper_roles[key],
                 metadata=snapshot[key]["metadata"],
-                fingerprint=digest([snapshot[key]["fingerprint"], paper_recipes[paper_roles[key]]]),
+                fingerprint=digest([snapshot[key]["fingerprint"], paper_recipe(key)]),
             )
             if startup and key in skipped:
                 record = state["papers"][key]
@@ -1025,6 +1037,7 @@ class Pipeline:
                     skipped[key] = error
                     old.update(status="skipped", error=error, retryable=False)
                 warnings.append(f"Paper {key}: {error}; existing note retained.")
+                old["summary_recipe"] = paper_recipe(key)
                 processor.tasks.update(
                     task, "failed" if old.get("retryable") else "completed", reason=error
                 )
@@ -1042,7 +1055,7 @@ class Pipeline:
                     "category": "papers",
                     "key": key,
                     "library": self.config.zotero.get("library", "users/0"),
-                    "fingerprint": digest([item["fingerprint"], paper_recipes[role]]),
+                    "fingerprint": digest([item["fingerprint"], paper_recipe(key)]),
                     "analysis": SUMMARY_ONLY if role == "overview" else None,
                     "pages": pages,
                     "metadata": {
@@ -1085,7 +1098,9 @@ class Pipeline:
                     f"Paper {key} partially processed; outstanding attachments: {', '.join(partial[key])}"
                 )
             old.update(
-                fingerprint=digest([item["fingerprint"], paper_recipes[role]]),
+                # Page coverage was just recorded: the recipe now reflects whether OCR matters.
+                summary_recipe=paper_recipe(key),
+                fingerprint=digest([item["fingerprint"], paper_recipe(key)]),
                 note=path,
                 processed=path in notes,
                 status="successful",
@@ -1193,7 +1208,7 @@ class Pipeline:
                 fingerprint=source["fingerprint"],
                 files=source["files"],
                 metadata=source["metadata"],
-                recipe=manuscript_recipe,
+                recipe=document_recipe(self.config, manuscript_recipe, old["page_processing"]),
                 completeness="partial" if issue else "complete",
                 source=str(self.config.authorized(source["metadata"]["source_path"])),
                 note=path,
@@ -1431,6 +1446,7 @@ class Pipeline:
                                 graph_deferred = True
                                 unfinished.add(name)
                                 continue
+
                             def admitted(result, job=job):
                                 if not job.get("existing_targets_only"):
                                     return result

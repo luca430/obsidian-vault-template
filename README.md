@@ -803,7 +803,10 @@ overview needs less care than a detailed summary.
 ### Optional local OCR
 
 To read scanned text, install Tesseract and the required language data in the same
-environment as the pipeline, then configure `config.yaml`:
+environment as the pipeline. Then, in Obsidian, open **Settings → Research Vault →
+Project setup** and use **OCR for scanned pages**: it shows whether Tesseract runs,
+its installed languages and which items had pages without text, and saving checks
+the executable and languages first. Or configure `config.yaml` directly:
 
 ```yaml
 ocr:
@@ -834,7 +837,11 @@ PNG data passes through stdin, avoiding temporary Windows/WSL filename conversio
 Successful page extractions and validated summaries remain cached. Ordinary `sync`
 retries incomplete pages, including blanks, without repeating successful page OCR;
 unchanged summary payloads reuse inference. Changing OCR settings invalidates the
-extraction contract and dependent document summaries. `--full` bypasses these caches.
+extraction cache. Changing `enabled`, `executable`, `language`, `dpi` or
+`timeout_seconds` re-processes only documents whose recorded pages lacked native text
+or were read by OCR; documents with native text on every page keep their summaries.
+Changing `min_text_chars` decides which pages lack text, so it re-processes every
+document. `--full` bypasses these caches.
 Install/fix an unavailable engine and retry ordinary `sync`; no cache deletion is
 needed. Start with a small collection to choose a suitable threshold/resolution.
 
@@ -914,7 +921,7 @@ After setting up Python dependencies:
    path and key. Save the collection before synchronizing. The first save can
    create `config.yaml`. Register personal LaTeX or PDF works here and
    list the source folders containing their files, includes and bibliographies.
-   **Save personal works** and **Save agent settings** are available before Zotero
+   **Save without collection** and **Save agent settings** are available before Zotero
    setup or while Zotero is closed. An initialized vault remains tied to its
    collection and subcollection scope.
 
