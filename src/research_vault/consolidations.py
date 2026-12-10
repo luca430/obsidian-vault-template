@@ -46,8 +46,19 @@ def validate_suggestion(result, members, notes):
     if not required.issubset({e["note"] for e in result["evidence"]}):
         raise VaultError("Consolidation must include evidence from every existing member")
     future = dict(notes)
+    quotable = future
     if canonical:
         future[canonical["path"]] = canonical["title"] + "\n" + canonical["body"]
+        # The merged concept may be quoted as rewritten or as it reads before the merge
+        # (its note or pending variant); the review shows both texts.
+        member = next(m for m in members if m["path"] == canonical["path"])
+        before = [notes.get(canonical["path"], "")] + [
+            v["title"] + "\n" + v["body"] for v in member.get("variants", [])
+        ]
+        quotable = {
+            **future,
+            canonical["path"]: "\n\n".join([future[canonical["path"]], *before]),
+        }
     for link in result["links"]:
         if (
             link["source"] == link["target"]
@@ -56,10 +67,19 @@ def validate_suggestion(result, members, notes):
             or link["target_concept"] is not None
         ):
             raise VaultError("Consolidation links must join distinct, existing or canonical notes")
-        if not {link["source"], link["target"]}.issubset({e["note"] for e in link["evidence"]}):
-            raise VaultError("Consolidation relationships require evidence from both endpoints")
-        if validate_note_evidence(link["evidence"], future):
-            raise VaultError("Consolidation link evidence does not match the resulting notes")
+        named = link["source"] + " -> " + link["target"]
+        missing = {link["source"], link["target"]} - {e["note"] for e in link["evidence"]}
+        if missing:
+            raise VaultError(
+                "Consolidation relationships require evidence from both endpoints; "
+                f"{named} quotes nothing from {', '.join(sorted(missing))}"
+            )
+        unmatched = validate_note_evidence(link["evidence"], quotable)
+        if unmatched:
+            raise VaultError(
+                "Consolidation link evidence does not match the resulting notes; "
+                f"{named} quotes text not found in {unmatched[0]['evidence']['note']}"
+            )
     keys = [(link["source"], link["target"], link["relationship"]) for link in result["links"]]
     if len(keys) != len(set(keys)):
         raise VaultError("Combine evidence for repeated source/target/relationship assertions")

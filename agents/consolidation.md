@@ -28,7 +28,10 @@ definitions using one identical path require merge or manual revisions giving
 them distinct paths; they cannot be kept separate at the same file path.
 
 Include exact note evidence from every existing member and every proposed source.
-Every proposed relationship needs evidence from both resulting endpoints. Quote
+Every proposed relationship needs evidence from both resulting endpoints: each
+link's evidence must contain at least one quote whose note is its source and one
+whose note is its target. For a merge, quote the canonical target exactly from
+the canonical body you return, or from that member's supplied text. Quote
 scientific prose without link syntax. Respect source coverage and epistemic class:
 external findings, manuscript claims and personal hypotheses remain distinct.
 Missing context is not evidence that concepts are equivalent or unrelated.

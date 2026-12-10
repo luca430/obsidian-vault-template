@@ -183,3 +183,76 @@ def test_consolidation_evidence_accepts_math_delimiters():
     members = [{"path": note, "existing": True} for note in notes]
 
     validate_suggestion(result, members, notes)
+
+
+def merge_with_link(quote):
+    target, other, source = "Concepts/first.md", "Concepts/second.md", "My Work/draft.md"
+    notes = {
+        target: "First\nA loop measured with delay.",
+        other: "Second\nA loop limited to condition B.",
+        source: "The draft applies the delayed loop.",
+    }
+    members = [
+        {
+            "path": target,
+            "existing": True,
+            "aliases": [],
+            "variants": [{"title": "First", "body": "A loop measured with delay."}],
+        },
+        {
+            "path": other,
+            "existing": True,
+            "aliases": [],
+            "variants": [{"title": "Second", "body": "A loop limited to condition B."}],
+        },
+    ]
+    result = {
+        "operation": "merge",
+        "canonical": {
+            "path": target,
+            "title": "First",
+            "body": "A delayed loop; condition B stays explicit.",
+            "aliases": ["Second"],
+        },
+        "explanation": "Requested merge.",
+        "distinctions": "Condition B remains explicit.",
+        "evidence": [
+            {"note": target, "quote": "A loop measured with delay."},
+            {"note": other, "quote": "A loop limited to condition B."},
+        ],
+        "links": [
+            {
+                "source": source,
+                "target": target,
+                "relationship": "application",
+                "justification": "The draft applies it.",
+                "evidence": [
+                    {"note": source, "quote": "The draft applies the delayed loop."},
+                    {"note": target, "quote": quote},
+                ],
+                "target_concept": None,
+            }
+        ],
+    }
+    return result, members, notes
+
+
+@pytest.mark.parametrize(
+    "quote",
+    [
+        "A delayed loop; condition B stays explicit.",  # The rewritten definition.
+        "A loop measured with delay.",  # The definition before the merge.
+    ],
+)
+def test_merged_link_may_quote_the_target_before_or_after_the_merge(quote):
+    validate_suggestion(*merge_with_link(quote))
+
+
+def test_merged_link_quotes_are_still_checked_and_failures_name_the_link():
+    result, members, notes = merge_with_link("A loop limited to condition B.")
+    # The other member's text is not the canonical note's text.
+    with pytest.raises(VaultError, match="draft.md -> Concepts/first.md quotes text not found"):
+        validate_suggestion(result, members, notes)
+    result["links"][0]["evidence"].pop()
+    with pytest.raises(VaultError, match="quotes nothing from Concepts/first.md"):
+        validate_suggestion(result, members, notes)

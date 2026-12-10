@@ -1361,7 +1361,9 @@ search. Context exceeding the configured budget is refused, not silently truncat
 The suggestion can propose **merge**, **keep-separate**, or **relate**. Inspect the
 original definitions, proposed definition, assumptions, distinctions, evidence,
 aliases, affected notes and proposed typed relationships in its review file.
-Relations require existing endpoints and evidence from both. Differing definitions
+Relations require existing endpoints and evidence from both. In a merge, a
+relationship's quote from the merged concept may come from its new definition or
+from its text before the merge; both appear in the review. Differing definitions
 using one identical path require a merge or revisions giving them distinct paths.
 For the latter, use each original link review's `revision` field and Sync.
 Consolidation output is immutable; to change a suggestion, request a replacement
