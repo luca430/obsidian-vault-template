@@ -127,6 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     settings.add_argument(
         "--library", help="List Zotero collections for this library in project settings"
     )
+    settings.add_argument(
+        "--literature",
+        action="store_true",
+        help="List the configured collection's items in project settings, without collections",
+    )
     commands.add_parser("status")
     commands.add_parser("doctor")
     init = commands.add_parser(
@@ -196,7 +201,8 @@ def main(argv: list[str] | None = None) -> int:
                 result = inspect_project(
                     Config.load(root, allow_unconfigured=True),
                     args.library,
-                    list_collections=not args.no_collections,
+                    list_collections=not (args.no_collections or args.literature),
+                    list_literature=args.literature,
                 )
             else:
                 if not args.request_id or not re.fullmatch(r"[a-f0-9]{32}", args.request_id):

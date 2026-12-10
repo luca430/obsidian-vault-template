@@ -829,6 +829,9 @@ test('opening project setup, agent settings and status does not require config.y
   const check = async (file: string) => { assert.ok(!file.endsWith('config.yaml')); };
   const setup = await prepare('/vault', native, 'linux', 'projectSettings', neverSpawn, check, { localSetup: true });
   assert.deepEqual(setup.args.slice(-3), ['settings', 'project', '--no-collections']);
+  const literature = await prepare('/vault', native, 'linux', 'projectSettings', neverSpawn, check, { literature: true });
+  assert.deepEqual(literature.args.slice(-3), ['settings', 'project', '--literature']);
+  await assert.rejects(prepare('/vault', native, 'linux', 'status', neverSpawn, check, { literature: true }), /Invalid literature request/);
   await prepare('/vault', native, 'linux', 'agentSettings', neverSpawn, check);
   await prepare('/vault', native, 'linux', 'status', neverSpawn, check);
 });
@@ -932,6 +935,72 @@ test('project setup chooses summary-only literature without rewriting unchanged 
   await save();
   assert.equal(saved, undefined);
   assert.match(Notice.messages.at(-1)!, /not-a-key is not a Zotero item key/);
+});
+
+test('project setup lists the Zotero collection once read and keeps choices outside it', async () => {
+  const plugin = new Plugin();
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: 'COLLECT1', include_subcollections: false },
+    source_roots: [], works: [], summary_only: ['GONE0001', 'LATER001'], summary_only_tag: 'research-vault:summary-only',
+    literature: [{ key: 'GONE0001', title: 'Synced Earlier', byline: '', tagged: false, processed_as: 'full' }],
+  };
+  let release!: (value: Record<string, unknown>) => void;
+  const loaded = new Promise<Record<string, unknown>>(resolve => { release = resolve; });
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => report, async () => report, () => loaded);
+  modal.open();
+  const root = modal.contentEl;
+  assert.ok(tree(root).some(node => node.text === 'Reading the items of the Zotero collection…'));
+  release({ literature_source: 'zotero', literature_error: null, literature: [
+    { key: 'LATER001', title: 'Not Synced Yet', byline: 'Writer, 2021', tagged: false, processed_as: null },
+  ] });
+  await loaded; await new Promise(resolve => setImmediate(resolve));
+  assert.equal(field(root, 'Not Synced Yet').checked, true);
+  assert.ok(!tree(root).some(node => node.text === 'Synced Earlier'));
+  assert.equal(field(root, 'Other parent item keys').value, 'GONE0001');
+  assert.ok(tree(root).some(node => node.text === 'Writer, 2021 · LATER001 · not processed yet'));
+
+  const offline = new ProjectSettingsModal(plugin.app, report, async () => report, async () => report,
+    async () => ({ literature_source: 'sync', literature_error: 'Zotero unavailable', literature: report.literature }));
+  offline.open(); await new Promise(resolve => setImmediate(resolve));
+  assert.ok(tree(offline.contentEl).some(node => node.text === 'Could not read the Zotero collection (Zotero unavailable). Showing the literature of the last sync.'));
+  assert.equal(field(offline.contentEl, 'Synced Earlier').checked, true);
+});
+
+test('switching analyzed papers to summary-only saves only after confirmation', async () => {
+  const plugin = new Plugin();
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: 'REPLACE_ME', include_subcollections: false },
+    source_roots: [], works: [], summary_only: [],
+    literature: [{ key: 'PAPER001', title: 'Analyzed Paper', byline: '', tagged: false, processed_as: 'full' }],
+  };
+  const requests: Record<string, unknown>[] = [];
+  const impact = { key: 'PAPER001', title: 'Analyzed Paper', note: 'Literature/p.md', incoming: ['My Notes/idea.md'], approved_links: 2, pending_links: 1, concepts: ['Entropy'] };
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => report, async request => {
+    requests.push(request);
+    return request.confirm_summary_only ? { ...report, plan_token: 'b'.repeat(64) } : { saved: false, confirm_summary_only: [impact] };
+  });
+  modal.open();
+  const root = modal.contentEl;
+  const paper = field(root, 'Analyzed Paper'); paper.checked = true; paper.events.get('change')!();
+  const save = () => tree(root).find(node => node.text === 'Save personal works')!.events.get('click')!() as unknown as Promise<void>;
+  const confirmation = async (label: string) => {
+    Modal.opened = []; Notice.messages = [];
+    const pending = save(); await new Promise(resolve => setImmediate(resolve));
+    const dialog = Modal.opened.at(-1)!.contentEl;
+    assert.ok(tree(dialog).some(node => node.text === 'Switch 1 analyzed paper to summary-only?'));
+    for (const fact of ['1 note links to it: My Notes/idea.md', '2 approved relationships in its note.', '1 link review awaiting your decision.', 'Concepts found only in this paper: Entropy.']) {
+      assert.ok(tree(dialog).some(node => node.text === fact), fact);
+    }
+    tree(dialog).find(node => node.text === label)!.events.get('click')!();
+    await pending;
+  };
+  await confirmation('Cancel');
+  assert.deepEqual(requests.map(request => request.confirm_summary_only), [undefined]);
+  assert.deepEqual(Notice.messages, ['Nothing was saved.']);
+  await confirmation('Switch to summary-only');
+  assert.deepEqual(requests.slice(1).map(request => [request.summary_only, request.confirm_summary_only]),
+    [[['PAPER001'], undefined], [['PAPER001'], ['PAPER001']]]);
+  assert.deepEqual(Notice.messages, ['Personal works saved.']);
 });
 
 test('editing consolidation retains linking inheritance without sharing mutable retry settings', async () => {

@@ -753,9 +753,16 @@ graph. Connect it to your work yourself, by linking to its note from your own no
 Select it by its Zotero **parent item** (not attachment) in any of these ways:
 
 - in Obsidian, open **Settings → Research Vault → Project setup**, then switch the
-  item on under **Summary-only literature** and save. The list shows the
-  literature of the last sync, with a filter; enter keys of items not synchronized
-  yet under **Other parent item keys**. This edits the configuration below;
+  item on under **Summary-only literature** and save. The list shows the items of
+  the Zotero collection as read when the window opens (the literature of the last
+  sync when Zotero cannot be reached), with a filter; **Other parent item keys**
+  takes keys not listed. Switching a paper that was already analyzed in full asks
+  for confirmation first and lists, per paper, the notes linking to it, the
+  approved relationships in its note, link reviews awaiting a decision and the
+  concepts found only in it. No link is deleted: the paper leaves the concept
+  graph, so it gets no new link proposals and its existing links are no longer
+  re-checked, and its detailed summary is replaced by the overview. This edits the
+  configuration below;
 - add the tag `research-vault:summary-only` to the parent item in Zotero
   (case-insensitive; the pipeline never writes it). Tagged items are shown switched
   on and locked in the plugin; remove the tag in Zotero to change them; or

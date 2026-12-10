@@ -32,11 +32,13 @@ export class ProjectSettingsModal extends Modal {
   private otherKeys = '';
   private literature: RecordValue[];
   private filter = '';
+  private literatureStatus = '';
 
   constructor(
     app: App, private report: RecordValue,
     private browse: (library: string) => Promise<RecordValue | undefined>,
     private save: (request: RecordValue) => Promise<RecordValue | undefined>,
+    private loadLiterature?: () => Promise<RecordValue | undefined>,
   ) {
     super(app);
     this.zotero = isRecord(report.zotero) ? { ...report.zotero } : {};
@@ -54,7 +56,32 @@ export class ProjectSettingsModal extends Modal {
     }
   }
 
-  onOpen(): void { this.render(); }
+  onOpen(): void {
+    this.render();
+    // Opening never waits for Zotero; the collection's items replace the synced list once read.
+    if (this.loadLiterature && this.originalSummary && zoteroKey.test(text(this.zotero.collection_key))) {
+      const load = this.loadLiterature;
+      this.literatureStatus = 'Reading the items of the Zotero collection…';
+      void this.run(async () => {
+        const report = await load();
+        this.literatureStatus = '';
+        if (report) this.useLiterature(report);
+      });
+    }
+  }
+
+  /** Shows a newly read list; choices for items outside it move to the key list, so none is lost. */
+  private useLiterature(report: RecordValue): void {
+    if (!Array.isArray(report.literature)) return;
+    this.literature = report.literature.filter(isRecord);
+    const known = new Set(this.literature.map(row => text(row.key)));
+    const other = this.otherKeys.split(/[\s,]+/).filter(Boolean);
+    for (const key of [...this.selected]) if (!known.has(key)) { this.selected.delete(key); other.push(key); }
+    for (const key of other) if (known.has(key)) this.selected.add(key);
+    this.otherKeys = [...new Set(other.filter(key => !known.has(key)))].join('\n');
+    this.literatureStatus = report.literature_source === 'sync' && typeof report.literature_error === 'string'
+      ? `Could not read the Zotero collection (${redact(report.literature_error)}). Showing the literature of the last sync.` : '';
+  }
   onClose(): void { this.closed = true; this.contentEl.empty(); }
 
   private render(): void { keepScroll(this.contentEl, () => this.build()); }
@@ -129,6 +156,7 @@ export class ProjectSettingsModal extends Modal {
     el.createEl('p', { text: 'For books and long reviews: a selected item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. Either save button below keeps these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes.' });
     const tag = text(this.report.summary_only_tag);
     if (tag) el.createEl('p', { text: `Items tagged ${tag} in Zotero are always summary-only. Remove the tag in Zotero to analyze one in full.` });
+    if (this.literatureStatus) el.createEl('p', { text: this.literatureStatus });
     if (this.literature.length) {
       new Setting(el).setName('Filter').setDesc('Search by title, author, year or key.')
         .addText(input => input.setPlaceholder('Filter literature').setValue(this.filter).onChange(value => {
@@ -137,7 +165,7 @@ export class ProjectSettingsModal extends Modal {
       const list = el.createDiv();
       this.buildLiterature(list);
     } else {
-      el.createEl('p', { text: 'No literature has been synchronized yet. Run a sync to choose from your collection, or enter parent item keys below.' });
+      el.createEl('p', { text: 'No literature to choose from yet. Choose a Zotero collection and reopen this window, or enter parent item keys below.' });
     }
     new Setting(el).setName('Other parent item keys').setDesc('One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.')
       .addTextArea(input => input.setValue(this.otherKeys).setDisabled(this.busy).onChange(value => { this.otherKeys = value; }));
@@ -184,14 +212,24 @@ export class ProjectSettingsModal extends Modal {
     }
     await this.run(async () => {
       const summaryOnly = this.summaryOnly();
-      const result = await this.save({
+      const request: RecordValue = {
         plan_token: this.report.plan_token,
         ...(includeCollection ? { zotero: this.zotero } : {}),
         source_roots: this.roots.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
         works: this.works,
         ...(summaryOnly ? { summary_only: summaryOnly } : {}),
-      });
-      if (!result) return;
+      };
+      let result = await this.save(request);
+      // Python writes nothing until analyzed papers switching to summary-only are confirmed.
+      if (result && Array.isArray(result.confirm_summary_only)) {
+        const papers = result.confirm_summary_only.filter(isRecord);
+        if (!await new SummaryOnlyConfirmModal(this.app, papers).ask()) {
+          new Notice('Nothing was saved.');
+          return;
+        }
+        result = await this.save({ ...request, confirm_summary_only: papers.map(paper => text(paper.key)) });
+      }
+      if (!result || result.saved === false) return;
       this.report = { ...this.report, ...result };
       this.savedWorks = new Set(this.works);
       if (summaryOnly) this.originalSummary = summaryOnly;
@@ -207,4 +245,49 @@ export class ProjectSettingsModal extends Modal {
     catch (error) { new Notice(redact(String(error)).slice(0, 500)); }
     finally { this.busy = false; if (!this.closed) this.render(); }
   }
+}
+
+const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
+
+/** Lists exactly what switching analyzed papers changes, and resolves true only on confirmation. */
+export class SummaryOnlyConfirmModal extends Modal {
+  private answer?: (confirmed: boolean) => void;
+  constructor(app: App, private papers: RecordValue[]) { super(app); }
+
+  ask(): Promise<boolean> {
+    return new Promise(resolve => { this.answer = resolve; this.open(); });
+  }
+
+  onOpen(): void {
+    const el = this.contentEl;
+    el.createEl('h2', { text: `Switch ${plural(this.papers.length, 'analyzed paper', 'analyzed papers')} to summary-only?` });
+    el.createEl('p', { text: 'These papers were already analyzed in full. At the next sync, each one:' });
+    const effects = el.createEl('ul');
+    for (const effect of [
+      'gets a short overview of its opening pages in place of its detailed summary;',
+      'leaves the concept graph: it gets no new link proposals, and its existing links are no longer re-checked;',
+      'stops contributing concepts to the index used to match new literature. Concept notes already in the vault stay.',
+    ]) effects.createEl('li', { text: effect });
+    el.createEl('p', { text: 'No link is deleted. Links from your notes, approved relationships in its note and reviews awaiting your decision stay as they are. Switching back later analyzes the paper in full again.' });
+    for (const paper of this.papers) {
+      el.createEl('h3', { text: `${text(paper.title)} (${text(paper.key)})` });
+      const incoming = Array.isArray(paper.incoming) ? paper.incoming.map(text) : [];
+      const concepts = Array.isArray(paper.concepts) ? paper.concepts.map(text).filter(Boolean) : [];
+      const names = (items: string[]) => items.slice(0, 5).join(', ') + (items.length > 5 ? `, and ${items.length - 5} more` : '');
+      const facts = el.createEl('ul');
+      facts.createEl('li', { text: incoming.length ? `${plural(incoming.length, 'note links', 'notes link')} to it: ${names(incoming)}` : 'No other note links to it.' });
+      facts.createEl('li', { text: `${plural(Number(paper.approved_links) || 0, 'approved relationship', 'approved relationships')} in its note.` });
+      facts.createEl('li', { text: `${plural(Number(paper.pending_links) || 0, 'link review', 'link reviews')} awaiting your decision.` });
+      facts.createEl('li', { text: concepts.length ? `Concepts found only in this paper: ${names(concepts)}.` : 'No concept was found only in this paper.' });
+    }
+    new Setting(el)
+      .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
+      .addButton(button => button.setButtonText('Switch to summary-only').setWarning().onClick(() => {
+        this.finish(true); this.close();
+      }));
+  }
+
+  onClose(): void { this.contentEl.empty(); this.finish(false); }
+
+  private finish(confirmed: boolean): void { this.answer?.(confirmed); this.answer = undefined; }
 }

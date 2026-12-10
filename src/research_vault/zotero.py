@@ -137,9 +137,8 @@ class Zotero:
         self.attachment_diagnostics.append(diagnostic)
         return path
 
-    def snapshot(self) -> dict[str, dict]:
-        self.version = None
-        self.attachment_diagnostics = []
+    def members(self) -> tuple[dict[str, dict], dict[str, str]]:
+        """Parent items of the configured collection, and a digest of each collection listing."""
         collection = self.config.zotero["collection_key"]
         meta, _ = self.request(f"collections/{collection}")
         if not isinstance(meta, dict) or meta.get("key") != collection:
@@ -168,6 +167,12 @@ class Zotero:
                 if item["data"].get("itemType") in {"attachment", "note", "annotation"}:
                     continue
                 members[item["key"]] = item
+        return members, memberships
+
+    def snapshot(self) -> dict[str, dict]:
+        self.version = None
+        self.attachment_diagnostics = []
+        members, memberships = self.members()
         result = {}
         for key, item in sorted(members.items()):
             children = self.listing(f"items/{key}/children")
@@ -222,7 +227,7 @@ class Zotero:
                 "fingerprint": digest([item, attachments, annotations]),
             }
         # Double-check membership, even on servers omitting version headers.
-        for key in sorted(keys):
+        for key in sorted(memberships):
             if digest(self.listing(f"collections/{key}/items")) != memberships[key]:
                 raise VaultError("Collection membership changed during snapshot")
         return result

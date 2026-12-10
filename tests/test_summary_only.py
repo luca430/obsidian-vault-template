@@ -13,6 +13,7 @@ from research_vault.pipeline import Pipeline
 from research_vault.project_settings import inspect_project, save_project
 from research_vault.scientific import graph_signature, summary_only
 from research_vault.storage import VaultError, frontmatter
+from research_vault.zotero import Zotero
 
 BOOK = "Literature/Synthetic item — BOOK0001.md"
 PAPER = "Literature/Synthetic item — PAPER001.md"
@@ -195,14 +196,14 @@ def test_overview_agent_inherits_literature_settings(vault):
     assert config.runtime("overview")[0] == "codex"
 
 
-def test_project_settings_list_and_save_summary_only_choices(book_vault):
-    root, _, _, _, pipeline = book_vault
+def test_project_settings_list_and_save_summary_only_choices(book_vault, monkeypatch):
+    root, _, z, _, pipeline = book_vault
     pipeline.sync()
     path = root / "config.yaml"
     path.write_text(path.read_text() + "# Local comment\n")
     report = inspect_project(Config.load(root), list_collections=False)
     rows = {row["key"]: row for row in report["literature"]}
-    assert report["summary_only"] == []
+    assert report["summary_only"] == [] and report["literature_source"] == "sync"
     assert rows["BOOK0001"]["tagged"] and rows["BOOK0001"]["processed_as"] == "summary_only"
     assert not rows["PAPER001"]["tagged"] and rows["PAPER001"]["processed_as"] == "full"
     assert rows["PAPER001"]["title"] == "Synthetic item"
@@ -212,10 +213,11 @@ def test_project_settings_list_and_save_summary_only_choices(book_vault):
     save_project(Config.load(root), request)
     assert path.read_bytes() == before
 
-    request["summary_only"] = ["PAPER001", "LATER001", "PAPER001"]
+    # Items not processed yet need no confirmation.
+    request["summary_only"] = ["LATER001", "LATER001"]
     report = save_project(Config.load(root), request)
-    assert Config.load(root).data["literature"] == {"summary_only": ["PAPER001", "LATER001"]}
-    assert report["summary_only"] == ["PAPER001", "LATER001"]
+    assert Config.load(root).data["literature"] == {"summary_only": ["LATER001"]}
+    assert report["summary_only"] == ["LATER001"]
     assert "# Local comment" in path.read_text()
 
     before = path.read_bytes()
@@ -223,3 +225,73 @@ def test_project_settings_list_and_save_summary_only_choices(book_vault):
     with pytest.raises(VaultError, match="parent item keys"):
         save_project(Config.load(root), request)
     assert path.read_bytes() == before
+
+
+def test_switching_an_analyzed_paper_needs_confirmation_and_reports_its_links(book_vault):
+    root, _, _, _, pipeline = book_vault
+    pipeline.sync()
+    personal = root / "My Notes/idea.md"
+    personal.parent.mkdir(exist_ok=True)
+    personal.write_text("My idea builds on [[Synthetic item — PAPER001]].\n")
+    note = root / PAPER
+    note.write_text(
+        note.read_text().replace(
+            "<!-- links:end -->", "- supports [[Synthetic item — BOOK0001]]\n<!-- links:end -->"
+        )
+    )
+    path = root / "config.yaml"
+    before = path.read_bytes()
+    report = inspect_project(Config.load(root), list_collections=False)
+    request = {k: report[k] for k in ("plan_token", "source_roots", "works")}
+    request["summary_only"] = ["PAPER001"]
+
+    result = save_project(Config.load(root), request)
+    assert result["saved"] is False and path.read_bytes() == before
+    [paper] = result["confirm_summary_only"]
+    assert paper["key"] == "PAPER001" and paper["note"] == PAPER
+    assert paper["incoming"] == ["My Notes/idea.md"]
+    assert paper["approved_links"] == 1 and paper["pending_links"] == 0
+    assert isinstance(paper["concepts"], list)
+
+    save_project(Config.load(root), {**request, "confirm_summary_only": ["PAPER001"]})
+    assert Config.load(root).data["literature"] == {"summary_only": ["PAPER001"]}
+    # Already chosen: saving again asks nothing.
+    report = inspect_project(Config.load(root), list_collections=False)
+    request = {k: report[k] for k in ("plan_token", "source_roots", "works", "summary_only")}
+    assert "saved" not in save_project(Config.load(root), request)
+
+
+def test_project_settings_list_the_zotero_collection_and_fall_back_to_the_last_sync(
+    book_vault, monkeypatch
+):
+    root, _, z, _, pipeline = book_vault
+    pipeline.sync()
+    state = pipeline.state()
+    # Records from before summary-only processing existed have no processing role.
+    del state["papers"]["PAPER001"]["processing_role"]
+    pipeline.save(state)
+    z.paper("NEWITEM1", [], creators=[{"lastName": "Writer"}, {"name": "Group"}], date="2021-03")
+    members = {key: item["metadata"] for key, item in z.items.items()}
+    monkeypatch.setattr(Zotero, "members", lambda self: (members, {}))
+
+    report = inspect_project(Config.load(root), list_collections=False, list_literature=True)
+    rows = {row["key"]: row for row in report["literature"]}
+    assert report["literature_source"] == "zotero" and report["literature_error"] is None
+    assert rows["NEWITEM1"] == {
+        "key": "NEWITEM1",
+        "title": "Synthetic item",
+        "byline": "Writer et al., 2021",
+        "tagged": False,
+        "processed_as": None,
+    }
+    assert rows["PAPER001"]["processed_as"] == "full"
+
+    def offline(self):
+        raise VaultError("Zotero unavailable")
+
+    monkeypatch.setattr(Zotero, "members", offline)
+    report = inspect_project(Config.load(root), list_collections=False, list_literature=True)
+    assert (
+        report["literature_source"] == "sync" and report["literature_error"] == "Zotero unavailable"
+    )
+    assert {row["key"] for row in report["literature"]} == {"BOOK0001", "PAPER001"}

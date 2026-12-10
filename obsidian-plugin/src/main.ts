@@ -547,7 +547,8 @@ export default class ResearchVaultPlugin extends Plugin {
     if (!report || this.runner.snapshot.status !== 'completed' || this.runner.disposed) return;
     new ProjectSettingsModal(this.app, report,
       library => this.execute('projectSettings', true, { library }),
-      request => this.saveConfiguration('saveProjectSettings', request)).open();
+      request => this.saveConfiguration('saveProjectSettings', request),
+      () => this.execute('projectSettings', true, { literature: true })).open();
   }
   /** Pass a JSON request to Python through a one-time file in .pipeline, never on the command line. */
   private async withRequest(prefix: string, request: RecordValue, run: (id: string) => Promise<RecordValue | undefined>): Promise<RecordValue | undefined> {

@@ -5,11 +5,12 @@ from copy import deepcopy
 
 import yaml
 
-from .config import SUMMARY_ONLY_TAG, Config, load_yaml, tagged_summary_only
+from .config import KEY, SUMMARY_ONLY_TAG, Config, load_yaml, tagged_summary_only
+from .notes import impact, read_notes, references
 from .paths import accessible, local_path
 from .pipeline import STATE, Pipeline, initial_state
 from .settings_yaml import replace_yaml_field
-from .storage import VaultError, commit, digest, inside, read_json
+from .storage import VaultError, commit, digest, frontmatter, inside, read_json
 from .zotero import Zotero
 
 
@@ -48,16 +49,36 @@ def _byline(data):
     return ", ".join(part for part in (first, year and year.group()) if part)
 
 
-def _literature(root):
-    """Synchronized Zotero parents, for choosing summary-only items without contacting Zotero.
+def _processed_as(record):
+    if not isinstance(record, dict) or not record.get("processed"):
+        return None
+    return "summary_only" if record.get("processing_role") == "overview" else "full"
 
-    Titles and creators come from the last snapshot and are shown as plain text only.
+
+def _literature(config, live):
+    """Parent items to choose summary-only literature from, with how each was last processed.
+
+    Live: the configured Zotero collection as it is now. Otherwise, or when Zotero cannot be
+    reached, the literature of the last sync. Titles and creators are shown as plain text only.
     """
+    papers = _state(config.root).get("papers", {})
+    members, error = None, None
+    if live and KEY.fullmatch(str(config.zotero.get("collection_key", ""))):
+        try:
+            members, _ = Zotero(config).members()
+        except (VaultError, OSError, ValueError) as exc:
+            error = str(exc)
+    if members is None:
+        members = {
+            key: record.get("metadata")
+            for key, record in papers.items()
+            if isinstance(record, dict) and record.get("disposition") != "absent"
+        }
+        source = "sync"
+    else:
+        source = "zotero"
     rows = []
-    for key, record in _state(root).get("papers", {}).items():
-        if not isinstance(record, dict) or record.get("disposition") == "absent":
-            continue
-        metadata = record.get("metadata")
+    for key, metadata in members.items():
         data = metadata.get("data") if isinstance(metadata, dict) else None
         data = data if isinstance(data, dict) else {}
         rows.append(
@@ -66,12 +87,65 @@ def _literature(root):
                 "title": str(data.get("title") or "").strip() or key,
                 "byline": _byline(data),
                 "tagged": tagged_summary_only(metadata),
-                "processed_as": {"overview": "summary_only", "literature": "full"}.get(
-                    record.get("processing_role")
+                "processed_as": _processed_as(papers.get(key)),
+            }
+        )
+    rows.sort(key=lambda row: (row["title"].casefold(), row["key"]))
+    return rows, source, error
+
+
+def _undecided_links(root, state, note):
+    """Link and consolidation reviews involving note that still await a decision."""
+    count = 0
+    for record in state.get("proposals", {}).values():
+        if record.get("applied") or record.get("superseded_by") or record.get("resolution"):
+            continue
+        payload = record.get("payload") or {}
+        links = [payload] if record.get("kind") == "link" else payload.get("links") or []
+        if not any(note in (link.get("source"), link.get("target")) for link in links):
+            continue
+        try:
+            status = frontmatter(inside(root, record["path"]).read_text(encoding="utf-8"))[0]
+        except (VaultError, OSError, KeyError):
+            status = {}
+        count += status.get("status", "pending") == "pending"
+    return count
+
+
+def summary_only_impact(config, state, keys):
+    """What switching analyzed papers to summary-only changes; links themselves are kept."""
+    notes = read_notes(config.root)
+    concepts = (state.get("concept_registry") or {}).get("concepts", {})
+    rows = []
+    for key in keys:
+        record = state["papers"][key]
+        note = record.get("note")
+        text = notes.get(note, "")
+        start, end = text.find("<!-- links:start -->"), text.find("<!-- links:end -->")
+        section = text[start:end] if 0 <= start < end else ""
+        data = (record.get("metadata") or {}).get("data") or {}
+        rows.append(
+            {
+                "key": key,
+                "title": str(data.get("title") or "").strip() or key,
+                "note": note,
+                "incoming": [
+                    name
+                    for name in (impact(note, notes)["incoming"] if note in notes else [])
+                    if name != note
+                ],
+                "approved_links": sum(
+                    ref.target is not None for ref in references(section, note, notes)
+                ),
+                "pending_links": _undecided_links(config.root, state, note),
+                "concepts": sorted(
+                    str(concept.get("title", ""))
+                    for concept in concepts.values()
+                    if isinstance(concept, dict) and set(concept.get("sources", {})) == {note}
                 ),
             }
         )
-    return sorted(rows, key=lambda row: (row["title"].casefold(), row["key"]))
+    return rows
 
 
 def _collections(config):
@@ -107,7 +181,7 @@ def _registered_works(root):
     return works
 
 
-def inspect_project(config, library=None, *, list_collections=True):
+def inspect_project(config, library=None, *, list_collections=True, list_literature=False):
     token = _token(config.root)
     config = Config.load(config.root, allow_unconfigured=True)
     identity = _saved_identity(config.root)
@@ -129,6 +203,7 @@ def inspect_project(config, library=None, *, list_collections=True):
             error = str(exc)
     # Existing paths can be repaired together with their source roots in the editor.
     works = _registered_works(config.root)
+    literature, literature_source, literature_error = _literature(config, list_literature)
     if token != _token(config.root):
         raise VaultError("Configuration changed while loading project settings. Try again.")
     return {
@@ -147,13 +222,18 @@ def inspect_project(config, library=None, *, list_collections=True):
         "works": works,
         "summary_only": config.data.get("literature", {}).get("summary_only", []),
         "summary_only_tag": SUMMARY_ONLY_TAG,
-        "literature": _literature(config.root),
+        "literature": literature,
+        "literature_source": literature_source,
+        "literature_error": literature_error,
     }
 
 
 def save_project(config, request):
     required = {"plan_token", "source_roots", "works"}
-    if not isinstance(request, dict) or set(request) - {"zotero", "summary_only"} != required:
+    if (
+        not isinstance(request, dict)
+        or set(request) - {"zotero", "summary_only", "confirm_summary_only"} != required
+    ):
         raise VaultError("Invalid project settings request")
     if request["plan_token"] != _token(config.root):
         raise VaultError("Configuration changed. Reload project settings before saving.")
@@ -215,6 +295,22 @@ def save_project(config, request):
         bib = work.get("bibliography_path")
         if bib and bib != previous.get("bibliography_path"):
             accessible(proposed.authorized(bib), bib)
+    # Papers already analyzed in full lose their detailed summary and leave the concept
+    # graph; the user must confirm exactly those papers before anything is written.
+    previous = set(config.data.get("literature", {}).get("summary_only", []))
+    switched = [
+        key
+        for key in data.get("literature", {}).get("summary_only", [])
+        if key not in previous and _processed_as(state["papers"].get(key)) == "full"
+    ]
+    confirmed = request.get("confirm_summary_only", [])
+    if not isinstance(confirmed, list):
+        raise VaultError("Invalid summary-only confirmation")
+    if set(switched) - set(confirmed):
+        return {
+            "saved": False,
+            "confirm_summary_only": summary_only_impact(config, state, switched),
+        }
     config_text = _text(config.root, "config.yaml")
     works_text = _text(config.root, "works.yaml")
     updated = config_text

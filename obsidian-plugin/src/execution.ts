@@ -28,7 +28,7 @@ export interface SyncOptions {
 export interface ReviewSelection {
   proposalIds?: string[]; planToken?: string; id?: string; memberPaths?: string[];
   merge?: boolean; reviewRequestId?: string; keepCache?: boolean;
-  controlId?: string; settingsRequestId?: string; library?: string; localSetup?: boolean; syncOptions?: SyncOptions;
+  controlId?: string; settingsRequestId?: string; library?: string; localSetup?: boolean; literature?: boolean; syncOptions?: SyncOptions;
 }
 export interface Command { executable: string; args: string[]; options: SpawnOptions }
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -118,6 +118,10 @@ export async function prepare(
     args.push('--library', selection.library);
   }
   if (action === 'projectSettings' && selection?.localSetup) args.push('--no-collections');
+  if (selection?.literature !== undefined) {
+    if (action !== 'projectSettings' || selection.literature !== true) throw new Error('Invalid literature request.');
+    args.push('--literature');
+  }
   if (action === 'batch' || selection?.reviewRequestId !== undefined) {
     if (action !== 'batch' || !selection?.reviewRequestId || !/^[a-f0-9]{32}$/.test(selection.reviewRequestId)) throw new Error('Invalid review request.');
     args.push('--request-id', selection.reviewRequestId);
