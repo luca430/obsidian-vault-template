@@ -114,6 +114,28 @@ def bibliography(text, key, metadata, library="users/0"):
     return replace_section(text, "managed", f"# {title}\n\n{block}\n\n{managed}")
 
 
+def set_analysis(text, value):
+    """Set or remove the Python-owned analysis property, preserving other frontmatter bytes."""
+    meta, _ = frontmatter(text)
+    if meta.get("analysis") == value or (value is None and "analysis" not in meta):
+        return text
+    head, tail = text[4:].split("\n---\n", 1)
+    node = yaml.compose(head)
+    matches = [(key, item) for key, item in node.value if key.value == "analysis"]
+    if len(matches) > 1:
+        raise VaultError("Ambiguous duplicate analysis fields")
+    if matches:
+        key, item = matches[0]
+        start = head.rfind("\n", 0, key.start_mark.index) + 1
+        end = head.find("\n", item.end_mark.index)
+        end = len(head) if end < 0 else end + 1
+        head = head[:start] + head[end:]
+        head = head.rstrip("\n")
+    if value is not None:
+        head += "\nanalysis: " + json.dumps(value, ensure_ascii=False)
+    return "---\n" + head + "\n---\n" + tail
+
+
 def append_aliases(text, additions):
     """Change only the alias value, preserving other frontmatter bytes and comments."""
     meta, _ = frontmatter(text)
@@ -172,6 +194,7 @@ def summary_content(result: dict, sources: list[dict], metadata: dict) -> str:
         + "No figure/image understanding was performed; non-text mathematics was not interpreted."
         + "\n\n### Processed sources\n\n"
     )
+    listed = []
     for source in usable_pages(sources):
         method = source.get("extraction_status")
         detail = (
@@ -179,7 +202,9 @@ def summary_content(result: dict, sources: list[dict], metadata: dict) -> str:
             if method
             else ""
         )
-        text += f"- {source['source']} — {source['locator']}{detail}\n"
+        listed.append(f"- {source['source']} — {source['locator']}{detail}\n")
+    # Section records of one page are listed once.
+    text += "".join(dict.fromkeys(listed))
     unprocessed = [s for s in sources if s.get("extraction_status") == "unprocessed"]
     if unprocessed:
         text += "\n### Unprocessed pages (not read)\n\n"

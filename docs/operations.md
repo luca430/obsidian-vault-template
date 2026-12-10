@@ -122,6 +122,8 @@ should use models and effort suitable for their evidence and mathematics.
 | State, receipts, cache validation, schema/provenance validation | Deterministic Python |
 | Rendering, review deduplication, review application and approvals | Deterministic Python; exact human decisions govern integration |
 | Literature/manuscript extraction and hierarchical scientific consolidation | LLM literature/manuscript roles; scientific claims and uncertainty |
+| Selecting summary-only parents (tag or configured key), the opening-page window and graph exclusion | Deterministic Python |
+| Quick overview of a summary-only parent's opening pages | LLM overview role; never concepts or relationships |
 | Concept extraction and conceptual relationships | LLM concepts/linking roles; semantic evidence assessment |
 | Synthesis and personal-note revision proposals | LLM synthesis/maintenance roles; advisory scientific reasoning |
 | Explicit concept consolidation comparison | LLM consolidation role; semantic equivalence is never inferred from names |

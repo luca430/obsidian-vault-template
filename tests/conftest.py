@@ -78,7 +78,7 @@ class FakeAgent:
             self.callback(role, payload)
         if self.fail_role == role:
             raise VaultError("Synthetic agent failure")
-        if role in {"literature", "manuscript"}:
+        if role in {"literature", "overview", "manuscript"}:
             result = {
                 "title": "Synthetic summary",
                 "summary": "## Objectives\nSynthetic scientific evidence.\n\nText extraction only; figures were not interpreted.",

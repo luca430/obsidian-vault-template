@@ -12,6 +12,12 @@ attachments:
   overrides: {} # {ABCDEFGH: main, IJKLMNPQ: supplementary, RSTUVWXY: ignore}
   # Alternatively tag attachments research-vault:main or research-vault:supplementary.
 
+# Parent items that get only a quick overview and stay out of concepts and linking
+# (books, long reviews). Zotero parent keys, never filenames. Alternatively tag the
+# parent item research-vault:summary-only in Zotero.
+literature:
+  summary_only: [] # [ABCDEFGH, IJKLMNPQ]
+
 # Optional local page-level fallback. No sources are uploaded to an OCR service.
 # Install Tesseract and the chosen language data in the same OS as Python (WSL:
 # Linux Tesseract). Diagnostics inspect native text only and never run OCR.
@@ -36,8 +42,8 @@ llm:
   # (README: "Recommended models and effort per agent"). false = CLI defaults.
   recommended_defaults: true
   defaults: {} # Override provider settings; agent settings override these defaults.
-  agents: {} # Roles: literature, manuscript, concepts, linking, synthesis, maintenance, consolidation.
-  # consolidation inherits linking's provider/model unless explicitly configured.
+  agents: {} # Roles: literature, overview, manuscript, concepts, linking, synthesis, maintenance, consolidation.
+  # consolidation inherits linking's provider/model unless explicitly configured; overview inherits literature.
   # Example mixed workflow (instead of agents: {}):
   # agents:
   #   literature: codex
@@ -83,6 +89,7 @@ processing:
   candidate_pool: 128 # Hard bound on candidate fragments scored per query.
   startup_max_documents: 5 # --startup caps document work; later runs resume unfinished tasks.
   startup_max_operations: 20 # Maximum new inference requests per startup, including graph tasks.
+  overview_chars: 60000 # Opening-page characters read for each summary-only item.
   max_retry_attempts: 3 # Bound unchanged temporary failures; sync --retry overrides.
   # Persistent source-coverage limitations wait for changed inputs/settings or --retry.
   # Dry-run estimates never authenticate, invoke inference, or update research state.

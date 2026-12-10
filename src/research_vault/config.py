@@ -24,6 +24,7 @@ PROCESSING_DEFAULTS = {
     "startup_max_documents": 5,
     "max_retry_attempts": 3,
     "startup_max_operations": 20,
+    "overview_chars": 60000,
 }
 
 OCR_DEFAULTS = {
@@ -63,6 +64,7 @@ RECOMMENDED = {
             "reasoning_effort": "medium",
             "timeout_seconds": 1200,
         },
+        "overview": {"model": "gpt-6-luna", "reasoning_effort": "medium"},
         "manuscript": {"model": "gpt-6.2-sol", "reasoning_effort": "high", "timeout_seconds": 1800},
         "concepts": {"model": "gpt-6-luna", "reasoning_effort": "medium"},
         "linking": {"model": "gpt-6.2-sol", "reasoning_effort": "high"},
@@ -81,6 +83,7 @@ RECOMMENDED = {
             "reasoning_effort": "medium",
             "timeout_seconds": 1200,
         },
+        "overview": {"model": "claude-haiku-5-5", "reasoning_effort": "medium"},
         "manuscript": {
             "model": "claude-opus-5-5",
             "reasoning_effort": "high",
@@ -100,6 +103,7 @@ RECOMMENDED = {
 }
 ROLES = (
     "literature",
+    "overview",
     "manuscript",
     "concepts",
     "linking",
@@ -108,6 +112,10 @@ ROLES = (
     "consolidation",
     "editing",
 )
+# An agent without its own llm.agents entry follows the explicit choices of another.
+INHERITS = {"consolidation": "linking", "overview": "literature"}
+# Zotero parent-item tag selecting summary-only processing (see Config.summary_only).
+SUMMARY_ONLY_TAG = "research-vault:summary-only"
 
 
 def load_yaml(path: Path) -> dict:
@@ -118,6 +126,16 @@ def load_yaml(path: Path) -> dict:
     if not isinstance(value, dict):
         raise VaultError(f"{path.name} must contain a YAML mapping")
     return value
+
+
+def tagged_summary_only(metadata) -> bool:
+    """Whether a Zotero parent item carries the summary-only tag (case-insensitive)."""
+    data = metadata.get("data") if isinstance(metadata, dict) else None
+    tags = data.get("tags") if isinstance(data, dict) else None
+    return isinstance(tags, list) and any(
+        isinstance(t, dict) and str(t.get("tag", "")).strip().lower() == SUMMARY_ONLY_TAG
+        for t in tags
+    )
 
 
 @dataclass(frozen=True)
@@ -133,7 +151,16 @@ class Config:
         if data is None:
             path = inside(root, "config.yaml")
             data = {} if allow_unconfigured and not path.exists() else load_yaml(path)
-        for field in ("zotero", "codex", "claude", "llm", "attachments", "processing", "ocr"):
+        for field in (
+            "zotero",
+            "codex",
+            "claude",
+            "llm",
+            "attachments",
+            "literature",
+            "processing",
+            "ocr",
+        ):
             if not isinstance(data.get(field, {}), dict):
                 raise VaultError(f"{field} must be a mapping")
         z = data.get("zotero", {})
@@ -164,6 +191,13 @@ class Config:
                 raise VaultError(
                     "Attachment overrides map attachment keys to main/supplementary/ignore"
                 )
+        summary_only = data.get("literature", {}).get("summary_only", [])
+        if not isinstance(summary_only, list) or any(
+            not KEY.fullmatch(str(key)) for key in summary_only
+        ):
+            raise VaultError("literature.summary_only must be a list of Zotero parent item keys")
+        if set(data.get("literature", {})) - {"summary_only"}:
+            raise VaultError("literature accepts only summary_only")
         if not isinstance(data.get("source_roots", []), list) or any(
             not isinstance(p, str) for p in data.get("source_roots", [])
         ):
@@ -385,8 +419,8 @@ class Config:
             raise VaultError(f"Unknown agent role: {role}")
         llm = self.data.get("llm", {})
         override = llm.get("agents", {}).get(role, {})
-        if role == "consolidation" and role not in llm.get("agents", {}):
-            override = llm.get("agents", {}).get("linking", {})
+        if role in INHERITS and role not in llm.get("agents", {}):
+            override = llm.get("agents", {}).get(INHERITS[role], {})
         if isinstance(override, str):
             override = {"provider": override}
         configured = override.get("provider", llm.get("default_provider", "codex"))
@@ -433,6 +467,16 @@ class Config:
                 "Codex exec cannot enforce a native max_output_tokens cap; use output_reserve_chars for request budgeting"
             )
         return selected, settings
+
+    def summary_only(self, key: str, item: dict) -> bool:
+        """Whether a Zotero parent gets only a quick overview, outside the concept graph.
+
+        Selected by its parent key in literature.summary_only or by the parent item's
+        research-vault:summary-only tag; never by filename or citation text.
+        """
+        return key in self.data.get("literature", {}).get(
+            "summary_only", []
+        ) or tagged_summary_only(item.get("metadata"))
 
     def processing(self, key: str) -> int:
         return self.data.get("processing", {}).get(key, PROCESSING_DEFAULTS[key])

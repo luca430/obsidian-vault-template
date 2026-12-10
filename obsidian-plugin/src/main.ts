@@ -581,7 +581,7 @@ export class ResearchSettingTab extends PluginSettingTab {
   display(): void {
     const el = this.containerEl; el.empty();
     el.createEl('h2', { text: 'Research Vault' });
-    new Setting(el).setName('Zotero collection and personal works').setDesc('Choose a verified collection and register manuscripts, PDFs, and their source folders.')
+    new Setting(el).setName('Zotero collection and personal works').setDesc('Choose a verified collection, register manuscripts, PDFs and their source folders, and pick literature that gets only a quick summary.')
       .addButton(button => button.setButtonText('Project setup').onClick(() => this.plugin.openProjectSettings()));
     const agents = el.createDiv();
     new Setting(agents).setName('Agent-specific models and reasoning').setDesc('Check CLI login status, then select provider, model and intensity for each agent here.').addButton(button => button.setButtonText('Load agent settings').onClick(async () => {

@@ -12,6 +12,7 @@ from .storage import digest, file_hash, inside
 VERSIONS = {
     "extraction": 4,
     "literature": 4,
+    "overview": 1,
     "manuscript": 4,
     "concepts": 2,
     "linking": 3,
@@ -23,6 +24,7 @@ VERSIONS = {
 }
 NAMESPACES = {
     "literature": "document_summaries",
+    "overview": "document_summaries",
     "manuscript": "document_summaries",
     "concepts": "concept_extraction",
     "linking": "relationship_proposals",
@@ -74,9 +76,11 @@ def stage_recipe(config, stage, provider=None, *, legacy=False):
             **({"provider": selected, "adapter": 1} if selected != "codex" else {}),
             "chunking": {k: config.processing(k) for k in ("chunk_chars", "chunk_context_chars")}
             if stage in {"literature", "manuscript"}
+            else {k: config.processing(k) for k in ("overview_chars", "chunk_context_chars")}
+            if stage == "overview"
             else {},
             "upstream_extraction": stage_recipe(config, "extraction")
-            if stage in {"literature", "manuscript"}
+            if stage in {"literature", "overview", "manuscript"}
             else None,
         }
     )

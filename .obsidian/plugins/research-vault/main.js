@@ -180,7 +180,8 @@ function updateTimeoutAgents(snapshot, report) {
 }
 
 // src/agent-settings.ts
-var roles = ["literature", "manuscript", "concepts", "linking", "synthesis", "maintenance", "consolidation", "editing"];
+var roles = ["literature", "overview", "manuscript", "concepts", "linking", "synthesis", "maintenance", "consolidation", "editing"];
+var inherits = { consolidation: "linking", overview: "literature" };
 var labels = { codex: "Codex", claude: "Claude Code" };
 var providerDefault = "__provider_default__";
 var AgentSettingsEditor = class {
@@ -212,8 +213,8 @@ var AgentSettingsEditor = class {
   }
   store(role, profile) {
     const agents = this.request.agents;
-    if (role === "consolidation" && !(role in agents) && Object.keys(profile).length) {
-      const inherited = this.profile("linking");
+    if (role in inherits && !(role in agents) && Object.keys(profile).length) {
+      const inherited = this.profile(inherits[role]);
       const merged = { ...inherited, ...profile, retry_policy: { ...isRecord(inherited.retry_policy) ? inherited.retry_policy : {}, ...isRecord(profile.retry_policy) ? profile.retry_policy : {} } };
       if (!Object.keys(merged.retry_policy).length) delete merged.retry_policy;
       Object.assign(profile, JSON.parse(JSON.stringify(merged)));
@@ -224,8 +225,8 @@ var AgentSettingsEditor = class {
   // Mirrors Config.runtime: provider settings, then the agent's recommendation, then
   // global defaults (a null model/effort there means no global choice), then the agent.
   resolved(role) {
-    const inheritsLinking = role === "consolidation" && !(role in this.request.agents);
-    const profile = role ? this.profile(inheritsLinking ? "linking" : role) : {};
+    const inherited = role !== void 0 && role in inherits && !(role in this.request.agents);
+    const profile = role ? this.profile(inherited ? inherits[role] : role) : {};
     const provider = String(profile.provider ?? this.request.default_provider);
     const base = isRecord(this.report.provider_defaults) && isRecord(this.report.provider_defaults[provider]) ? this.report.provider_defaults[provider] : {};
     const global = Object.fromEntries(Object.entries(this.request.defaults).filter(([key, value]) => !(value === null && (key === "model" || key === "reasoning_effort"))));
@@ -310,7 +311,7 @@ var AgentSettingsEditor = class {
       agent.createEl("h4", { text: role });
       const profile = this.profile(role);
       const resolved = this.resolved(role);
-      new import_obsidian.Setting(agent).setName("Provider").setDesc(`${role === "consolidation" ? "Inherits linking unless this agent has overrides." : "Inherits the default provider unless overridden."} Changing provider resets its model and intensity to provider defaults.`).addDropdown((control) => {
+      new import_obsidian.Setting(agent).setName("Provider").setDesc(`${role in inherits ? `Inherits ${inherits[role]} unless this agent has overrides.` : "Inherits the default provider unless overridden."} Changing provider resets its model and intensity to provider defaults.`).addDropdown((control) => {
         control.addOption("", "Inherit");
         this.providerOptions(control);
         control.setValue(String(profile.provider ?? "")).onChange((value) => {
@@ -465,7 +466,7 @@ var AgentTimeoutModal = class extends import_obsidian.Modal {
       button.setDisabled(true);
       try {
         const agents = isRecord(this.report.agents) ? this.report.agents : {};
-        const original = agents[this.role] ?? (this.role === "consolidation" ? agents.linking : void 0);
+        const original = agents[this.role] ?? (this.role in inherits ? agents[inherits[this.role]] : void 0);
         const profile = isRecord(original) ? original : typeof original === "string" ? { provider: original } : {};
         const saved = await this.save({
           plan_token: this.report.plan_token,
@@ -889,7 +890,7 @@ var Runner = class {
 // src/project-settings.ts
 var import_obsidian2 = require("obsidian");
 var text = (value) => typeof value === "string" ? value : "";
-var validCollectionKey = /^[A-Z0-9]{8}$/;
+var zoteroKey = /^[A-Z0-9]{8}$/;
 var workFields = [
   ["id", "Work ID", "A stable identifier such as draft-2026. Changing an ID registers a different work."],
   ["title", "Title", "Name shown in the personal works registry."],
@@ -898,6 +899,7 @@ var workFields = [
   ["source_path", "Source file", "Path to the main LaTeX or PDF file, absolute or relative to the vault."],
   ["bibliography_path", "Bibliography file", "Optional path to a bibliography, under an authorized source folder."]
 ];
+var shownLiterature = 50;
 var ProjectSettingsModal = class extends import_obsidian2.Modal {
   constructor(app, report, browse, save) {
     super(app);
@@ -908,12 +910,22 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     this.closed = false;
     // Works whose section the user collapsed; the others open, as new works should.
     this.collapsed = /* @__PURE__ */ new WeakSet();
+    this.selected = /* @__PURE__ */ new Set();
+    this.otherKeys = "";
+    this.filter = "";
     this.zotero = isRecord(report.zotero) ? { ...report.zotero } : {};
     this.library = text(this.zotero.library);
     this.catalog = report;
     this.works = Array.isArray(report.works) ? report.works.filter(isRecord).map((work) => ({ ...work })) : [];
     this.savedWorks = new Set(this.works);
     this.roots = Array.isArray(report.source_roots) ? report.source_roots.map(text).join("\n") : "";
+    this.literature = Array.isArray(report.literature) ? report.literature.filter(isRecord) : [];
+    if (Array.isArray(report.summary_only)) {
+      this.originalSummary = report.summary_only.map(text).filter(Boolean);
+      const known = new Set(this.literature.map((row) => text(row.key)));
+      this.selected = new Set(this.originalSummary.filter((key) => known.has(key)));
+      this.otherKeys = this.originalSummary.filter((key) => !known.has(key)).join("\n");
+    }
   }
   onOpen() {
     this.render();
@@ -944,7 +956,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     }));
     const choices = Array.isArray(this.catalog.collections) ? this.catalog.collections.filter(isRecord) : [];
     const key = text(this.zotero.collection_key);
-    const selected = validCollectionKey.test(key) ? key : "";
+    const selected = zoteroKey.test(key) ? key : "";
     const sameLibrary = this.catalog.collection_library === this.zotero.library;
     new import_obsidian2.Setting(el).setName("Collection").setDesc("Collections are shown with their parent folders and Zotero keys.").addDropdown((input) => {
       input.addOption("", "Choose a collection");
@@ -960,6 +972,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     new import_obsidian2.Setting(el).setName("Include subcollections").addToggle((input) => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy).onChange((value) => {
       this.zotero.include_subcollections = value;
     }));
+    if (this.originalSummary) this.buildSummaryOnly(el);
     el.createEl("h3", { text: "Personal works" });
     new import_obsidian2.Setting(el).setName("Authorized source folders").setDesc("One folder per line. Add the folders that contain originals, LaTeX includes, and bibliographies.").addTextArea((input) => input.setValue(this.roots).setDisabled(this.busy).onChange((value) => {
       this.roots = value;
@@ -990,23 +1003,73 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
       this.render();
     })).addButton((button) => button.setButtonText("Save personal works").setDisabled(this.busy).onClick(() => this.persist(false))).addButton((button) => button.setButtonText("Save project settings").setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
   }
+  buildSummaryOnly(el) {
+    el.createEl("h3", { text: "Summary-only literature" });
+    el.createEl("p", { text: "For books and long reviews: a selected item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. Either save button below keeps these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes." });
+    const tag = text(this.report.summary_only_tag);
+    if (tag) el.createEl("p", { text: `Items tagged ${tag} in Zotero are always summary-only. Remove the tag in Zotero to analyze one in full.` });
+    if (this.literature.length) {
+      new import_obsidian2.Setting(el).setName("Filter").setDesc("Search by title, author, year or key.").addText((input) => input.setPlaceholder("Filter literature").setValue(this.filter).onChange((value) => {
+        this.filter = value;
+        this.buildLiterature(list);
+      }));
+      const list = el.createDiv();
+      this.buildLiterature(list);
+    } else {
+      el.createEl("p", { text: "No literature has been synchronized yet. Run a sync to choose from your collection, or enter parent item keys below." });
+    }
+    new import_obsidian2.Setting(el).setName("Other parent item keys").setDesc("One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.").addTextArea((input) => input.setValue(this.otherKeys).setDisabled(this.busy).onChange((value) => {
+      this.otherKeys = value;
+    }));
+  }
+  /** Rebuilds only the list, so typing in the filter keeps its focus. */
+  buildLiterature(list) {
+    list.empty();
+    const query = this.filter.trim().toLocaleLowerCase();
+    const on = (row) => row.tagged === true || this.selected.has(text(row.key));
+    const matches = this.literature.filter((row) => !query || [row.title, row.byline, row.key].map(text).join(" ").toLocaleLowerCase().includes(query));
+    const shown = [...matches.filter(on), ...matches.filter((row) => !on(row))].slice(0, shownLiterature);
+    for (const row of shown) {
+      const key = text(row.key);
+      const current = row.processed_as === "summary_only" ? "currently summary-only" : row.processed_as === "full" ? "currently analyzed in full" : "not processed yet";
+      const description = [text(row.byline), key, row.tagged === true ? "tagged in Zotero" : "", current].filter(Boolean).join(" \xB7 ");
+      new import_obsidian2.Setting(list).setName(text(row.title) || key).setDesc(description).addToggle((input) => input.setValue(on(row)).setDisabled(this.busy || row.tagged === true).onChange((value) => {
+        if (value) this.selected.add(key);
+        else this.selected.delete(key);
+      }));
+    }
+    if (!matches.length) list.createEl("p", { text: "No literature matches the filter." });
+    else if (matches.length > shown.length) list.createEl("p", { text: `Showing ${shown.length} of ${matches.length} items. Type in the filter to find others.` });
+  }
+  /** Keeps the saved order, so an unchanged selection does not rewrite config.yaml. */
+  summaryOnly() {
+    if (!this.originalSummary) return void 0;
+    const other = this.otherKeys.split(/[\s,]+/).map((key) => key.trim()).filter(Boolean);
+    const invalid = other.find((key) => !zoteroKey.test(key));
+    if (invalid) throw new Error(`${invalid} is not a Zotero item key. Enter 8-character keys such as ABCD1234, one per line.`);
+    const wanted = /* @__PURE__ */ new Set([...this.selected, ...other]);
+    return [.../* @__PURE__ */ new Set([...this.originalSummary.filter((key) => wanted.has(key)), ...wanted])];
+  }
   async persist(includeCollection) {
     if (includeCollection) {
-      if (this.library !== this.zotero.library || !validCollectionKey.test(text(this.zotero.collection_key))) {
+      if (this.library !== this.zotero.library || !zoteroKey.test(text(this.zotero.collection_key))) {
         new import_obsidian2.Notice("Choose a Zotero collection, or use Save personal works to save the registry on its own.");
         return;
       }
     }
     await this.run(async () => {
+      const summaryOnly = this.summaryOnly();
       const result = await this.save({
         plan_token: this.report.plan_token,
         ...includeCollection ? { zotero: this.zotero } : {},
         source_roots: this.roots.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
-        works: this.works
+        works: this.works,
+        ...summaryOnly ? { summary_only: summaryOnly } : {}
       });
       if (!result) return;
       this.report = { ...this.report, ...result };
       this.savedWorks = new Set(this.works);
+      if (summaryOnly) this.originalSummary = summaryOnly;
       new import_obsidian2.Notice(includeCollection ? "Research Vault project settings saved." : "Personal works saved.");
       if (includeCollection) this.close();
     });
@@ -2213,7 +2276,7 @@ var ResearchSettingTab = class extends import_obsidian4.PluginSettingTab {
     const el = this.containerEl;
     el.empty();
     el.createEl("h2", { text: "Research Vault" });
-    new import_obsidian4.Setting(el).setName("Zotero collection and personal works").setDesc("Choose a verified collection and register manuscripts, PDFs, and their source folders.").addButton((button) => button.setButtonText("Project setup").onClick(() => this.plugin.openProjectSettings()));
+    new import_obsidian4.Setting(el).setName("Zotero collection and personal works").setDesc("Choose a verified collection, register manuscripts, PDFs and their source folders, and pick literature that gets only a quick summary.").addButton((button) => button.setButtonText("Project setup").onClick(() => this.plugin.openProjectSettings()));
     const agents = el.createDiv();
     new import_obsidian4.Setting(agents).setName("Agent-specific models and reasoning").setDesc("Check CLI login status, then select provider, model and intensity for each agent here.").addButton((button) => button.setButtonText("Load agent settings").onClick(async () => {
       button.setDisabled(true);

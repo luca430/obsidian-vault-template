@@ -894,6 +894,46 @@ test('personal works save independently of an unconfigured collection', async ()
   assert.equal(saved?.plan_token, 'b'.repeat(64));
 });
 
+test('project setup chooses summary-only literature without rewriting unchanged choices', async () => {
+  const plugin = new Plugin();
+  let saved: Record<string, unknown> | undefined;
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: 'COLLECT1', include_subcollections: false },
+    source_roots: [], works: [], summary_only: ['NOTSYNC1', 'BOOK0001'], summary_only_tag: 'research-vault:summary-only',
+    literature: [
+      { key: 'BOOK0001', title: 'A Long Book', byline: 'Author, 2020', tagged: false, processed_as: 'summary_only' },
+      { key: 'PAPER001', title: 'A Short Paper', byline: 'Other et al., 2024', tagged: false, processed_as: 'full' },
+      { key: 'REVIEW01', title: 'Tagged Review', byline: '', tagged: true, processed_as: null },
+    ],
+  };
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => report,
+    async request => { saved = request; return report; });
+  modal.open();
+  const root = modal.contentEl;
+  const save = () => tree(root).find(node => node.text === 'Save personal works')!.events.get('click')!();
+  assert.equal(field(root, 'Other parent item keys').value, 'NOTSYNC1');
+  assert.equal(field(root, 'A Long Book').checked, true);
+  assert.equal(field(root, 'A Short Paper').checked, false);
+  const tagged = field(root, 'Tagged Review');
+  assert.equal(tagged.checked, true); assert.equal(tagged.disabled, true);
+  assert.ok(tree(root).some(node => node.text === 'Author, 2020 · BOOK0001 · currently summary-only'));
+  await save();
+  assert.deepEqual(saved?.summary_only, ['NOTSYNC1', 'BOOK0001']);
+  // The filter rebuilds only the list; choices made before filtering survive it.
+  const paper = field(root, 'A Short Paper'); paper.checked = true; paper.events.get('change')!();
+  choose(root, 'Filter', 'long');
+  assert.ok(!tree(root).some(node => node.text === 'A Short Paper'));
+  const book = field(root, 'A Long Book'); book.checked = false; book.events.get('change')!();
+  choose(root, 'Other parent item keys', 'NOTSYNC1\nNEWKEY01');
+  await save();
+  assert.deepEqual(saved?.summary_only, ['NOTSYNC1', 'PAPER001', 'NEWKEY01']);
+  choose(root, 'Other parent item keys', 'not-a-key');
+  saved = undefined; Notice.messages = [];
+  await save();
+  assert.equal(saved, undefined);
+  assert.match(Notice.messages.at(-1)!, /not-a-key is not a Zotero item key/);
+});
+
 test('editing consolidation retains linking inheritance without sharing mutable retry settings', async () => {
   const plugin = new Plugin(); await plugin.onload();
   const report = pickerReport(); report.agents = { linking: { provider: 'claude', model: 'sonnet', timeout_seconds: 77, retry_policy: {max_attempts: 3, retry_after_seconds: 30} } };
@@ -976,6 +1016,19 @@ test('editing consolidation copies only linking choices so its own recommendatio
   choose(agentSection(modal.contentEl, 'consolidation'), 'Timeout in seconds', '900');
   await tree(modal.contentEl).find(node => node.text === 'Save agent settings')!.events.get('click')!();
   assert.deepEqual((saved!.agents as Record<string, unknown>).consolidation, { model: 'sonnet', timeout_seconds: 900 });
+  plugin.onunload();
+});
+
+test('the overview agent follows literature choices until it has its own', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  const report = pickerReport(); report.agents = { literature: { provider: 'claude', model: 'sonnet', timeout_seconds: 77 } };
+  let saved: Record<string, unknown> | undefined;
+  const modal = new AgentSettingsModal(plugin.app, report, async request => { saved = request; return true; }); modal.open();
+  const overview = agentSection(modal.contentEl, 'overview');
+  assert.ok(texts(overview).some(text => text.includes('Inherits literature unless this agent has overrides.')));
+  choose(overview, 'Timeout in seconds', '300');
+  await tree(modal.contentEl).find(node => node.text === 'Save agent settings')!.events.get('click')!();
+  assert.deepEqual((saved!.agents as Record<string, unknown>).overview, { provider: 'claude', model: 'sonnet', timeout_seconds: 300 });
   plugin.onunload();
 });
 

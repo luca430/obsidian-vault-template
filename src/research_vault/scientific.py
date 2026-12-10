@@ -5,7 +5,10 @@ from __future__ import annotations
 import json
 import re
 
-from .storage import digest, frontmatter
+from .storage import VaultError, digest, frontmatter
+
+# Frontmatter value Python writes on a literature note that holds only a quick overview.
+SUMMARY_ONLY = "summary-only"
 
 APPROVED_LINE = re.compile(r"^- \[\[[^\n]+\]\] — [^\n]+ \(approval [0-9a-f]{24}\)$")
 
@@ -86,8 +89,28 @@ def scientific_text(text):
     return re.sub(r"\n{3,}", "\n\n", result).strip()
 
 
+def summary_only(text):
+    """A generated literature note the user keeps outside concepts and linking."""
+    if not text.startswith("---\n"):
+        return False
+    try:
+        meta, _ = frontmatter(text.replace("\r\n", "\n"))
+    except VaultError:
+        return False
+    return (
+        meta.get("generated") is True
+        and meta.get("kind") == "literature"
+        and meta.get("analysis") == SUMMARY_ONLY
+    )
+
+
+def graph_notes(notes):
+    """Notes that take part in concept extraction, linking, synthesis and maintenance."""
+    return {n: t for n, t in notes.items() if not summary_only(t)}
+
+
 def scientific_notes(notes):
-    return {n: scientific_text(t) for n, t in sorted(notes.items())}
+    return {n: scientific_text(t) for n, t in sorted(graph_notes(notes).items())}
 
 
 def graph_signature(notes, recipe):

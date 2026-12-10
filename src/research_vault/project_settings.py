@@ -1,10 +1,11 @@
 """Validated Zotero and personal-work setup without running synchronization."""
 
+import re
 from copy import deepcopy
 
 import yaml
 
-from .config import Config, load_yaml
+from .config import SUMMARY_ONLY_TAG, Config, load_yaml, tagged_summary_only
 from .paths import accessible, local_path
 from .pipeline import STATE, Pipeline, initial_state
 from .settings_yaml import replace_yaml_field
@@ -21,13 +22,56 @@ def _token(root):
     return digest([_text(root, "config.yaml"), _text(root, "works.yaml")])
 
 
-def _saved_identity(root):
+def _state(root):
     state = read_json(inside(root, STATE), initial_state())
     if not isinstance(state, dict) or state.get("schema") not in (1, 2):
         raise VaultError(
             "Unsupported vault state. Restore matching code or recover the state first."
         )
-    return state.get("identity")
+    return state
+
+
+def _saved_identity(root):
+    return _state(root).get("identity")
+
+
+def _byline(data):
+    creators = [c for c in data.get("creators", []) if isinstance(c, dict)]
+    first = (
+        str(creators[0].get("lastName") or creators[0].get("name") or "").strip()
+        if creators
+        else ""
+    )
+    if first and len(creators) > 1:
+        first += " et al."
+    year = re.search(r"\b\d{4}\b", str(data.get("date", "")))
+    return ", ".join(part for part in (first, year and year.group()) if part)
+
+
+def _literature(root):
+    """Synchronized Zotero parents, for choosing summary-only items without contacting Zotero.
+
+    Titles and creators come from the last snapshot and are shown as plain text only.
+    """
+    rows = []
+    for key, record in _state(root).get("papers", {}).items():
+        if not isinstance(record, dict) or record.get("disposition") == "absent":
+            continue
+        metadata = record.get("metadata")
+        data = metadata.get("data") if isinstance(metadata, dict) else None
+        data = data if isinstance(data, dict) else {}
+        rows.append(
+            {
+                "key": key,
+                "title": str(data.get("title") or "").strip() or key,
+                "byline": _byline(data),
+                "tagged": tagged_summary_only(metadata),
+                "processed_as": {"overview": "summary_only", "literature": "full"}.get(
+                    record.get("processing_role")
+                ),
+            }
+        )
+    return sorted(rows, key=lambda row: (row["title"].casefold(), row["key"]))
 
 
 def _collections(config):
@@ -101,12 +145,15 @@ def inspect_project(config, library=None, *, list_collections=True):
         "collection_error": error,
         "source_roots": config.data.get("source_roots", []),
         "works": works,
+        "summary_only": config.data.get("literature", {}).get("summary_only", []),
+        "summary_only_tag": SUMMARY_ONLY_TAG,
+        "literature": _literature(config.root),
     }
 
 
 def save_project(config, request):
     required = {"plan_token", "source_roots", "works"}
-    if not isinstance(request, dict) or set(request) - {"zotero"} != required:
+    if not isinstance(request, dict) or set(request) - {"zotero", "summary_only"} != required:
         raise VaultError("Invalid project settings request")
     if request["plan_token"] != _token(config.root):
         raise VaultError("Configuration changed. Reload project settings before saving.")
@@ -125,6 +172,15 @@ def save_project(config, request):
             raise VaultError("Choose a Zotero collection")
         data["zotero"] = {**config.zotero, **z}
     data["source_roots"] = request["source_roots"]
+    fields = ["source_roots"]
+    if "summary_only" in request:
+        keys = request["summary_only"]
+        if not isinstance(keys, list) or any(not isinstance(key, str) for key in keys):
+            raise VaultError("literature.summary_only must be a list of Zotero parent item keys")
+        keys = list(dict.fromkeys(keys))
+        if keys or "literature" in data:
+            data["literature"] = {**data.get("literature", {}), "summary_only": keys}
+            fields.append("literature")
     proposed = Config.load(
         config.root, data_override=data, allow_unconfigured=not update_collection
     )
@@ -162,7 +218,7 @@ def save_project(config, request):
     config_text = _text(config.root, "config.yaml")
     works_text = _text(config.root, "works.yaml")
     updated = config_text
-    for key in ("zotero", "source_roots") if update_collection else ("source_roots",):
+    for key in ["zotero", *fields] if update_collection else fields:
         if config_text is None or config.data.get(key) != data[key]:
             updated = replace_yaml_field(updated, key, data[key])
     if yaml.safe_load(updated) != data:

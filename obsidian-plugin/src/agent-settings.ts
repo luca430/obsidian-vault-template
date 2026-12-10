@@ -2,7 +2,9 @@ import { App, Modal, Notice, Setting } from 'obsidian';
 import { keepScroll, section } from './dom';
 import { RecordValue, isRecord, redact } from './protocol';
 
-export const roles = ['literature', 'manuscript', 'concepts', 'linking', 'synthesis', 'maintenance', 'consolidation', 'editing'];
+export const roles = ['literature', 'overview', 'manuscript', 'concepts', 'linking', 'synthesis', 'maintenance', 'consolidation', 'editing'];
+// Mirrors config.INHERITS: an agent without its own entry follows another agent's choices.
+const inherits: Record<string, string> = { consolidation: 'linking', overview: 'literature' };
 const labels: Record<string, string> = { codex: 'Codex', claude: 'Claude Code' };
 const providerDefault = '__provider_default__';
 type Save = (request: RecordValue) => Promise<RecordValue | boolean | undefined>;
@@ -28,10 +30,10 @@ export class AgentSettingsEditor {
   }
   private store(role: string, profile: RecordValue): void {
     const agents = this.request.agents as RecordValue;
-    if (role === 'consolidation' && !(role in agents) && Object.keys(profile).length) {
-      // Keep linking's explicit choices only; unset fields still follow consolidation's
-      // own recommendation and provider settings, exactly as before the first edit.
-      const inherited = this.profile('linking');
+    if (role in inherits && !(role in agents) && Object.keys(profile).length) {
+      // Keep the parent agent's explicit choices only; unset fields still follow this
+      // agent's own recommendation and provider settings, exactly as before the first edit.
+      const inherited = this.profile(inherits[role]);
       const merged: RecordValue = { ...inherited, ...profile, retry_policy: { ...(isRecord(inherited.retry_policy) ? inherited.retry_policy : {}), ...(isRecord(profile.retry_policy) ? profile.retry_policy : {}) } };
       if (!Object.keys(merged.retry_policy as RecordValue).length) delete merged.retry_policy;
       Object.assign(profile, JSON.parse(JSON.stringify(merged)) as RecordValue);
@@ -41,8 +43,8 @@ export class AgentSettingsEditor {
   // Mirrors Config.runtime: provider settings, then the agent's recommendation, then
   // global defaults (a null model/effort there means no global choice), then the agent.
   private resolved(role?: string): RecordValue {
-    const inheritsLinking = role === 'consolidation' && !(role in (this.request.agents as RecordValue));
-    const profile = role ? this.profile(inheritsLinking ? 'linking' : role) : {};
+    const inherited = role !== undefined && role in inherits && !(role in (this.request.agents as RecordValue));
+    const profile = role ? this.profile(inherited ? inherits[role] : role) : {};
     const provider = String(profile.provider ?? this.request.default_provider);
     const base = isRecord(this.report.provider_defaults) && isRecord(this.report.provider_defaults[provider]) ? this.report.provider_defaults[provider] : {};
     const global = Object.fromEntries(Object.entries(this.request.defaults as RecordValue).filter(([key, value]) => !(value === null && (key === 'model' || key === 'reasoning_effort'))));
@@ -120,7 +122,7 @@ export class AgentSettingsEditor {
       agent.createEl('h4', { text: role });
       const profile = this.profile(role);
       const resolved = this.resolved(role);
-      new Setting(agent).setName('Provider').setDesc(`${role === 'consolidation' ? 'Inherits linking unless this agent has overrides.' : 'Inherits the default provider unless overridden.'} Changing provider resets its model and intensity to provider defaults.`).addDropdown(control => {
+      new Setting(agent).setName('Provider').setDesc(`${role in inherits ? `Inherits ${inherits[role]} unless this agent has overrides.` : 'Inherits the default provider unless overridden.'} Changing provider resets its model and intensity to provider defaults.`).addDropdown(control => {
         control.addOption('', 'Inherit'); this.providerOptions(control);
         control.setValue(String(profile.provider ?? '')).onChange(value => {
           if (value && !this.authenticated(value)) return;
@@ -243,7 +245,7 @@ export class AgentTimeoutModal extends Modal {
       button.setDisabled(true);
       try {
         const agents = isRecord(this.report.agents) ? this.report.agents : {};
-        const original = agents[this.role] ?? (this.role === 'consolidation' ? agents.linking : undefined);
+        const original = agents[this.role] ?? (this.role in inherits ? agents[inherits[this.role]] : undefined);
         const profile = isRecord(original) ? original : typeof original === 'string' ? { provider: original } : {};
         const saved = await this.save({
           plan_token: this.report.plan_token,

@@ -122,6 +122,7 @@ EDITS = obj({"edits": array(EDIT, 1), "explanation": STRING})
 SCHEMAS = {
     "concepts": CONCEPTS,
     "literature": SUMMARY,
+    "overview": SUMMARY,
     "manuscript": SUMMARY,
     "linking": LINKS,
     "synthesis": REVISIONS,
@@ -252,7 +253,7 @@ def validate_output(role: str, result: dict) -> dict:
         validate(result, SCHEMAS[role])
     except ValidationError as exc:
         raise VaultError(f"Invalid {role} output: {exc.message}") from exc
-    if role in {"literature", "manuscript"}:
+    if role in {"literature", "overview", "manuscript"}:
         for evidence in result["evidence"] + [
             e for claim in result.get("claims", []) for e in claim["evidence"]
         ]:

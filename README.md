@@ -347,6 +347,7 @@ so the right model differs per agent:
 | Agent | Calls | When it runs | Typical size per call |
 |---|---|---|---|
 | `literature` | 1 per chunk of a paper (`chunk_chars`), plus 1 consolidation call if the paper has several chunks | Once per new or changed paper | Large input, large output |
+| `overview` | 1 per [summary-only item](#summary-only-items-books-long-reviews), over its opening pages (`overview_chars`) | Once per new or changed summary-only item | Medium input, small output |
 | `manuscript` | Same as `literature`, for a registered work | Only when your manuscript changes | Large input, the largest output |
 | `concepts` | 1 per fragment of a new or changed note | Once per new or changed note | Small input, small output |
 | `linking` | 1 per fragment of a new or changed note | Every sync with new or changed notes | Large input, small output |
@@ -380,6 +381,7 @@ plan limits are used.
 |---|---|---|---|
 | `manuscript` | `claude-opus-5-5` | high | — |
 | `literature` | `claude-sonnet-5-5` | medium | high, for mathematics-heavy papers |
+| `overview` | `claude-haiku-5-5` | medium | `claude-sonnet-5-5` low |
 | `concepts` | `claude-haiku-5-5` | medium | `claude-sonnet-5-5` low |
 | `linking` | `claude-sonnet-5-5` | high | `claude-opus-5-5` medium |
 | `synthesis` | `claude-sonnet-5-5` | medium | high (lower it if revisions become nitpicks) |
@@ -401,6 +403,7 @@ not suggested for any agent by default.
 |---|---|---|---|
 | `manuscript` | `gpt-6.2-sol` | high | `gpt-6.2-astra` high |
 | `literature` | `gpt-6.2-sol` | medium | high |
+| `overview` | `gpt-6-luna` | medium | `gpt-6.2-sol` low |
 | `concepts` | `gpt-6-luna` | medium | `gpt-6.2-sol` low |
 | `linking` | `gpt-6.2-sol` | high | xhigh, or `gpt-6.2-astra` medium |
 | `synthesis` | `gpt-6.2-sol` | medium | high |
@@ -430,7 +433,8 @@ the provider section (`codex:` or `claude:`), the agent's recommendation, global
 - With a configured `llm.model_catalog`, a recommendation the catalog does not
   list is skipped rather than rejected.
 - `consolidation` inherits `linking`'s own settings when it has none, but keeps its
-  own recommendation for anything `linking` does not set.
+  own recommendation for anything `linking` does not set. `overview` inherits
+  `literature` in the same way.
 
 Turn recommendations off with the **Recommended models per agent** switch in the
 plugin, or in `config.yaml`:
@@ -580,6 +584,7 @@ Coverage is separate from job status, at both parent and attachment levels:
 | `metadata_only` | Metadata available; no usable full-text summary for this source |
 | `partial` | Page/source coverage or consolidation is incomplete; usable text, if any, is retained |
 | `complete` | All selected supported sources and required consolidation succeeded |
+| `summary_only` | A [summary-only item](#summary-only-items-books-long-reviews): its opening pages were overviewed by design; the rest was not read |
 | `failed` | Processing failed without a usable current document result |
 
 Explicitly ignored attachments are outside the selected processing scope.
@@ -737,6 +742,56 @@ warning even when OCR cannot improve it. Encrypted, missing and invalid PDFs are
 reported independently. With no usable summary, the existing note is retained.
 Unsupported non-PDF supplements are reported as ignored; notes cannot claim they
 were read. Unchanged PDFs are hashed but reuse extraction and summary caches.
+
+### Summary-only items (books, long reviews)
+
+Some references are too large or too broad to analyze in depth: a textbook, a
+monograph, a long review. Mark such a parent item **summary-only** and it gets one
+quick overview instead of a detailed summary, and it stays out of the concept
+graph. Connect it to your work yourself, by linking to its note from your own notes.
+
+Select it by its Zotero **parent item** (not attachment) in any of these ways:
+
+- in Obsidian, open **Settings → Research Vault → Project setup**, then switch the
+  item on under **Summary-only literature** and save. The list shows the
+  literature of the last sync, with a filter; enter keys of items not synchronized
+  yet under **Other parent item keys**. This edits the configuration below;
+- add the tag `research-vault:summary-only` to the parent item in Zotero
+  (case-insensitive; the pipeline never writes it). Tagged items are shown switched
+  on and locked in the plugin; remove the tag in Zotero to change them; or
+- list its parent key in your local configuration:
+
+  ```yaml
+  literature:
+    summary_only: [ABCDEFGH, IJKLMNPQ]
+  ```
+
+For a summary-only item:
+
+- **One request.** The `overview` agent receives only the opening pages of the
+  readable main attachments, in order, up to `processing.overview_chars`
+  (default 60000 characters, typically front matter, table of contents, preface and
+  introduction). Supplementary attachments are not read when a main attachment is
+  readable. Headings detected across the whole text accompany the request as
+  untrusted hints, so the overview can describe how the work is organized.
+- **Honest coverage.** The note opens with the exact pages that were read and states
+  that later pages and the other attachments were not read. Its coverage is
+  `summary_only` (see Stage A), which is not reported as a limitation.
+- **No concepts, no proposals.** The note's frontmatter gets
+  `analysis: summary-only`. Such notes are never indexed for concepts, never
+  retrieved as linking candidates, never the focus of linking, synthesis or
+  maintenance, and never an endpoint of a proposed link. Links you write yourself
+  are untouched.
+- **Switching back and forth** is safe. Adding or removing the tag or key
+  re-summarizes only that item at the next sync; your additions are kept, and the
+  `analysis` property is set or removed. A paper that becomes summary-only leaves
+  the concept index; existing approved links stay, and pending proposals stay
+  open for you to decide. A paper that returns to full processing is analyzed and
+  reasoned like a new one.
+
+The `overview` agent inherits the `literature` agent's provider and settings unless
+it has its own entry under `llm.agents`, and recommends a lighter model, because an
+overview needs less care than a detailed summary.
 
 ### Optional local OCR
 

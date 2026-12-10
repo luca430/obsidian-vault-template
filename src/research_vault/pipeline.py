@@ -12,10 +12,12 @@ from pathlib import Path
 
 from .agents import (
     AuthenticationError,
+    fits,
     payload_budget,
     validate_note_evidence,
 )
 from .cancellation import check_cancelled
+from .chunking import outline
 from .config import ROLES, Config
 from .identities import literature_path
 from .inference_errors import (
@@ -31,6 +33,7 @@ from .notes import (
     impact,
     orphans,
     read_notes,
+    set_analysis,
     summary_content,
     update_note,
 )
@@ -57,7 +60,14 @@ from .reviews import (
     revise_proposals,
 )
 from .runtimes import LLMRunner
-from .scientific import graph_signature, scientific_notes, scientific_text
+from .scientific import (
+    SUMMARY_ONLY,
+    graph_notes,
+    graph_signature,
+    scientific_notes,
+    scientific_text,
+    summary_only,
+)
 from .sources import (
     coverage_error,
     inspect_pdf,
@@ -187,7 +197,7 @@ class Pipeline:
         excluded until they change, the agent configuration changes, or a retry is asked.
         Returns (focus, exhausted, fingerprints).
         """
-        fingerprints = {n: digest(scientific_text(t)) for n, t in notes.items()}
+        fingerprints = {n: digest(scientific_text(t)) for n, t in graph_notes(notes).items()}
         done = (state.get("graph_notes") or {}) if state.get("graph_recipe") == recipe else {}
         pending = {n for n, fingerprint in fingerprints.items() if done.get(n) != fingerprint}
         exhausted = set()
@@ -261,7 +271,7 @@ class Pipeline:
                 for r in [*state["papers"].values(), *state["works"].values()]
             )
             lines.append(f"{status.capitalize()} documents: {total}")
-        for coverage in ("metadata_only", "partial", "complete", "failed"):
+        for coverage in ("metadata_only", "partial", "complete", "summary_only", "failed"):
             lines.append(
                 f"{coverage} coverage: "
                 + str(
@@ -389,6 +399,15 @@ class Pipeline:
         snapshot = self.zotero.snapshot()  # Incomplete/API/auth failures never advance membership.
         if state.get("server") and self.zotero.server and state["server"] != self.zotero.server:
             raise VaultError("Zotero instance differs from stored state; use a new vault")
+        # Summary-only parents get one quick overview and stay outside the concept graph.
+        paper_roles = {
+            key: "overview" if self.config.summary_only(key, item) else "literature"
+            for key, item in snapshot.items()
+        }
+        self._paper_roles = paper_roles
+        paper_recipes = {
+            role: content_recipe(self.config, role) for role in ("literature", "overview")
+        }
         notes = deepcopy(self._baseline_notes)
         self._run_initial_notes = dict(notes)
         self._run_initial_proposals = set(state["proposals"])
@@ -510,14 +529,14 @@ class Pipeline:
 
         def select_paper(key, item):
             old = state["papers"].get(key, {})
-            attempt = digest(
-                [source_signature(item), summary_recipe, stage_recipe(self.config, "literature")]
-            )
+            role = paper_roles[key]
+            recipe = paper_recipes[role]
+            attempt = digest([source_signature(item), recipe, stage_recipe(self.config, role)])
             previous_source = old.get("source_signature")
             changed = (
                 previous_source != source_signature(item)
                 if previous_source
-                else old.get("fingerprint") != digest([item["fingerprint"], summary_recipe])
+                else old.get("fingerprint") != digest([item["fingerprint"], recipe])
             )
             reason = (
                 "explicit full sync"
@@ -526,23 +545,23 @@ class Pipeline:
                 if retry
                 and (
                     old.get("status", "successful") != "successful"
-                    or old.get("completeness", "complete") != "complete"
+                    or old.get("completeness", "complete") not in {"complete", "summary_only"}
                 )
                 else "new collection member"
                 if key not in state["membership"]
                 else "source or summary recipe changed"
-                if changed or old.get("summary_recipe", summary_recipe) != summary_recipe
+                if changed or old.get("summary_recipe", summary_recipe) != recipe
                 else "unfinished operation"
                 if old.get("status") in {"pending", "running", "deferred"}
                 else "temporary failure retry"
                 if old.get("retryable")
                 and old.get("attempts", 0)
-                < self.config.runtime("literature")[1]
+                < self.config.runtime(role)[1]
                 .get("retry_policy", {})
                 .get("max_attempts", self.config.processing("max_retry_attempts"))
                 else "unfinished agent configuration changed"
                 if old.get("status") == "failed"
-                and old.get("agent_recipe") != stage_recipe(self.config, "literature")
+                and old.get("agent_recipe") != stage_recipe(self.config, role)
                 else "missing generated note"
                 if paths[key] not in notes and not old.get("claim_review") and old.get("processed")
                 else None
@@ -713,6 +732,9 @@ class Pipeline:
                 if attachment_errors:
                     partial_candidates[key] = "; ".join(attachment_errors)
                     warnings.append(f"Paper {key}: partial coverage: {partial_candidates[key]}")
+                if paper_roles[key] == "overview":
+                    estimates[key] = 1  # One bounded request over the opening pages.
+                    continue
                 try:
                     chunks = len(list(processor.batches("literature", {}, pages)))
                     estimates[key] = chunks + (1 if chunks > 1 else 0)
@@ -730,6 +752,7 @@ class Pipeline:
                 role: self.config.runtime(role)[0]
                 for role in (
                     "literature",
+                    "overview",
                     "manuscript",
                     "concepts",
                     "linking",
@@ -743,6 +766,7 @@ class Pipeline:
             "new": [k for k in snapshot if k not in state["papers"]],
             "modified": [k for k in changed_papers if k in state["papers"]],
             "unchanged": [k for k in snapshot if k not in changed_papers],
+            "summary_only": sorted(k for k, role in paper_roles.items() if role == "overview"),
             "processable": [k for k in snapshot if k not in skipped],
             "skipped": skipped,
             "partial_candidates": partial_candidates,
@@ -831,10 +855,11 @@ class Pipeline:
                 else 1,
                 attempt_fingerprint=attempt,
                 source_signature=source_signature(snapshot[key]),
-                summary_recipe=summary_recipe,
-                agent_recipe=stage_recipe(self.config, "literature"),
+                summary_recipe=paper_recipes[paper_roles[key]],
+                agent_recipe=stage_recipe(self.config, paper_roles[key]),
+                processing_role=paper_roles[key],
                 metadata=snapshot[key]["metadata"],
-                fingerprint=digest([snapshot[key]["fingerprint"], summary_recipe]),
+                fingerprint=digest([snapshot[key]["fingerprint"], paper_recipes[paper_roles[key]]]),
             )
             if startup and key in skipped:
                 record = state["papers"][key]
@@ -886,6 +911,8 @@ class Pipeline:
             ("works", changed_works, "manuscript"),
         ):
             for key in keys:
+                if category == "papers":
+                    role = paper_roles[key]
                 record = state[category][key]
                 task = digest(
                     [
@@ -952,13 +979,14 @@ class Pipeline:
             item, old = snapshot[key], state["papers"][key]
             task = document_tasks[("papers", key)]
             processor.tasks.update(task, "running")
+            role = paper_roles[key]
             try:
-                provider = self.config.runtime("literature")[0]
+                provider = self.config.runtime(role)[0]
                 if provider in processor.blocked_providers:
                     raise OperationDeferred(processor.blocked_providers[provider])
-                result, pages, attachment_errors, unavailable = self.process_paper(
-                    key, item, old, processor, state
-                )
+                result, pages, attachment_errors, unavailable = (
+                    self.overview_paper if role == "overview" else self.process_paper
+                )(key, item, old, processor, state)
                 if result is not None:
                     content = summary_content(
                         result,
@@ -1014,7 +1042,8 @@ class Pipeline:
                     "category": "papers",
                     "key": key,
                     "library": self.config.zotero.get("library", "users/0"),
-                    "fingerprint": digest([item["fingerprint"], summary_recipe]),
+                    "fingerprint": digest([item["fingerprint"], paper_recipes[role]]),
+                    "analysis": SUMMARY_ONLY if role == "overview" else None,
                     "pages": pages,
                     "metadata": {
                         "zotero": item["metadata"],
@@ -1044,6 +1073,9 @@ class Pipeline:
                 notes[path] = bibliography(
                     notes[path], key, item["metadata"], self.config.zotero.get("library", "users/0")
                 )
+                notes[path] = set_analysis(
+                    notes[path], SUMMARY_ONLY if role == "overview" else None
+                )
                 changes[path] = notes[path]
                 old.pop("claim_review", None)
                 old.pop("claim_review_status", None)
@@ -1053,7 +1085,7 @@ class Pipeline:
                     f"Paper {key} partially processed; outstanding attachments: {', '.join(partial[key])}"
                 )
             old.update(
-                fingerprint=digest([item["fingerprint"], summary_recipe]),
+                fingerprint=digest([item["fingerprint"], paper_recipes[role]]),
                 note=path,
                 processed=path in notes,
                 status="successful",
@@ -1062,7 +1094,10 @@ class Pipeline:
                 error="; ".join(partial.get(key, {}).values()) or None,
                 retryable=bool(attachment_errors),
             )
-            if not verification:
+            if not verification and role == "overview":
+                # Original passages serve graph retrieval, which skips summary-only notes.
+                old.pop("passages", None)
+            elif not verification:
                 old["passages"] = self.store_passages(key, item["fingerprint"], pages)
             self.save(state, changes)
             processor.tasks.update(task, "completed")
@@ -1252,7 +1287,8 @@ class Pipeline:
             phase_error = transport_error = None
             note_failures, unfinished = {}, set()
             try:
-                for name in set(concept_registry.data["documents"]) - notes.keys():
+                # Includes notes that became summary-only: they leave concept retrieval.
+                for name in set(concept_registry.data["documents"]) - graph_notes(notes).keys():
                     concept_registry.remove(name)
                 indexed = 0
                 for name, text in sorted(scientific_notes(notes).items()):
@@ -1702,7 +1738,10 @@ class Pipeline:
 
     def authenticate_agent(self, papers, works, graph_needed):
         if isinstance(self.agent, LLMRunner):
-            roles = (["literature"] if papers else []) + (["manuscript"] if works else [])
+            paper_roles = getattr(self, "_paper_roles", {})
+            roles = sorted({paper_roles.get(k, "literature") for k in papers}) + (
+                ["manuscript"] if works else []
+            )
             if graph_needed:
                 roles += ["concepts", "linking", "synthesis", "maintenance"]
             self.agent.authenticate(roles)
@@ -1838,6 +1877,184 @@ class Pipeline:
             processor.remember(result, verification)
         return result, pages, errors, unavailable
 
+    def overview_paper(self, key, item, old, processor, state):
+        """Summary-only parent: one bounded request over the opening pages, no detail.
+
+        Readable main attachments are preferred (all readable ones when none is main).
+        Their pages are supplied in order up to processing.overview_chars; later pages and
+        the remaining attachments are not read, and the note says so. Headings detected
+        across the whole text accompany the request as untrusted navigational hints.
+        """
+        attachment_states = old.setdefault("attachment_processing", {})
+        extracted, errors, unavailable, all_pages = {}, {}, {}, []
+        for attachment in item["attachments"]:
+            attachment_key = attachment["key"]
+            if attachment["classification"] == "ignore":
+                attachment_states[attachment_key] = {
+                    "completeness": "metadata_only",
+                    "ignored": True,
+                    "reason": attachment.get("reason", "unsupported format or configured ignore"),
+                }
+                if (
+                    self.config.data.get("attachments", {}).get("overrides", {}).get(attachment_key)
+                    != "ignore"
+                ):
+                    unavailable[attachment_key] = attachment.get(
+                        "reason", "unsupported attachment format"
+                    )
+                continue
+            entry = {
+                "source_fingerprint": attachment.get("sha256"),
+                "classification": attachment["classification"],
+                "completeness": "metadata_only",
+                "recipe": stage_recipe(self.config, "overview"),
+            }
+            attachment_states[attachment_key] = entry
+            if attachment.get("error"):
+                unavailable[attachment_key] = attachment["error"]
+                entry["error"] = attachment["error"]
+                continue
+            try:
+                path = Path(attachment["path"])
+                pages = [
+                    {**p, "classification": attachment["classification"]}
+                    for p in processor.extract(path, attachment_key, attachment["sha256"])
+                ]
+                if file_hash(path) != attachment["sha256"]:
+                    raise VaultError("PDF changed while extracting; retry sync")
+            except (VaultError, OSError) as exc:
+                errors[attachment_key] = str(exc)
+                entry.update(completeness="failed", error=str(exc))
+                continue
+            entry["page_processing"] = page_coverage(pages)
+            all_pages.extend(pages)
+            if usable_pages(pages):
+                extracted[attachment_key] = (attachment, pages)
+            else:
+                unavailable[attachment_key] = coverage_error(pages) or "no extractable text"
+                entry.update(summary="unavailable", error=unavailable[attachment_key])
+        self.save(state)
+        chosen = [k for k, (a, _) in extracted.items() if a["classification"] == "main"] or list(
+            extracted
+        )
+        if not chosen:
+            old["completeness"] = (
+                "partial"
+                if any(p.get("incomplete") for p in all_pages)
+                else "failed"
+                if errors
+                else "metadata_only"
+            )
+            return None, all_pages, errors, unavailable
+        source_pages = [p for k in chosen for p in usable_pages(extracted[k][1])]
+        header = {
+            "item_key": key,
+            "metadata": item["metadata"],
+            "attachments": [extracted[k][0] for k in chosen],
+            "processing_stage": "summary-only overview: opening pages only; later pages were not read",
+        }
+        budget = payload_budget(self.config, "overview")
+        hints = outline(source_pages)
+        if size(hints) > budget // 8:
+            hints = [h for h in hints if h["level"] == 1]
+        while hints and size(hints) > budget // 8:
+            hints = hints[: len(hints) // 2]
+        if hints:
+            header["source_outline_hints"] = hints
+        window = next(
+            processor.batches(
+                "overview", header, source_pages, self.config.processing("overview_chars")
+            )
+        )["pages"]
+
+        def request(window):
+            read = {}
+            for record in window:
+                read.setdefault(record["source"], []).append(record["locator"])
+            coverage = []
+            for source, locators in read.items():
+                pages = extracted[source][1]
+                last = window[max(i for i, r in enumerate(window) if r["source"] == source)]
+                whole = next(p for p in pages if p["locator"] == last["locator"])
+                coverage.append(
+                    {
+                        "source": source,
+                        "first": locators[0],
+                        "last": locators[-1],
+                        "last_in_part": last.get("character_offset", 0) + len(last["text"])
+                        < len(whole["text"]),
+                        "total_pages": len(pages),
+                    }
+                )
+            supplied = {(r["source"], r["locator"]) for r in window}
+            processing = [
+                c
+                for k in chosen
+                for c in page_coverage(extracted[k][1])
+                if (c["source"], c["locator"]) in supplied
+            ]
+            return {
+                **header,
+                "overview_coverage": coverage,
+                "page_processing": processing,
+                "pages": window,
+            }
+
+        payload = request(window)
+        while len(window) > 1 and not fits(self.config, "overview", payload):
+            window = window[:-1]
+            payload = request(window)
+        result = processor.run("overview", payload)
+        for k in chosen:
+            attachment = extracted[k][0]
+            if file_hash(Path(attachment["path"])) != attachment["sha256"]:
+                raise VaultError("PDF changed while summarizing; retry sync")
+        # Unreadable pages within the supplied range are disclosed; later pages were never due.
+        unreadable = []
+        for k in chosen:
+            pages = extracted[k][1]
+            supplied = [r["locator"] for r in window if r["source"] == k]
+            if supplied:
+                end = next(i for i, p in enumerate(pages) if p["locator"] == supplied[-1])
+                unreadable.extend(p for p in pages[: end + 1] if not usable_pages([p]))
+            attachment_states[k].update(
+                completeness="summary_only",
+                summary="overview",
+                pages=list(dict.fromkeys(supplied)),
+            )
+        skipped = sorted(set(extracted) - set(chosen))
+        for k in skipped:
+            attachment_states[k].update(summary="not read (summary-only)")
+        spans = []
+        for c in payload["overview_coverage"]:
+            span = c["first"] if c["first"] == c["last"] else f"{c['first']} to {c['last']}"
+            spans.append(
+                f"{c['source']}: {span} of {c['total_pages']} pages"
+                + (f" ({c['last']} only in part)" if c["last_in_part"] else "")
+            )
+        notice = (
+            "Summary-only overview. This work is excluded from detailed analysis, concept "
+            "extraction and conceptual linking; record relationships manually in your own "
+            "notes. Only these opening pages were supplied to the overview agent: "
+            + "; ".join(spans)
+            + ". Later pages were not read."
+        )
+        if skipped:
+            notice += " Attachments not read: " + ", ".join(
+                f"{k} ({extracted[k][0]['classification']})" for k in skipped
+            )
+            notice += "."
+        verification = processor.warnings_for(result)
+        result = deepcopy(result)
+        result["summary"] = notice + "\n\n" + result["summary"]
+        if errors or unavailable:
+            result["summary"] += "\n\nIncomplete coverage: " + "; ".join(
+                f"{k}: {v}" for k, v in sorted({**errors, **unavailable}.items())
+            )
+        processor.remember(result, verification)
+        old["completeness"] = "partial" if errors or unavailable else "summary_only"
+        return result, [*window, *unreadable], errors, unavailable
+
     def pending_concepts(self, proposals: dict, notes: dict) -> list[dict]:
         """New concepts proposed by pending link reviews and not created yet.
 
@@ -1939,6 +2156,12 @@ class Pipeline:
         registry, changes = deepcopy(state["proposals"]), {}
         proposed = {c["path"]: c for c in payload.get("proposed_concepts", [])}
         for candidate in result.get("links", []):
+            if any(
+                summary_only(notes.get(endpoint, ""))
+                for endpoint in (candidate["source"], candidate["target"])
+            ):
+                # The user links summary-only works manually; they are never proposed.
+                continue
             reused = proposed.get(candidate["target"])
             if reused and candidate["target_concept"] is None and candidate["target"] not in notes:
                 # Reusing a pending concept by its exact path: carry the pending
@@ -2630,6 +2853,7 @@ class Pipeline:
                 role: self.config.runtime(role)[0]
                 for role in (
                     "literature",
+                    "overview",
                     "manuscript",
                     "concepts",
                     "linking",

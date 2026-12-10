@@ -3,7 +3,7 @@ import { keepScroll } from './dom';
 import { RecordValue, isRecord, redact } from './protocol';
 
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
-const validCollectionKey = /^[A-Z0-9]{8}$/;
+const zoteroKey = /^[A-Z0-9]{8}$/;
 const workFields = [
   ['id', 'Work ID', 'A stable identifier such as draft-2026. Changing an ID registers a different work.'],
   ['title', 'Title', 'Name shown in the personal works registry.'],
@@ -12,6 +12,8 @@ const workFields = [
   ['source_path', 'Source file', 'Path to the main LaTeX or PDF file, absolute or relative to the vault.'],
   ['bibliography_path', 'Bibliography file', 'Optional path to a bibliography, under an authorized source folder.'],
 ] as const;
+// Long collections stay usable: selected items come first, the filter finds the rest.
+const shownLiterature = 50;
 
 export class ProjectSettingsModal extends Modal {
   private zotero: RecordValue;
@@ -24,6 +26,12 @@ export class ProjectSettingsModal extends Modal {
   private savedWorks: Set<RecordValue>;
   // Works whose section the user collapsed; the others open, as new works should.
   private collapsed = new WeakSet<RecordValue>();
+  // Summary-only choices: undefined when the report predates them, so a save leaves them alone.
+  private originalSummary?: string[];
+  private selected = new Set<string>();
+  private otherKeys = '';
+  private literature: RecordValue[];
+  private filter = '';
 
   constructor(
     app: App, private report: RecordValue,
@@ -37,6 +45,13 @@ export class ProjectSettingsModal extends Modal {
     this.works = Array.isArray(report.works) ? report.works.filter(isRecord).map(work => ({ ...work })) : [];
     this.savedWorks = new Set(this.works);
     this.roots = Array.isArray(report.source_roots) ? report.source_roots.map(text).join('\n') : '';
+    this.literature = Array.isArray(report.literature) ? report.literature.filter(isRecord) : [];
+    if (Array.isArray(report.summary_only)) {
+      this.originalSummary = report.summary_only.map(text).filter(Boolean);
+      const known = new Set(this.literature.map(row => text(row.key)));
+      this.selected = new Set(this.originalSummary.filter(key => known.has(key)));
+      this.otherKeys = this.originalSummary.filter(key => !known.has(key)).join('\n');
+    }
   }
 
   onOpen(): void { this.render(); }
@@ -64,7 +79,7 @@ export class ProjectSettingsModal extends Modal {
       }));
     const choices = Array.isArray(this.catalog.collections) ? this.catalog.collections.filter(isRecord) : [];
     const key = text(this.zotero.collection_key);
-    const selected = validCollectionKey.test(key) ? key : '';
+    const selected = zoteroKey.test(key) ? key : '';
     const sameLibrary = this.catalog.collection_library === this.zotero.library;
     new Setting(el).setName('Collection').setDesc('Collections are shown with their parent folders and Zotero keys.')
       .addDropdown(input => {
@@ -81,6 +96,7 @@ export class ProjectSettingsModal extends Modal {
     new Setting(el).setName('Include subcollections')
       .addToggle(input => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy)
         .onChange(value => { this.zotero.include_subcollections = value; }));
+    if (this.originalSummary) this.buildSummaryOnly(el);
     el.createEl('h3', { text: 'Personal works' });
     new Setting(el).setName('Authorized source folders').setDesc('One folder per line. Add the folders that contain originals, LaTeX includes, and bibliographies.')
       .addTextArea(input => input.setValue(this.roots).setDisabled(this.busy).onChange(value => { this.roots = value; }));
@@ -108,23 +124,77 @@ export class ProjectSettingsModal extends Modal {
       .addButton(button => button.setButtonText('Save project settings').setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
   }
 
+  private buildSummaryOnly(el: HTMLElement): void {
+    el.createEl('h3', { text: 'Summary-only literature' });
+    el.createEl('p', { text: 'For books and long reviews: a selected item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. Either save button below keeps these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes.' });
+    const tag = text(this.report.summary_only_tag);
+    if (tag) el.createEl('p', { text: `Items tagged ${tag} in Zotero are always summary-only. Remove the tag in Zotero to analyze one in full.` });
+    if (this.literature.length) {
+      new Setting(el).setName('Filter').setDesc('Search by title, author, year or key.')
+        .addText(input => input.setPlaceholder('Filter literature').setValue(this.filter).onChange(value => {
+          this.filter = value; this.buildLiterature(list);
+        }));
+      const list = el.createDiv();
+      this.buildLiterature(list);
+    } else {
+      el.createEl('p', { text: 'No literature has been synchronized yet. Run a sync to choose from your collection, or enter parent item keys below.' });
+    }
+    new Setting(el).setName('Other parent item keys').setDesc('One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.')
+      .addTextArea(input => input.setValue(this.otherKeys).setDisabled(this.busy).onChange(value => { this.otherKeys = value; }));
+  }
+
+  /** Rebuilds only the list, so typing in the filter keeps its focus. */
+  private buildLiterature(list: HTMLElement): void {
+    list.empty();
+    const query = this.filter.trim().toLocaleLowerCase();
+    const on = (row: RecordValue) => row.tagged === true || this.selected.has(text(row.key));
+    const matches = this.literature.filter(row => !query
+      || [row.title, row.byline, row.key].map(text).join(' ').toLocaleLowerCase().includes(query));
+    const shown = [...matches.filter(on), ...matches.filter(row => !on(row))].slice(0, shownLiterature);
+    for (const row of shown) {
+      const key = text(row.key);
+      const current = row.processed_as === 'summary_only' ? 'currently summary-only'
+        : row.processed_as === 'full' ? 'currently analyzed in full' : 'not processed yet';
+      const description = [text(row.byline), key, row.tagged === true ? 'tagged in Zotero' : '', current].filter(Boolean).join(' · ');
+      new Setting(list).setName(text(row.title) || key).setDesc(description)
+        .addToggle(input => input.setValue(on(row)).setDisabled(this.busy || row.tagged === true).onChange(value => {
+          if (value) this.selected.add(key); else this.selected.delete(key);
+        }));
+    }
+    if (!matches.length) list.createEl('p', { text: 'No literature matches the filter.' });
+    else if (matches.length > shown.length) list.createEl('p', { text: `Showing ${shown.length} of ${matches.length} items. Type in the filter to find others.` });
+  }
+
+  /** Keeps the saved order, so an unchanged selection does not rewrite config.yaml. */
+  private summaryOnly(): string[] | undefined {
+    if (!this.originalSummary) return undefined;
+    const other = this.otherKeys.split(/[\s,]+/).map(key => key.trim()).filter(Boolean);
+    const invalid = other.find(key => !zoteroKey.test(key));
+    if (invalid) throw new Error(`${invalid} is not a Zotero item key. Enter 8-character keys such as ABCD1234, one per line.`);
+    const wanted = new Set([...this.selected, ...other]);
+    return [...new Set([...this.originalSummary.filter(key => wanted.has(key)), ...wanted])];
+  }
+
   private async persist(includeCollection: boolean): Promise<void> {
     if (includeCollection) {
-      if (this.library !== this.zotero.library || !validCollectionKey.test(text(this.zotero.collection_key))) {
+      if (this.library !== this.zotero.library || !zoteroKey.test(text(this.zotero.collection_key))) {
         new Notice('Choose a Zotero collection, or use Save personal works to save the registry on its own.');
         return;
       }
     }
     await this.run(async () => {
+      const summaryOnly = this.summaryOnly();
       const result = await this.save({
         plan_token: this.report.plan_token,
         ...(includeCollection ? { zotero: this.zotero } : {}),
         source_roots: this.roots.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
         works: this.works,
+        ...(summaryOnly ? { summary_only: summaryOnly } : {}),
       });
       if (!result) return;
       this.report = { ...this.report, ...result };
       this.savedWorks = new Set(this.works);
+      if (summaryOnly) this.originalSummary = summaryOnly;
       new Notice(includeCollection ? 'Research Vault project settings saved.' : 'Personal works saved.');
       if (includeCollection) this.close();
     });

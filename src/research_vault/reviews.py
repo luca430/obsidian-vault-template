@@ -21,6 +21,7 @@ from .notes import (
     impact,
     new_note,
     references,
+    set_analysis,
     summary_content,
     update_note,
     valid_note,
@@ -643,6 +644,7 @@ def apply_decisions(
                     context["metadata"]["zotero"],
                     context.get("library", "users/0"),
                 )
+                notes[target] = set_analysis(notes[target], context.get("analysis"))
             changes[target] = notes[target]
             current.update(claim_review_status="approved", processed=True)
         elif kind == "link":

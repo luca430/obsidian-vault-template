@@ -335,7 +335,7 @@ class Processor:
 
         def check(result):
             warnings = []
-            if role in {"literature", "manuscript"}:
+            if role in {"literature", "overview", "manuscript"}:
                 self.remember(result, validate_summary(result, payload["pages"]))
                 missing = missing_evidence_sources(result, payload["pages"])
                 if missing:
@@ -494,14 +494,15 @@ class Processor:
             reusable=extraction_complete,
         )
 
-    def batches(self, role, header, pages):
+    def batches(self, role, header, pages, limit=None):
+        limit = limit or self.config.processing("chunk_chars")
         budget = payload_budget(self.config, role)
         # JSON escaping can expand characters sixfold. Check actual serialized sizes too.
         room = budget - size({**header, "pages": []}) - 256
         if room < 512:
             raise VaultError("Instructions/metadata/output reserve leave no usable document budget")
         context = min(self.config.processing("chunk_context_chars"), max(0, room // 48))
-        chars = min(self.config.processing("chunk_chars"), max(1, room // 6 - 2 * context))
+        chars = min(limit, max(1, room // 6 - 2 * context))
         batch = []
         for page in section_chunks(pages, chars, context):
             if not fits(self.config, role, {**header, "pages": [page]}):
@@ -509,7 +510,7 @@ class Processor:
                     "Source locator/metadata exceeds per-request budget; no truncation"
                 )
             if batch and (
-                size(batch + [page]) > self.config.processing("chunk_chars")
+                size(batch + [page]) > limit
                 or not fits(self.config, role, {**header, "pages": batch + [page]})
             ):
                 yield {**header, "pages": batch}
