@@ -475,7 +475,8 @@ class Processor:
     def warnings_for(self, result):
         return self.summary_warnings.get(digest(result), [])
 
-    def extract(self, path, source, sha256):
+    def extract(self, path, source, sha256, ocr_chars=None):
+        """Cached extraction; ocr_chars limits OCR to the opening pages (see sources.pdf)."""
         self.task_context = None
         key = [self.extraction_recipe, source, sha256]
 
@@ -489,8 +490,8 @@ class Processor:
 
         return self.cached(
             "extractions",
-            key,
-            lambda: pdf(path, source, self.config.ocr, page_cache),
+            key if ocr_chars is None else key + ["ocr_chars", ocr_chars],
+            lambda: pdf(path, source, self.config.ocr, page_cache, ocr_chars),
             reusable=extraction_complete,
         )
 

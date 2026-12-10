@@ -161,7 +161,18 @@ def extract_pdf_page(document, index: int, source: str, settings: dict) -> dict:
     return record
 
 
-def pdf(path: Path, source: str, ocr: dict | None = None, page_cache=None) -> list[dict]:
+# Reason recorded for scanned pages beyond a summary-only item's opening pages.
+OCR_BEYOND_OPENING = "OCR not run: summary-only items are read only from their opening pages"
+
+
+def pdf(
+    path: Path, source: str, ocr: dict | None = None, page_cache=None, ocr_chars=None
+) -> list[dict]:
+    """Every page's native text; OCR for deficient pages.
+
+    With ocr_chars, OCR stops once the pages so far supply that much usable text: later
+    pages keep their native text only, and pages without it are recorded as not read.
+    """
     settings = {**OCR_DEFAULTS, **(ocr or {})}
     try:
         import pymupdf
@@ -169,13 +180,27 @@ def pdf(path: Path, source: str, ocr: dict | None = None, page_cache=None) -> li
         with pymupdf.open(path) as document:
             if document.needs_pass:
                 raise VaultError(f"Encrypted PDF: {path.name}")
-            pages = []
+            pages, supplied = [], 0
             for i in range(len(document)):
+                opening = ocr_chars is None or supplied < ocr_chars
 
-                def extract():
-                    return extract_pdf_page(document, i, source, settings)
+                def extract(opening=opening):
+                    page = extract_pdf_page(
+                        document, i, source, settings if opening else {**settings, "enabled": False}
+                    )
+                    if not opening and settings["enabled"] and "reason" in page:
+                        old = "OCR disabled; no OCR was performed"
+                        page["reason"] = page["reason"].replace(old, OCR_BEYOND_OPENING)
+                        page["extraction_warnings"] = [
+                            w.replace(old, OCR_BEYOND_OPENING) for w in page["extraction_warnings"]
+                        ]
+                    return page
 
-                pages.append(page_cache(i, extract) if page_cache else extract())
+                # Native-only pages beyond the opening are never cached as OCR results.
+                page = page_cache(i, extract) if page_cache and opening else extract()
+                if page.get("extraction_status") != "unprocessed":
+                    supplied += len(page["text"].strip())
+                pages.append(page)
             if not pages:
                 raise VaultError("PDF has no pages")
     except Exception as exc:

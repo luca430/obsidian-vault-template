@@ -12,7 +12,7 @@ import yaml
 
 from research_vault import sources
 from research_vault.config import Config
-from research_vault.recipes import stage_recipe
+from research_vault.recipes import document_recipe, stage_recipe
 from research_vault.storage import VaultError
 
 NATIVE = "Native scientific evidence with stated assumptions."
@@ -466,13 +466,29 @@ def test_invalid_ocr_config_is_rejected(vault, settings):
         Config.load(root)
 
 
-def test_ocr_configuration_invalidates_extraction_and_summary_contracts(vault):
+def test_ocr_configuration_invalidates_extraction_and_summaries_of_pages_needing_ocr(vault):
     pipeline = vault[-1]
-    before = {
-        s: stage_recipe(pipeline.config, s) for s in ("extraction", "literature", "synthesis")
-    }
+    stages = ("extraction", "literature", "synthesis")
+    native = [{"extraction_status": "text", "incomplete": False}]
+    scanned = [*native, {"extraction_status": "unprocessed", "incomplete": True}]
+
+    def recipes():
+        literature = stage_recipe(pipeline.config, "literature")
+        return {
+            **{s: stage_recipe(pipeline.config, s) for s in stages},
+            "native": document_recipe(pipeline.config, literature, native),
+            "scanned": document_recipe(pipeline.config, literature, scanned),
+        }
+
+    before = recipes()
     enable_ocr(pipeline)
-    after = {s: stage_recipe(pipeline.config, s) for s in before}
+    after = recipes()
     assert before["extraction"] != after["extraction"]
-    assert before["literature"] != after["literature"]
+    # Run settings matter only to documents whose recorded pages lacked native text.
+    assert before["literature"] == after["literature"]
+    assert before["native"] == after["native"] == before["literature"]
+    assert before["scanned"] != after["scanned"]
     assert before["synthesis"] == after["synthesis"]
+    # The threshold decides which pages lack text, so it affects every summary.
+    pipeline.config.data["ocr"] = {"enabled": True, "min_text_chars": 500}
+    assert stage_recipe(pipeline.config, "literature") != after["literature"]

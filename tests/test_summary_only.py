@@ -7,11 +7,13 @@ import pytest
 import yaml
 from conftest import link, write_pdf
 
+from research_vault import sources as research_sources
 from research_vault.config import Config
 from research_vault.notes import set_analysis
 from research_vault.pipeline import Pipeline
 from research_vault.project_settings import inspect_project, save_project
 from research_vault.scientific import graph_signature, summary_only
+from research_vault.sources import OCR_BEYOND_OPENING
 from research_vault.storage import VaultError, frontmatter
 from research_vault.zotero import Zotero
 
@@ -295,3 +297,44 @@ def test_project_settings_list_the_zotero_collection_and_fall_back_to_the_last_s
         report["literature_source"] == "sync" and report["literature_error"] == "Zotero unavailable"
     )
     assert {row["key"] for row in report["literature"]} == {"BOOK0001", "PAPER001"}
+
+
+def test_ocr_reads_only_the_opening_pages_of_a_summary_only_scan(vault, monkeypatch):
+    root, sources_dir, z, agent, _ = vault
+    document = pymupdf.open()
+    for _ in range(12):
+        document.new_page()  # Image-only pages: no native text.
+    document.save(sources_dir / "scan.pdf")
+    document.close()
+    z.paper(
+        "SCAN0001",
+        [("PDF00020", sources_dir / "scan.pdf", "main")],
+        tags=[{"tag": "research-vault:summary-only"}],
+    )
+    recognized = []
+
+    def fake_ocr(page, settings):
+        recognized.append(page.number + 1)
+        return f"Recognized page {page.number + 1}. " + "Synthetic scanned text. " * 60
+
+    monkeypatch.setattr(research_sources, "ocr_page", fake_ocr)
+    config = configure(root, processing={"overview_chars": 4000}, ocr={"enabled": True})
+    pipeline = Pipeline(config, z, agent)
+    pipeline.sync()
+
+    # About 1500 characters per page: OCR stops once 4000 characters are available.
+    assert recognized == [1, 2, 3]
+    pages = pipeline.state()["papers"]["SCAN0001"]["attachment_processing"]["PDF00020"]
+    reasons = [p.get("reason", "") for p in pages["page_processing"]]
+    assert all(OCR_BEYOND_OPENING in reason for reason in reasons[3:])
+    assert [p["extraction_status"] for p in pages["page_processing"][:3]] == ["ocr"] * 3
+    [payload] = [p for r, p in agent.calls if r == "overview"]
+    assert "Recognized page 1." in str(payload["pages"])
+    text = (root / "Literature/Synthetic item — SCAN0001.md").read_text()
+    assert "Later pages were not read" in text
+
+    # Opening pages come from the page cache; nothing is recognized again.
+    recognized.clear()
+    agent.calls.clear()
+    pipeline.sync()
+    assert recognized == [] and agent.calls == []

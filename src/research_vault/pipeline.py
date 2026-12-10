@@ -1899,7 +1899,8 @@ class Pipeline:
         Readable main attachments are preferred (all readable ones when none is main).
         Their pages are supplied in order up to processing.overview_chars; later pages and
         the remaining attachments are not read, and the note says so. Headings detected
-        across the whole text accompany the request as untrusted navigational hints.
+        in the native text of all pages accompany the request as untrusted navigational
+        hints. OCR runs only until the opening pages supply overview_chars of text.
         """
         attachment_states = old.setdefault("attachment_processing", {})
         extracted, errors, unavailable, all_pages = {}, {}, {}, []
@@ -1934,7 +1935,13 @@ class Pipeline:
                 path = Path(attachment["path"])
                 pages = [
                     {**p, "classification": attachment["classification"]}
-                    for p in processor.extract(path, attachment_key, attachment["sha256"])
+                    # OCR only what the overview can use: its opening pages.
+                    for p in processor.extract(
+                        path,
+                        attachment_key,
+                        attachment["sha256"],
+                        ocr_chars=self.config.processing("overview_chars"),
+                    )
                 ]
                 if file_hash(path) != attachment["sha256"]:
                     raise VaultError("PDF changed while extracting; retry sync")

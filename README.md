@@ -779,8 +779,11 @@ For a summary-only item:
   readable main attachments, in order, up to `processing.overview_chars`
   (default 60000 characters, typically front matter, table of contents, preface and
   introduction). Supplementary attachments are not read when a main attachment is
-  readable. Headings detected across the whole text accompany the request as
-  untrusted hints, so the overview can describe how the work is organized.
+  readable. Headings detected in the native text of all pages accompany the request
+  as untrusted hints, so the overview can describe how the work is organized.
+  With OCR enabled, OCR runs only on the opening pages, until they supply
+  `overview_chars` of text: a scanned book is not OCR'd in full, and its later
+  scanned pages are recorded as not read.
 - **Honest coverage.** The note opens with the exact pages that were read and states
   that later pages and the other attachments were not read. Its coverage is
   `summary_only` (see Stage A), which is not reported as a limitation.
