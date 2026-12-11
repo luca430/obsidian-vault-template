@@ -1,10 +1,12 @@
-import { App, MarkdownView, Modal, Notice, Setting, TFile } from 'obsidian';
+import { ItemView, MarkdownView, Notice, Setting, TFile, WorkspaceLeaf } from 'obsidian';
 import type { DropdownComponent } from 'obsidian';
 import { keepScroll } from './dom';
 import { RecordValue, isRecord } from './protocol';
 
 // Tabs follow the order that keeps reviews valid: each step changes notes that the
 // later steps depend on. The order is suggested, never enforced.
+export const REVIEW_VIEW = 'research-vault-reviews';
+
 export const TABS = [
   { id: 'summaries', kinds: ['claim'], label: 'Summaries',
     hint: 'Summary drafts rewrite literature and manuscript notes. Settle them first, so links that quote those notes stay valid.' },
@@ -86,6 +88,21 @@ export function defaultChoices(report: RecordValue): Map<string, Choice> {
   return choices;
 }
 
+/** Choices still offered after a reload: a reload never drops work in progress, but a
+ * choice for a review that is gone, changed state or got a new draft is dropped. */
+export function keptChoices(previous: Map<string, Choice>, report: RecordValue): Map<string, Choice> {
+  const choices = defaultChoices(report);
+  const items = new Map(records(report.items).map(item => [text(item.id), item]));
+  for (const [id, choice] of previous) {
+    const item = items.get(id);
+    if (!item || !choiceOptions(item).some(([option]) => option === choice.action)) continue;
+    const draft = isRecord(item.summary) && isRecord(item.summary.draft) ? item.summary.draft : {};
+    if (choice.action === 'rewrite' && choice.token !== text(draft.token)) continue;
+    choices.set(id, choice);
+  }
+  return choices;
+}
+
 export function buildRequest(choices: Map<string, Choice>, groups: Map<string, GroupChoice>): RecordValue {
   return {
     choices: [...choices].map(([id, choice]) => choice.action === 'rewrite'
@@ -104,31 +121,48 @@ function conceptName(path: string): string {
   return path.replace(/^Concepts\//, '').replace(/\.md$/, '');
 }
 
-export class ReviewCenterModal extends Modal {
-  private choices: Map<string, Choice>;
+/**
+ * Reviews in a workspace pane beside the notes, so a note stays readable and editable
+ * while its reviews are decided. Obsidian may restore the pane at startup before any
+ * command ran: it then offers to load the reviews instead of running Python on its own.
+ */
+export class ReviewCenterView extends ItemView {
+  private report?: RecordValue;
+  private tab: TabId = 'summaries';
+  private choices = new Map<string, Choice>();
   private groups = new Map<string, GroupChoice>();
-  // The user's version of each rewrite's new passages, kept across re-renders.
+  // The user's version of each rewrite's new passages by review and draft, kept across re-renders.
   private replacements = new Map<string, string[]>();
   private dropdowns = new Map<string, DropdownComponent>();
   private footer?: HTMLElement;
   private tabButtons = new Map<TabId, HTMLElement>();
   private messages: string[] = [];
   private working = false;
-  // Set when the window closes to hand over to another command.
-  private handedOff = false;
-  constructor(app: App, private host: ReviewHost, private report: RecordValue, private tab: TabId = suggestedTab(report)) {
-    super(app);
-    this.choices = defaultChoices(report);
-  }
-  onOpen(): void { this.render(); }
-  onClose(): void { this.contentEl.empty(); if (!this.handedOff) this.host.closed(); }
+  constructor(leaf: WorkspaceLeaf, private host: ReviewHost) { super(leaf); }
+  getViewType(): string { return REVIEW_VIEW; }
+  getDisplayText(): string { return 'Reviews'; }
+  getIcon(): string { return 'list-checks'; }
+  async onOpen(): Promise<void> { this.contentEl.addClass('research-vault-view'); this.render(false); }
+  async onClose(): Promise<void> { this.contentEl.empty(); this.host.closed(); }
 
-  private handOff(next: () => void): void { this.handedOff = true; this.close(); next(); }
+  /** Show a newly loaded report, on the given tab or the first with work. Choices
+   * still offered stay chosen: reloading never discards decisions in progress. */
+  show(report: RecordValue, tab?: TabId): void {
+    const first = !this.report;
+    this.choices = this.report ? keptChoices(this.choices, report) : defaultChoices(report);
+    const candidates = new Set(records(report.concept_candidates).map(group => text(group.id)));
+    for (const id of [...this.groups.keys()]) if (!candidates.has(id)) this.groups.delete(id);
+    this.report = report;
+    const changed = first || (tab !== undefined && tab !== this.tab);
+    if (first || tab) this.tab = tab ?? suggestedTab(report);
+    this.render(!changed);
+  }
 
   /** Open a note; with lines, scroll to them and select them when the note is in the editor. */
   private openFile(file: string, lines?: number[]): void {
     const target = this.app.vault.getAbstractFileByPath(file);
     if (!(target instanceof TFile)) { new Notice(`${file} is not in this vault.`); return; }
+    // The most recent note pane, never this one: reviews stay visible beside the note.
     const leaf = this.app.workspace.getLeaf(false);
     if (!lines) { void leaf.openFile(target); return; }
     // Editor lines count from 0; review lines count from 1, as the editor shows them.
@@ -137,13 +171,14 @@ export class ReviewCenterModal extends Modal {
       const view = leaf.view;
       if (!(view instanceof MarkdownView) || view.getMode() !== 'source') return;
       const editor = view.editor;
-      if (last >= editor.lineCount()) return;  // The note changed since the window loaded.
+      if (last >= editor.lineCount()) return;  // The note changed since the pane loaded.
       const from = { line: first, ch: 0 }, to = { line: last, ch: editor.getLine(last).length };
       editor.setSelection(from, to);
       editor.scrollIntoView({ from, to }, true);
     });
   }
 
+/** After a batch ran: its choices are done, so every choice starts afresh. */
   private reset(report: RecordValue): void {
     this.report = report;
     this.choices = defaultChoices(report);
@@ -151,23 +186,25 @@ export class ReviewCenterModal extends Modal {
     this.replacements.clear();
   }
 
+  /** Load the reviews again, for example after editing a note they quote. */
   private async reload(): Promise<void> {
+    if (this.host.busy()) { new Notice('A Research Vault command is already running.'); return; }
     const report = await this.host.load();
-    if (report) { this.reset(report); this.render(); }
+    if (report) this.show(report);
   }
 
-  /** Rebuild the window; keep the scroll position unless the list itself changes (tab switch).
+  /** Rebuild the pane; keep the scroll position unless the list itself changes (tab switch).
    * Choosing never rebuilds: it only updates the tab counts and the Apply bar. */
   render(keep = true): void {
     if (keep) { keepScroll(this.contentEl, () => this.build(this.contentEl)); return; }
     this.build(this.contentEl);
-    // Depending on the theme, the frame or the content area scrolls; reset both.
-    for (const el of [this.modalEl, this.contentEl]) if (el) el.scrollTop = 0;
+    this.contentEl.scrollTop = 0;
   }
 
   private tabLabel(index: number): string {
-    const tab = TABS[index], counts = tabCounts(this.report), chosen = this.chosenIn(tab.id);
-    const next = suggestedTab(this.report);
+    const report = this.report ?? {};
+    const tab = TABS[index], counts = tabCounts(report), chosen = this.chosenIn(tab.id);
+    const next = suggestedTab(report);
     return `${index + 1}. ${tab.label} (${counts[tab.id]})${chosen ? ` · ${chosen} chosen` : ''}${tab.id === next && counts[tab.id] ? ' · next' : ''}`;
   }
 
@@ -181,7 +218,13 @@ export class ReviewCenterModal extends Modal {
     el.empty();
     this.dropdowns.clear();
     el.createEl('h2', { text: 'Reviews' });
-    el.createEl('p', { text: 'Choose what to do with each review, in any tab, then press Apply choices: everything runs together. Suggested order: Summaries, Concepts, Links, Revisions.', cls: 'setting-item-description' });
+    const report = this.report;
+    if (!report) {
+      el.createEl('p', { text: 'Reviews are not loaded yet.', cls: 'setting-item-description' });
+      new Setting(el).addButton(button => button.setButtonText('Load reviews').setCta().onClick(() => { void this.reload(); }));
+      return;
+    }
+    el.createEl('p', { text: 'Choose what to do with each review, in any tab, then press Apply choices: everything runs together. Suggested order: Summaries, Concepts, Links, Revisions. Notes open in the pane beside this one.', cls: 'setting-item-description' });
     for (const message of this.messages) el.createEl('p', { text: message, cls: 'research-vault-review-message' });
     const bar = el.createDiv({ cls: 'research-vault-tabs' });
     this.tabButtons.clear();
@@ -193,11 +236,11 @@ export class ReviewCenterModal extends Modal {
     const current = TABS.find(tab => tab.id === this.tab) ?? TABS[0];
     el.createEl('p', { text: current.hint });
     const body = el.createDiv({ cls: 'research-vault-review-list' });
-    if (current.id === 'concepts') this.renderConcepts(body);
-    const items = records(this.report.items).filter(item => (current.kinds as readonly string[]).includes(text(item.kind)));
+    if (current.id === 'concepts') this.renderConcepts(body, report);
+    const items = records(report.items).filter(item => (current.kinds as readonly string[]).includes(text(item.kind)));
     if (current.id === 'links') this.renderLinks(body, items);
     else for (const item of items) this.renderItem(body, item);
-    if (!items.length && !(current.id === 'concepts' && records(this.report.concept_candidates).length)) {
+    if (!items.length && !(current.id === 'concepts' && records(report.concept_candidates).length)) {
       body.createEl('p', { text: 'Nothing to review here.' });
     }
     this.footer = el.createDiv({ cls: 'research-vault-review-footer' });
@@ -206,7 +249,7 @@ export class ReviewCenterModal extends Modal {
 
   private chosenIn(tab: TabId): number {
     const kinds = (TABS.find(t => t.id === tab)?.kinds ?? []) as readonly string[];
-    const ids = new Set(records(this.report.items).filter(item => kinds.includes(text(item.kind))).map(item => text(item.id)));
+    const ids = new Set(records(this.report?.items).filter(item => kinds.includes(text(item.kind))).map(item => text(item.id)));
     return [...this.choices.keys()].filter(id => ids.has(id)).length + (tab === 'concepts' ? this.groups.size : 0);
   }
 
@@ -221,11 +264,12 @@ export class ReviewCenterModal extends Modal {
     const calls = agentCalls(this.choices, this.groups);
     footer.createEl('p', { text: total ? `${total} ${total === 1 ? 'choice' : 'choices'}${calls ? `, ${calls} of them ${calls === 1 ? 'runs' : 'run'} an agent` : ''}.` : 'No choices yet.' });
     new Setting(footer)
-      .addButton(button => button.setButtonText('Close').onClick(() => this.close()))
+      .addButton(button => button.setButtonText('Close').onClick(() => this.leaf.detach()))
+      .addButton(button => button.setButtonText('Reload').setDisabled(this.working).onClick(() => { void this.reload(); }))
       .addButton(button => button.setButtonText(this.working ? 'Working…' : 'Apply choices').setCta().setDisabled(this.working || !total).onClick(() => {
         if (calls) {
           this.host.confirm('Apply choices',
-            `${calls} of your choices run an agent (one LLM call each). Drafts and merges appear in this window for you to review; nothing they produce is written until you apply it.`,
+            `${calls} of your choices run an agent (one LLM call each). Drafts and merges appear in this pane for you to review; nothing they produce is written until you apply it.`,
             () => { void this.submit(); }, 'Apply choices');
         } else void this.submit();
       }));
@@ -262,8 +306,9 @@ export class ReviewCenterModal extends Modal {
   }
 
   private replacementsFor(id: string, draft: RecordValue): string[] {
-    if (!this.replacements.has(id)) this.replacements.set(id, records(draft.edits).map(edit => text(edit.replacement)));
-    return this.replacements.get(id)!;
+    const key = `${id}:${text(draft.token)}`;
+    if (!this.replacements.has(key)) this.replacements.set(key, records(draft.edits).map(edit => text(edit.replacement)));
+    return this.replacements.get(key)!;
   }
 
   private choiceControl(setting: Setting, item: RecordValue): void {
@@ -278,8 +323,8 @@ export class ReviewCenterModal extends Modal {
     });
   }
 
-  private renderConcepts(el: HTMLElement): void {
-    for (const group of records(this.report.concept_candidates)) {
+  private renderConcepts(el: HTMLElement, report: RecordValue): void {
+    for (const group of records(report.concept_candidates)) {
       const id = text(group.id);
       const row = el.createDiv({ cls: 'research-vault-review' });
       row.createEl('h4', { text: 'Similar concepts' });
@@ -297,10 +342,10 @@ export class ReviewCenterModal extends Modal {
         });
       });
     }
-    const catalog = records(this.report.concept_catalog);
+    const catalog = records(report.concept_catalog);
     if (catalog.length) {
       new Setting(el).setName('Concepts with different names').setDesc('Select concepts the name-based search did not group.')
-        .addButton(button => button.setButtonText('Choose concepts').onClick(() => this.handOff(() => this.host.compare(catalog, 'concepts'))));
+        .addButton(button => button.setButtonText('Choose concepts').onClick(() => this.host.compare(catalog, 'concepts')));
     }
   }
 

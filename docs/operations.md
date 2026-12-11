@@ -135,7 +135,7 @@ should use models and effort suitable for their evidence and mathematics.
 | Explicit concept consolidation comparison | LLM consolidation role; semantic equivalence is never inferred from names |
 | Requested merge of concepts the user declared equivalent | LLM consolidation role drafts the merge (`requested_operation: merge`); any other operation is rejected; still a pending review |
 | Edit draft for a revision on a generated note | LLM editing role; Python checks each passage is unique inside the managed section and writes only the exact previewed diff, only on explicit apply-edit, only if the note is unchanged |
-| Review decisions and revision acknowledgements from the review window | Deterministic Python writes only the review's status (`review batch`, `review decide`, `review done`); approvals are applied only after the separate preview |
+| Review decisions and revision acknowledgements from the reviews pane | Deterministic Python writes only the review's status (`review batch`, `review decide`, `review done`); approvals are applied only after the separate preview |
 | User-changed rewrite text | Python applies it only to the drafted passages of the generated section, refuses link syntax, and only if the note is unchanged since the draft |
 
 `operations.jsonl` records domain validation and cached reuse; `inference.jsonl`

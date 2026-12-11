@@ -41,6 +41,10 @@ export class App {
   located: { line?: number; selection?: [number, number] }[] = [];
   editorView?: MarkdownView;
   leaves: WorkspaceLeaf[] = [];
+  viewFactories = new Map<string, (leaf: WorkspaceLeaf) => ItemView>();
+  // The note pane a new split starts from, and each split made from it.
+  noteLeaf: WorkspaceLeaf | null = null;
+  splits: { from: WorkspaceLeaf; direction?: string }[] = [];
   metadataCache = { getFileCache: (_file: TFile) => ({ frontmatter: { status: 'pending' } }) };
   vault = {
     adapter: new FileSystemAdapter('/synthetic-vault'),
@@ -49,10 +53,14 @@ export class App {
   };
   workspace = {
     onLayoutReady: (callback: () => void) => this.ready.push(callback),
-    getLeavesOfType: (_type: string) => this.leaves,
-    getRightLeaf: (_split: boolean) => new WorkspaceLeaf(),
+    rootSplit: {},
+    getLeavesOfType: (type: string) => this.leaves.filter(leaf => leaf.type === type),
+    getRightLeaf: (_split: boolean) => new WorkspaceLeaf(this),
+    getMostRecentLeaf: (_root?: unknown) => this.noteLeaf,
+    createLeafBySplit: (from: WorkspaceLeaf, direction?: string) => { this.splits.push({ from, direction }); return new WorkspaceLeaf(this); },
     revealLeaf: async (_leaf: WorkspaceLeaf) => {},
-    getLeaf: (_newLeaf: boolean) => {
+    getLeaf: (newLeaf?: boolean) => {
+      if (newLeaf === true) return new WorkspaceLeaf(this);
       const app = this;
       return {
         get view() { return app.editorView; },
@@ -71,7 +79,7 @@ export class Plugin {
   tabs: PluginSettingTab[] = [];
   async loadData(): Promise<unknown> { return this.stored; }
   async saveData(data: unknown): Promise<void> { this.stored = data; }
-  registerView(_type: string, _callback: unknown): void {}
+  registerView(type: string, factory: (leaf: WorkspaceLeaf) => ItemView): void { this.app.viewFactories.set(type, factory); }
   addSettingTab(tab: PluginSettingTab): void { this.tabs.push(tab); }
   addCommand(command: { id: string; name: string; callback: () => void }): void { this.commands.push(command); }
   addRibbonIcon(_icon: string, _label: string, _callback: () => void): void {}
@@ -90,10 +98,30 @@ export class MarkdownView {
     scrollIntoView: (_range: { from: Position; to: Position }, _center?: boolean) => {},
   };
 }
-export class WorkspaceLeaf { async setViewState(_state: unknown): Promise<void> {} }
+export class WorkspaceLeaf {
+  type?: string;
+  view?: ItemView;
+  detached = false;
+  constructor(public app: App = new App()) {}
+  async setViewState(state: { type: string }): Promise<void> {
+    const factory = this.app.viewFactories.get(state.type);
+    if (!factory) return;
+    this.type = state.type; this.view = factory(this);
+    this.app.leaves.push(this);
+    await this.view.onOpen();
+  }
+  detach(): void {
+    this.detached = true;
+    this.app.leaves = this.app.leaves.filter(leaf => leaf !== this);
+    void this.view?.onClose();
+  }
+}
 export class ItemView {
   contentEl = new Element();
-  constructor(_leaf: WorkspaceLeaf) {}
+  app: App;
+  constructor(public leaf: WorkspaceLeaf) { this.app = leaf.app; }
+  async onOpen(): Promise<void> {}
+  async onClose(): Promise<void> {}
 }
 export class Modal {
   static opened: Modal[] = [];

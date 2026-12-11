@@ -1264,6 +1264,7 @@ var SummaryOnlyConfirmModal = class extends import_obsidian2.Modal {
 
 // src/review-center.ts
 var import_obsidian3 = require("obsidian");
+var REVIEW_VIEW = "research-vault-reviews";
 var TABS = [
   {
     id: "summaries",
@@ -1341,6 +1342,18 @@ function defaultChoices(report) {
   }
   return choices;
 }
+function keptChoices(previous, report) {
+  const choices = defaultChoices(report);
+  const items = new Map(records(report.items).map((item) => [text2(item.id), item]));
+  for (const [id, choice] of previous) {
+    const item = items.get(id);
+    if (!item || !choiceOptions(item).some(([option]) => option === choice.action)) continue;
+    const draft = isRecord(item.summary) && isRecord(item.summary.draft) ? item.summary.draft : {};
+    if (choice.action === "rewrite" && choice.token !== text2(draft.token)) continue;
+    choices.set(id, choice);
+  }
+  return choices;
+}
 function buildRequest(choices, groups) {
   return {
     choices: [...choices].map(([id, choice]) => choice.action === "rewrite" ? { id, action: "rewrite", token: choice.token ?? "", replacements: choice.replacements ?? [] } : { id, action: choice.action }),
@@ -1353,34 +1366,48 @@ function agentCalls(choices, groups) {
 function conceptName(path3) {
   return path3.replace(/^Concepts\//, "").replace(/\.md$/, "");
 }
-var ReviewCenterModal = class extends import_obsidian3.Modal {
-  constructor(app, host, report, tab = suggestedTab(report)) {
-    super(app);
+var ReviewCenterView = class extends import_obsidian3.ItemView {
+  constructor(leaf, host) {
+    super(leaf);
     this.host = host;
-    this.report = report;
-    this.tab = tab;
+    this.tab = "summaries";
+    this.choices = /* @__PURE__ */ new Map();
     this.groups = /* @__PURE__ */ new Map();
-    // The user's version of each rewrite's new passages, kept across re-renders.
+    // The user's version of each rewrite's new passages by review and draft, kept across re-renders.
     this.replacements = /* @__PURE__ */ new Map();
     this.dropdowns = /* @__PURE__ */ new Map();
     this.tabButtons = /* @__PURE__ */ new Map();
     this.messages = [];
     this.working = false;
-    // Set when the window closes to hand over to another command.
-    this.handedOff = false;
-    this.choices = defaultChoices(report);
   }
-  onOpen() {
-    this.render();
+  getViewType() {
+    return REVIEW_VIEW;
   }
-  onClose() {
+  getDisplayText() {
+    return "Reviews";
+  }
+  getIcon() {
+    return "list-checks";
+  }
+  async onOpen() {
+    this.contentEl.addClass("research-vault-view");
+    this.render(false);
+  }
+  async onClose() {
     this.contentEl.empty();
-    if (!this.handedOff) this.host.closed();
+    this.host.closed();
   }
-  handOff(next) {
-    this.handedOff = true;
-    this.close();
-    next();
+  /** Show a newly loaded report, on the given tab or the first with work. Choices
+   * still offered stay chosen: reloading never discards decisions in progress. */
+  show(report, tab) {
+    const first = !this.report;
+    this.choices = this.report ? keptChoices(this.choices, report) : defaultChoices(report);
+    const candidates = new Set(records(report.concept_candidates).map((group) => text2(group.id)));
+    for (const id of [...this.groups.keys()]) if (!candidates.has(id)) this.groups.delete(id);
+    this.report = report;
+    const changed = first || tab !== void 0 && tab !== this.tab;
+    if (first || tab) this.tab = tab ?? suggestedTab(report);
+    this.render(!changed);
   }
   /** Open a note; with lines, scroll to them and select them when the note is in the editor. */
   openFile(file, lines) {
@@ -1405,20 +1432,23 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
       editor.scrollIntoView({ from, to }, true);
     });
   }
+  /** After a batch ran: its choices are done, so every choice starts afresh. */
   reset(report) {
     this.report = report;
     this.choices = defaultChoices(report);
     this.groups.clear();
     this.replacements.clear();
   }
+  /** Load the reviews again, for example after editing a note they quote. */
   async reload() {
-    const report = await this.host.load();
-    if (report) {
-      this.reset(report);
-      this.render();
+    if (this.host.busy()) {
+      new import_obsidian3.Notice("A Research Vault command is already running.");
+      return;
     }
+    const report = await this.host.load();
+    if (report) this.show(report);
   }
-  /** Rebuild the window; keep the scroll position unless the list itself changes (tab switch).
+  /** Rebuild the pane; keep the scroll position unless the list itself changes (tab switch).
    * Choosing never rebuilds: it only updates the tab counts and the Apply bar. */
   render(keep = true) {
     if (keep) {
@@ -1426,11 +1456,12 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
       return;
     }
     this.build(this.contentEl);
-    for (const el of [this.modalEl, this.contentEl]) if (el) el.scrollTop = 0;
+    this.contentEl.scrollTop = 0;
   }
   tabLabel(index) {
-    const tab = TABS[index], counts = tabCounts(this.report), chosen = this.chosenIn(tab.id);
-    const next = suggestedTab(this.report);
+    const report = this.report ?? {};
+    const tab = TABS[index], counts = tabCounts(report), chosen = this.chosenIn(tab.id);
+    const next = suggestedTab(report);
     return `${index + 1}. ${tab.label} (${counts[tab.id]})${chosen ? ` \xB7 ${chosen} chosen` : ""}${tab.id === next && counts[tab.id] ? " \xB7 next" : ""}`;
   }
   /** Reflect a changed choice without touching the list, so the scroll position stays. */
@@ -1442,7 +1473,15 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
     el.empty();
     this.dropdowns.clear();
     el.createEl("h2", { text: "Reviews" });
-    el.createEl("p", { text: "Choose what to do with each review, in any tab, then press Apply choices: everything runs together. Suggested order: Summaries, Concepts, Links, Revisions.", cls: "setting-item-description" });
+    const report = this.report;
+    if (!report) {
+      el.createEl("p", { text: "Reviews are not loaded yet.", cls: "setting-item-description" });
+      new import_obsidian3.Setting(el).addButton((button) => button.setButtonText("Load reviews").setCta().onClick(() => {
+        void this.reload();
+      }));
+      return;
+    }
+    el.createEl("p", { text: "Choose what to do with each review, in any tab, then press Apply choices: everything runs together. Suggested order: Summaries, Concepts, Links, Revisions. Notes open in the pane beside this one.", cls: "setting-item-description" });
     for (const message of this.messages) el.createEl("p", { text: message, cls: "research-vault-review-message" });
     const bar = el.createDiv({ cls: "research-vault-tabs" });
     this.tabButtons.clear();
@@ -1457,11 +1496,11 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
     const current = TABS.find((tab) => tab.id === this.tab) ?? TABS[0];
     el.createEl("p", { text: current.hint });
     const body = el.createDiv({ cls: "research-vault-review-list" });
-    if (current.id === "concepts") this.renderConcepts(body);
-    const items = records(this.report.items).filter((item) => current.kinds.includes(text2(item.kind)));
+    if (current.id === "concepts") this.renderConcepts(body, report);
+    const items = records(report.items).filter((item) => current.kinds.includes(text2(item.kind)));
     if (current.id === "links") this.renderLinks(body, items);
     else for (const item of items) this.renderItem(body, item);
-    if (!items.length && !(current.id === "concepts" && records(this.report.concept_candidates).length)) {
+    if (!items.length && !(current.id === "concepts" && records(report.concept_candidates).length)) {
       body.createEl("p", { text: "Nothing to review here." });
     }
     this.footer = el.createDiv({ cls: "research-vault-review-footer" });
@@ -1469,7 +1508,7 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
   }
   chosenIn(tab) {
     const kinds = TABS.find((t) => t.id === tab)?.kinds ?? [];
-    const ids = new Set(records(this.report.items).filter((item) => kinds.includes(text2(item.kind))).map((item) => text2(item.id)));
+    const ids = new Set(records(this.report?.items).filter((item) => kinds.includes(text2(item.kind))).map((item) => text2(item.id)));
     return [...this.choices.keys()].filter((id) => ids.has(id)).length + (tab === "concepts" ? this.groups.size : 0);
   }
   renderFooter() {
@@ -1481,11 +1520,13 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
     const total = this.choices.size + this.groups.size;
     const calls = agentCalls(this.choices, this.groups);
     footer.createEl("p", { text: total ? `${total} ${total === 1 ? "choice" : "choices"}${calls ? `, ${calls} of them ${calls === 1 ? "runs" : "run"} an agent` : ""}.` : "No choices yet." });
-    new import_obsidian3.Setting(footer).addButton((button) => button.setButtonText("Close").onClick(() => this.close())).addButton((button) => button.setButtonText(this.working ? "Working\u2026" : "Apply choices").setCta().setDisabled(this.working || !total).onClick(() => {
+    new import_obsidian3.Setting(footer).addButton((button) => button.setButtonText("Close").onClick(() => this.leaf.detach())).addButton((button) => button.setButtonText("Reload").setDisabled(this.working).onClick(() => {
+      void this.reload();
+    })).addButton((button) => button.setButtonText(this.working ? "Working\u2026" : "Apply choices").setCta().setDisabled(this.working || !total).onClick(() => {
       if (calls) {
         this.host.confirm(
           "Apply choices",
-          `${calls} of your choices run an agent (one LLM call each). Drafts and merges appear in this window for you to review; nothing they produce is written until you apply it.`,
+          `${calls} of your choices run an agent (one LLM call each). Drafts and merges appear in this pane for you to review; nothing they produce is written until you apply it.`,
           () => {
             void this.submit();
           },
@@ -1536,8 +1577,9 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
     } else this.choices.set(id, { action });
   }
   replacementsFor(id, draft) {
-    if (!this.replacements.has(id)) this.replacements.set(id, records(draft.edits).map((edit) => text2(edit.replacement)));
-    return this.replacements.get(id);
+    const key = `${id}:${text2(draft.token)}`;
+    if (!this.replacements.has(key)) this.replacements.set(key, records(draft.edits).map((edit) => text2(edit.replacement)));
+    return this.replacements.get(key);
   }
   choiceControl(setting, item) {
     const id = text2(item.id);
@@ -1553,8 +1595,8 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
       this.dropdowns.set(id, dropdown);
     });
   }
-  renderConcepts(el) {
-    for (const group of records(this.report.concept_candidates)) {
+  renderConcepts(el, report) {
+    for (const group of records(report.concept_candidates)) {
       const id = text2(group.id);
       const row = el.createDiv({ cls: "research-vault-review" });
       row.createEl("h4", { text: "Similar concepts" });
@@ -1573,9 +1615,9 @@ var ReviewCenterModal = class extends import_obsidian3.Modal {
         });
       });
     }
-    const catalog = records(this.report.concept_catalog);
+    const catalog = records(report.concept_catalog);
     if (catalog.length) {
-      new import_obsidian3.Setting(el).setName("Concepts with different names").setDesc("Select concepts the name-based search did not group.").addButton((button) => button.setButtonText("Choose concepts").onClick(() => this.handOff(() => this.host.compare(catalog, "concepts"))));
+      new import_obsidian3.Setting(el).setName("Concepts with different names").setDesc("Select concepts the name-based search did not group.").addButton((button) => button.setButtonText("Choose concepts").onClick(() => this.host.compare(catalog, "concepts")));
     }
   }
   /** One card per concept, with each proposed relationship to it. */
@@ -2082,6 +2124,7 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
   async onload() {
     this.settings = loadSettings(await this.loadData(), process.platform);
     this.registerView(VIEW_TYPE, (leaf) => new ResearchView(leaf, this));
+    this.registerView(REVIEW_VIEW, (leaf) => new ReviewCenterView(leaf, this.reviewHost()));
     this.addSettingTab(new ResearchSettingTab(this.app, this));
     for (const [id, name] of COMMANDS) {
       this.addCommand({ id, name, callback: () => {
@@ -2173,7 +2216,23 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
       return;
     }
     const report = await this.execute("readiness", true);
-    if (report && this.runner.snapshot.status === "completed" && !this.runner.disposed) new ReviewCenterModal(this.app, this.reviewHost(), report, tab).open();
+    if (!report || this.runner.snapshot.status !== "completed" || this.runner.disposed) return;
+    (await this.reviewPane())?.show(report, tab);
+  }
+  /** The reviews pane: an existing one, or a new one split off to the right of the
+   * most recent note, next to the right sidebar, so the note stays open beside it. */
+  async reviewPane() {
+    const workspace = this.app.workspace;
+    let leaf = workspace.getLeavesOfType(REVIEW_VIEW)[0];
+    if (!leaf) {
+      const note = workspace.getMostRecentLeaf(workspace.rootSplit);
+      leaf = note ? workspace.createLeafBySplit(note, "vertical") : workspace.getLeaf(true);
+      await leaf.setViewState({ type: REVIEW_VIEW, active: true });
+    }
+    await workspace.revealLeaf(leaf);
+    if (leaf.view instanceof ReviewCenterView) return leaf.view;
+    new import_obsidian4.Notice("Cannot open the Research Vault reviews pane.");
+    return void 0;
   }
   reviewHost() {
     const completed = (result) => result && this.runner.snapshot.status === "completed" && !this.runner.disposed ? result : void 0;
@@ -2188,7 +2247,7 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
       applyPreview: (preview, done) => this.confirmApply(preview, done),
       compare: (catalog) => new ConceptComparisonModal(this.app, this, catalog).open(),
       confirm: (title, message, proceed, label) => new ConfirmModal(this.app, title, message, proceed, void 0, label).open(),
-      // Pending counts in the sidebar follow decisions made in the window.
+      // Pending counts in the sidebar follow decisions made in the pane.
       closed: () => {
         if (!this.runner.busy && !this.runner.disposed) void this.execute("status", true);
       }

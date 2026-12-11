@@ -10,7 +10,7 @@ import Plugin, { COMMANDS, ResearchView, ResearchSettingTab } from '../src/main'
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal } from '../src/agent-settings';
 import { ACTION_ARGS, Runner, WslPreflightCache, capture, prepare, Spawn } from '../src/execution';
 import { ProjectSettingsModal } from '../src/project-settings';
-import { ReviewCenterModal, ReviewHost, agentCalls, suggestedTab, tabCounts } from '../src/review-center';
+import { REVIEW_VIEW, ReviewCenterView, ReviewHost, TabId, agentCalls, keptChoices, suggestedTab, tabCounts } from '../src/review-center';
 import { OutputParser, RecordValue, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
 import { defaults, defaultPython, loadSettings } from '../src/settings';
 
@@ -1216,6 +1216,12 @@ function fakeHost(report: () => RecordValue, reply?: (request: RecordValue) => R
   };
   return { host, calls };
 }
+// A reviews pane as the plugin opens it: loaded, then shown on a tab.
+async function openPane(host: ReviewHost, report: RecordValue, tab?: TabId, app = new App()): Promise<ReviewCenterView> {
+  const view = new ReviewCenterView(new WorkspaceLeaf(app), host);
+  await view.onOpen(); view.show(report, tab);
+  return view;
+}
 const pick = (root: Element, index: number, value: string) => {
   const select = walk(root).filter(el => Object.keys(el.options).length)[index]!;
   select.value = value; select.events.get('change')!();
@@ -1228,7 +1234,8 @@ test('the review window orders tabs as suggested and opens the first tab with wo
   const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
   plugin.execute = async () => { plugin.runner.snapshot.status = 'completed'; return reviewReport(); };
   await plugin.openReviewCenter();
-  const window = Modal.opened[0].contentEl;
+  assert.deepEqual(Modal.opened, []);  // A pane beside the notes, not a window over them.
+  const window = plugin.app.workspace.getLeavesOfType(REVIEW_VIEW)[0].view!.contentEl;
   const tabs = walk(window).filter(el => /^\d\. /.test(el.text)).map(el => el.text);
   assert.deepEqual(tabs, ['1. Summaries (0)', '2. Concepts (1) · next', '3. Links (1)', '4. Revisions (2)', '5. Removals (0)']);
   assert.ok(walk(window).some(el => Object.values(el.options).includes('Merge: the agent drafts the merged concept')));
@@ -1238,9 +1245,62 @@ test('the review window orders tabs as suggested and opens the first tab with wo
   plugin.onunload();
 });
 
+test('reviews open in a pane split off beside the current note, reused while open', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  const app = plugin.app, note = new WorkspaceLeaf(app);
+  app.noteLeaf = note;
+  const actions: string[] = [];
+  plugin.execute = async action => { actions.push(action); plugin.runner.snapshot.status = 'completed'; return action === 'readiness' ? reviewReport() : {}; };
+  await plugin.openReviewCenter();
+  // To the right of the note, which stays open: the side next to the right sidebar.
+  assert.equal(app.splits.length, 1);
+  assert.equal(app.splits[0].from, note);
+  assert.equal(app.splits[0].direction, 'vertical');
+  const [leaf] = app.workspace.getLeavesOfType(REVIEW_VIEW);
+  const pane = leaf.view as ReviewCenterView;
+  pick(pane.contentEl, 0, 'merge');  // A choice in progress on the Concepts tab.
+  await plugin.openReviewCenter('links');
+  assert.equal(app.splits.length, 1);  // The same pane, not a second one.
+  assert.deepEqual(app.workspace.getLeavesOfType(REVIEW_VIEW), [leaf]);
+  assert.ok(walk(pane.contentEl).some(el => el.text === '2. Concepts (1) · 1 chosen · next'));  // Kept on reload.
+  assert.ok(walk(pane.contentEl).some(el => el.text === 'My Notes/a.md → method'));  // Now on Links.
+  click(pane.contentEl, 'Close');
+  assert.ok(leaf.detached);
+  await settle();
+  assert.deepEqual(actions, ['readiness', 'readiness', 'status']);  // Counts refresh after closing.
+  plugin.onunload();
+});
+
+test('a pane restored at startup loads reviews only when asked', async () => {
+  const { host, calls } = fakeHost(reviewReport);
+  const view = new ReviewCenterView(new WorkspaceLeaf(), host);
+  await view.onOpen();
+  assert.deepEqual(calls, []);  // No Python run while Obsidian restores its layout.
+  assert.ok(walk(view.contentEl).some(el => el.text === 'Reviews are not loaded yet.'));
+  click(view.contentEl, 'Load reviews'); await settle();
+  assert.deepEqual(calls.map(c => c.kind), ['load']);
+  assert.ok(walk(view.contentEl).some(el => el.text === '2. Concepts (1) · next'));
+});
+
+test('reloading keeps choices that are still offered and drops the rest', async () => {
+  const report = reviewReport();
+  const previous = new Map([[LINK, { action: 'approve' as const }], [OWN, { action: 'done' as const }],
+    ['f'.repeat(24), { action: 'reject' as const }],
+    [GENERATED, { action: 'rewrite' as const, token: 'old', replacements: ['Old draft.'] }]]);
+  const drafted = { ...report.items[2], summary: { ...report.items[2].summary, draft: { token: 'new', edits: [] } } };
+  const kept = keptChoices(previous, { ...report, items: [report.items[0], report.items[1], drafted] });
+  // A review that is gone, or a rewrite whose draft was replaced, is dropped.
+  assert.deepEqual([...kept.keys()], [LINK, OWN]);
+  const { host } = fakeHost(reviewReport);
+  const pane = await openPane(host, reviewReport(), 'revisions');
+  pick(pane.contentEl, 0, 'done');
+  click(pane.contentEl, 'Reload'); await settle();
+  assert.ok(walk(pane.contentEl).some(el => el.text === '4. Revisions (2) · 1 chosen'));
+});
+
 test('choices stay in the window until one Apply runs them all', async () => {
   const { host, calls } = fakeHost(reviewReport);
-  const window = new ReviewCenterModal(new App(), host, reviewReport(), 'links'); window.open();
+  const window = await openPane(host, reviewReport(), 'links');
   const el = window.contentEl;
   pick(el, 0, 'approve');
   click(el, '4. Revisions (2)');
@@ -1260,7 +1320,7 @@ test('choices stay in the window until one Apply runs them all', async () => {
 
 test('choosing updates counts in place; switching tabs rebuilds from the top', async () => {
   const { host } = fakeHost(reviewReport);
-  const window = new ReviewCenterModal(new App(), host, reviewReport(), 'revisions'); window.open();
+  const window = await openPane(host, reviewReport(), 'revisions');
   const el = window.contentEl;
   const list = walk(el).find(e => e.cls === 'research-vault-review-list')!;
   el.scrollTop = 420;
@@ -1273,16 +1333,16 @@ test('choosing updates counts in place; switching tabs rebuilds from the top', a
   assert.equal(el.scrollTop, 0);
 });
 
-test('a held-back summary lists each verification warning beside the closest source text', () => {
+test('a held-back summary lists each verification warning beside the closest source text', async () => {
   const claim = (summary: RecordValue) => ({ items: [{ id: 'e'.repeat(24), kind: 'claim', decision: 'pending', state: 'needs-review',
     path: 'Reviews/Revisions/e.md', reason: 'Awaiting explicit approval.', summary }], concept_candidates: [], concept_catalog: [] });
   const { host } = fakeHost(() => ({ items: [] }));
-  const window = new ReviewCenterModal(new App(), host, claim({ note: 'Literature/paper.md', title: 'Synthetic', warnings: 3, warning_details: [
+  const window = await openPane(host, claim({ note: 'Literature/paper.md', title: 'Synthetic', warnings: 3, warning_details: [
     { code: 'source_quote_not_found', message: 'Not found on the page.', source: 'PDF00001', locator: 'page 2',
       quote: 'Quoted text.', found_now: false, closest: 'Quoted text, as extracted.' },
     { code: 'source_quote_not_found', message: 'Not found on the page.', source: 'PDF00001', locator: 'page 3',
       quote: 'Another quote.', found_now: true, closest: '' },
-  ] }), 'summaries'); window.open();
+  ] }), 'summaries');
   const texts = walk(window.contentEl).map(e => e.text);
   assert.ok(texts.includes('Verification warnings (3): compare each quote with the PDF before approving'));
   assert.ok(texts.includes('PDF00001, page 2: Not found on the page.'));
@@ -1290,7 +1350,7 @@ test('a held-back summary lists each verification warning beside the closest sou
   assert.ok(texts.includes('The current check finds this quote on the cited page, so this warning is outdated.'));
   assert.ok(texts.includes('1 more warning is listed in the review file.'));
   // A report without details still says how many warnings there are.
-  const older = new ReviewCenterModal(new App(), host, claim({ note: 'Literature/paper.md', title: 'Synthetic', warnings: 2 }), 'summaries'); older.open();
+  const older = await openPane(host, claim({ note: 'Literature/paper.md', title: 'Synthetic', warnings: 2 }), 'summaries');
   assert.ok(walk(older.contentEl).some(e => e.text === '2 more warnings are listed in the review file.'));
 });
 
@@ -1308,7 +1368,7 @@ test('a revision lists the lines of each quoted passage and goes to them', async
   app.files = [new TFile('Literature/paper.md')];
   app.editorView = new MarkdownView(app, Array.from({ length: 40 }, () => 'text'));
   const { host } = fakeHost(located);
-  const window = new ReviewCenterModal(app, host, located(), 'revisions'); window.open();
+  const window = await openPane(host, located(), 'revisions', app);
   const texts = walk(window.contentEl).map(e => e.text);
   assert.ok(texts.includes('Lines 12–14, Line 30') && texts.includes('Synthetic evidence.'));
   assert.ok(texts.includes('Line 5 in Concepts/X.md'));
@@ -1327,7 +1387,7 @@ test('a drafted rewrite can be changed before it is applied', async () => {
     return report;
   };
   const { host, calls } = fakeHost(drafted);
-  const window = new ReviewCenterModal(new App(), host, drafted(), 'revisions'); window.open();
+  const window = await openPane(host, drafted(), 'revisions');
   const el = window.contentEl;
   assert.ok(walk(el).some(e => e.text === 'Old passage.'));
   assert.ok(walk(el).some(e => e.text === 'Passage 1: current text (Lines 7–8)'));
@@ -1345,7 +1405,7 @@ test('approvals from the batch go to the exact preview, then the window reloads'
     summary: { source: 'My Notes/a.md', target: 'Concepts/X.md', relationship: 'method', justification: '' } }] });
   const preview = { selected_ids: [LINK], can_apply: true, plan_token: 'c'.repeat(64) };
   const { host, calls } = fakeHost(approved, () => ({ results: [{ id: LINK, action: 'approve', ok: true }], preview, readiness: approved() }));
-  const window = new ReviewCenterModal(new App(), host, approved(), 'links'); window.open();
+  const window = await openPane(host, approved(), 'links');
   click(window.contentEl, 'Apply choices'); await settle();  // Approved reviews start chosen.
   assert.deepEqual(calls.map(c => c.kind), ['submit', 'preview', 'load']);
   assert.deepEqual(calls[1].value, preview);
@@ -1355,7 +1415,7 @@ test('failed choices are shown and concept merges are sent with the batch', asyn
   const { host, calls } = fakeHost(reviewReport, () => ({
     results: [{ id: GROUP, action: 'compare', ok: false, error: 'The requested merge was answered with another operation' }],
     preview: null, readiness: reviewReport() }));
-  const window = new ReviewCenterModal(new App(), host, reviewReport(), 'concepts'); window.open();
+  const window = await openPane(host, reviewReport(), 'concepts');
   pick(window.contentEl, 0, 'merge');
   click(window.contentEl, 'Apply choices'); await settle();
   assert.deepEqual(calls[1].value, { choices: [], consolidations: [{ id: GROUP, merge: true }] });
@@ -1364,7 +1424,7 @@ test('failed choices are shown and concept merges are sent with the batch', asyn
 
 test('similar concepts can be kept separate without an agent call', async () => {
   const { host, calls } = fakeHost(reviewReport);
-  const window = new ReviewCenterModal(new App(), host, reviewReport(), 'concepts'); window.open();
+  const window = await openPane(host, reviewReport(), 'concepts');
   const select = walk(window.contentEl).filter(el => Object.keys(el.options).length)[0]!;
   assert.ok(Object.values(select.options).includes('Keep separate: they are different (no agent)'));
   pick(window.contentEl, 0, 'separate');

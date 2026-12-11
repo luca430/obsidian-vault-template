@@ -973,14 +973,14 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 | Research: Full Sync | `sync --full`, after a warning and confirmation |
 | Research: Dry Run | `sync --dry-run`, inspect changes without authentication, inference or research writes |
 | Research: Interrupt Sync | Cooperatively stop the current plugin sync; record Failed and retain completed work |
-| Research: Open Reviews | The review window: tabs in the suggested order, decisions, merges, revision edits and selected apply (see [The review window](#the-review-window)) |
-| Research: Apply Reviews | Opens the review window, where ready approvals are previewed and applied |
+| Research: Open Reviews | The reviews pane beside your notes: tabs in the suggested order, decisions, merges, revision edits and selected apply (see [The reviews pane](#the-reviews-pane)) |
+| Research: Apply Reviews | Opens the reviews pane, where ready approvals are previewed and applied |
 | Research: Status | `status` |
 | Research: Doctor | `doctor` |
 | Research: Open Dashboard | Open existing `Home.md` |
 | Research: Find Review Note | Search pending links, claim drafts, removals and revisions by file name |
 | Research: Open Review History | Search approved and rejected review records |
-| Research: Review Readiness | Opens the review window |
+| Research: Review Readiness | Opens the reviews pane |
 | Research: Project Setup | Choose the Zotero collection and register personal works |
 | Research: Start Over | Delete everything sync produced, after a preview and a verified backup (see [Starting over](#starting-over)) |
 
@@ -1176,10 +1176,19 @@ the preset format. No extra graph plugin is needed. See the official
 
 ## Review conceptual relationships
 
-### The review window
+### The reviews pane
 
-**Open Reviews** in the sidebar (or **Research: Open Reviews**) opens one window
-with a tab per kind of review. The tabs follow the order that keeps reviews valid,
+**Open Reviews** in the sidebar (or **Research: Open Reviews**) opens a pane
+beside your notes: it is split off to the right of the note you last used, next to
+the Research Vault sidebar, so you can read and edit a note while you decide its
+reviews. **Open note**, **Open review** and **Go to line** open the note in the pane
+beside it. The pane stays open until you press **Close**; **Reload** reads the
+reviews again (for example after editing a note they quote) and keeps the choices
+you made that still apply. Opening Reviews again reuses the pane. When Obsidian
+restores the pane at startup it shows **Load reviews** and runs nothing until you
+press it.
+
+The pane has a tab per kind of review. The tabs follow the order that keeps reviews valid,
 because each step changes notes that later steps depend on:
 
 1. **Summaries.** Claim drafts rewrite literature and manuscript notes. Links that
@@ -1192,13 +1201,13 @@ because each step changes notes that later steps depend on:
    it stale.
 5. **Removals.** Papers that left the collection.
 
-The window opens on the first tab with work and marks it **next**. The order is a
+The pane opens on the first tab with work and marks it **next**. The order is a
 suggestion: every tab stays available. Each review shows its content (relationship
 and justification, proposed concept, suggestion, merged definition) and a choice
 menu. **Choosing runs nothing.** Make choices in any tabs, then press **Apply
-choices** at the bottom: one command runs them all, and the window refreshes from
+choices** at the bottom: one command runs them all, and the pane refreshes from
 its result. A choice that fails (for example, a note changed meanwhile) is listed
-at the top of the window; the others still apply.
+at the top of the pane; the others still apply.
 
 - **Approve**, **Reject**, **Back to pending.** Python writes the review's `status`,
   as if you had edited it in the note. Rejected reviews move to Review History.
@@ -1411,7 +1420,7 @@ in private caches/state for validation and revision; pending reviews reuse compl
 inference on later runs.
 
 Approve, reject or revise these claim drafts in Obsidian using the same workflow.
-The review window's Summaries tab lists each verification warning: the cited source
+The reviews pane's Summaries tab lists each verification warning: the cited source
 and page, the quoted text, and the most similar passage of the extracted page text,
 found by text similarity only, for comparison with the PDF. A warning whose quote the
 current check now finds on the cited page is marked as outdated. Quote matching
@@ -1425,8 +1434,8 @@ and does not cause repeated proposals for identical source content.
 Synthesis and maintenance output goes to `Reviews/Revisions/`. These are advisory:
 edit the target note yourself, then mark the revision done (or approved) to
 acknowledge it. `apply` records that acknowledgement without rewriting the target.
-For a generated note, the review window can instead draft the edit and apply the
-exact diff you saw (see [The review window](#the-review-window)); personal notes
+For a generated note, the reviews pane can instead draft the edit and apply the
+exact diff you saw (see [The reviews pane](#the-reviews-pane)); personal notes
 are never edited. This deliberate
 baseline restriction protects personal interpretations and avoids automatic
 scientific prose replacement.
@@ -1668,7 +1677,7 @@ The wrapper script selects its own vault directory, even when called from elsewh
 | `review done ID` | Record a revision as handled; the note is not changed |
 | `review draft-edit ID [--again]` | Ask the `editing` agent for the exact edit for a revision on a generated note; prints the diff and a plan token; writes no note |
 | `review apply-edit ID --plan-token TOKEN` | Write that unchanged draft into the note's generated section and record the revision as done |
-| `review batch --request-id ID` | Apply the review window's choices from `.pipeline/review-request-ID.json` in one run; prints each result, the preview of approvals to apply and the refreshed window contents |
+| `review batch --request-id ID` | Apply the reviews pane's choices from `.pipeline/review-request-ID.json` in one run; prints each result, the preview of approvals to apply and the refreshed pane contents |
 | `review refresh ID` | Create a pending replacement, close an already represented duplicate, or direct alternative definitions to comparison; no Sync or inference |
 | `concepts candidates` | Read-only duplicate/conflicting concept candidate groups |
 | `concepts keep-separate GROUP_ID` | Record that a candidate group's concepts are distinct; no inference, no note changes |

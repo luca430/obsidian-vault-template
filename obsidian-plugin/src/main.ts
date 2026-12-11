@@ -9,7 +9,7 @@ import { keepScroll } from './dom';
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal, roles } from './agent-settings';
 import { Action, ReviewSelection, Runner, SyncOptions } from './execution';
 import { ProjectSettingsModal } from './project-settings';
-import { ReviewCenterModal, ReviewHost, TabId } from './review-center';
+import { REVIEW_VIEW, ReviewCenterView, ReviewHost, TabId } from './review-center';
 import { RecordValue, isRecord, outcome, redact, statusDetails } from './protocol';
 import { ResearchSettings, defaultPython, loadSettings } from './settings';
 
@@ -255,6 +255,7 @@ export default class ResearchVaultPlugin extends Plugin {
   async onload(): Promise<void> {
     this.settings = loadSettings(await this.loadData(), process.platform);
     this.registerView(VIEW_TYPE, leaf => new ResearchView(leaf, this));
+    this.registerView(REVIEW_VIEW, leaf => new ReviewCenterView(leaf, this.reviewHost()));
     this.addSettingTab(new ResearchSettingTab(this.app, this));
     for (const [id, name] of COMMANDS) {
       this.addCommand({ id, name, callback: () => {
@@ -328,7 +329,24 @@ export default class ResearchVaultPlugin extends Plugin {
   async openReviewCenter(tab?: TabId): Promise<void> {
     if (this.runner.busy) { new Notice('A Research Vault command is already running.'); return; }
     const report = await this.execute('readiness', true);
-    if (report && this.runner.snapshot.status === 'completed' && !this.runner.disposed) new ReviewCenterModal(this.app, this.reviewHost(), report, tab).open();
+    if (!report || this.runner.snapshot.status !== 'completed' || this.runner.disposed) return;
+    (await this.reviewPane())?.show(report, tab);
+  }
+
+  /** The reviews pane: an existing one, or a new one split off to the right of the
+   * most recent note, next to the right sidebar, so the note stays open beside it. */
+  async reviewPane(): Promise<ReviewCenterView | undefined> {
+    const workspace = this.app.workspace;
+    let leaf = workspace.getLeavesOfType(REVIEW_VIEW)[0];
+    if (!leaf) {
+      const note = workspace.getMostRecentLeaf(workspace.rootSplit);
+      leaf = note ? workspace.createLeafBySplit(note, 'vertical') : workspace.getLeaf(true);
+      await leaf.setViewState({ type: REVIEW_VIEW, active: true });
+    }
+    await workspace.revealLeaf(leaf);
+    if (leaf.view instanceof ReviewCenterView) return leaf.view;
+    new Notice('Cannot open the Research Vault reviews pane.');
+    return undefined;
   }
 
   reviewHost(): ReviewHost {
@@ -341,7 +359,7 @@ export default class ResearchVaultPlugin extends Plugin {
       applyPreview: (preview, done) => this.confirmApply(preview, done),
       compare: catalog => new ConceptComparisonModal(this.app, this, catalog).open(),
       confirm: (title, message, proceed, label) => new ConfirmModal(this.app, title, message, proceed, undefined, label).open(),
-      // Pending counts in the sidebar follow decisions made in the window.
+      // Pending counts in the sidebar follow decisions made in the pane.
       closed: () => { if (!this.runner.busy && !this.runner.disposed) void this.execute('status', true); },
     };
   }
