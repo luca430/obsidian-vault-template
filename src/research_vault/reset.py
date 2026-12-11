@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 
 from .notes import new_note, read_notes
+from .operations import INDEX
 from .reviews import checkpoint
 from .storage import VaultError, digest, file_hash, frontmatter, inside, now, read_json
 
@@ -82,13 +83,16 @@ def survey(pipeline, keep_cache: bool) -> tuple[dict, list[str]]:
     pipeline_files = []
     base = inside(root, ".pipeline")
     for entry in sorted(base.iterdir()) if base.exists() else []:
+        name = entry.relative_to(root).as_posix()
         if (
             entry.name in KEEP
             or REQUEST.fullmatch(entry.name)
             or (keep_cache and entry.name == "cache")
+            # Derived from the receipts and rewritten by any status: always removed
+            # by execute(), so a status between preview and reset keeps the token.
+            or name == INDEX
         ):
             continue
-        name = entry.relative_to(root).as_posix()
         found = files_under(root, name) if entry.is_dir() else [name]
         if keep_cache and entry.name == "operations":
             # Cached outputs are found through their completed task receipts; keep
@@ -123,6 +127,7 @@ def execute(pipeline, plan_token: str | None, keep_cache: bool = False) -> dict:
     backup = checkpoint(pipeline.root, {name: None for name in files})
     for name in files:
         inside(pipeline.root, name).unlink(missing_ok=True)
+    inside(pipeline.root, INDEX).unlink(missing_ok=True)
     base = inside(pipeline.root, ".pipeline")
     for directory in sorted(
         (p for p in base.rglob("*") if p.is_dir()), key=lambda p: -len(p.parts)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -67,12 +68,78 @@ def atomic(path: Path, content: str | bytes) -> None:
             os.unlink(name)
 
 
+class VaultFiles:
+    """Checked paths for one read pass over many files of the vault.
+
+    inside() inspects every component of every path, and on a slow filesystem, such
+    as a Windows drive used from WSL, those checks cost more than the reads they
+    protect. Here each directory is checked once with inside() and listed once; each
+    file is then checked through its own directory entry, which rejects the same
+    symlinks. A directory is not checked again while the object lives: use one object
+    for one read pass, never across writes.
+    """
+
+    def __init__(self, root: Path):
+        self.root = root
+        self._listings: dict[Path, dict[str, os.DirEntry]] = {}
+
+    def listing(self, folder: str) -> dict[str, os.DirEntry]:
+        """The entries of a vault folder by name; empty when the folder is missing."""
+        key = Path(folder)
+        if key not in self._listings:
+            directory = inside(self.root, folder)
+            try:
+                with os.scandir(directory) as entries:
+                    self._listings[key] = {entry.name: entry for entry in entries}
+            except (FileNotFoundError, NotADirectoryError):
+                self._listings[key] = {}
+        return self._listings[key]
+
+    def path(self, name: str) -> Path | None:
+        """The checked path of an existing vault file, or None when it is absent."""
+        relative = Path(name)
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            raise VaultError(f"Unsafe vault path: {name}")
+        entry = self.listing(relative.parent.as_posix()).get(relative.name)
+        if entry is None or entry.is_dir(follow_symlinks=False):
+            # Not listed under this exact name (a case-insensitive filesystem may
+            # still find it), or a directory, which may be a Windows junction: the
+            # full check decides.
+            path = inside(self.root, name)
+            return path if path.exists() else None
+        if entry.is_symlink():
+            raise VaultError(f"Symlink paths are not writable: {name}")
+        return self.root / relative
+
+    def glob(self, folder: str, pattern: str) -> list[Path]:
+        """Entries matching the pattern in the folder and its subfolders, as
+        Path(folder).rglob(pattern) finds them: symlinked folders are not entered and
+        unreadable ones are skipped. Each folder entered is checked with inside()."""
+        found, pending = [], [Path(folder)]
+        while pending:
+            current = pending.pop()
+            try:
+                entries = self.listing(current.as_posix())
+            except OSError:
+                continue
+            for name, entry in entries.items():
+                if fnmatch.fnmatch(name, pattern):
+                    found.append(self.root / current / name)
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(current / name)
+        return found
+
+
 def read_json(path: Path, default: Any = None) -> Any:
-    if not path.exists():
-        return default
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (ValueError, OSError) as exc:
+        text = path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
+        return default
+    except OSError as exc:
+        raise VaultError(f"Invalid state {path.name}: {exc}") from exc
+    try:
+        return json.loads(text)
+    except ValueError as exc:
         raise VaultError(f"Invalid state {path.name}: {exc}") from exc
 
 

@@ -31,6 +31,7 @@ from .review_state import capture_dependencies, dependency_text, note_difference
 from .sources import usable_pages
 from .storage import (
     VaultError,
+    VaultFiles,
     digest,
     file_hash,
     frontmatter,
@@ -369,12 +370,12 @@ def revise_proposals(root, registry, reviews, notes, changes):
 
 
 def read_reviews(root: Path, registry: dict) -> dict[str, dict]:
-    reviews = {}
+    reviews, files = {}, VaultFiles(root)
     for pid, record in registry.items():
         if record["kind"] not in KINDS:
             raise VaultError(f"Unsupported review kind: {record['kind']}")
-        path = inside(root, record["path"])
-        if not path.exists():
+        path = files.path(record["path"])
+        if path is None:
             raise VaultError(
                 f"Registered review is missing: {record['path']}; restore it from backup"
             )

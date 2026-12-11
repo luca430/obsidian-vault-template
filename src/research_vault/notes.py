@@ -14,7 +14,7 @@ import yaml
 from .agents import no_edges
 from .scientific import math_markdown
 from .sources import coverage_error, usable_pages
-from .storage import VaultError, frontmatter, inside, markdown, replace_section
+from .storage import VaultError, VaultFiles, frontmatter, markdown, replace_section
 
 FOLDERS = ("Literature", "My Work", "My Notes", "Concepts")
 WIKILINK = re.compile(r"!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
@@ -32,13 +32,16 @@ def valid_note(name: str) -> bool:
 
 
 def read_notes(root: Path) -> dict[str, str]:
-    notes = {}
+    notes, files = {}, VaultFiles(root)
     for folder in FOLDERS:
-        for p in sorted(inside(root, folder).rglob("*.md")):
+        for p in sorted(files.glob(folder, "*.md")):
             name = p.relative_to(root).as_posix()
             if not valid_note(name):
                 raise VaultError(f"Unsupported note path: {name}")
-            notes[name] = inside(root, name).read_text(encoding="utf-8")
+            path = files.path(name)
+            if path is None:
+                raise VaultError(f"Note disappeared while reading: {name}")
+            notes[name] = path.read_text(encoding="utf-8")
     return notes
 
 

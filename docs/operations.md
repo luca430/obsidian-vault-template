@@ -86,6 +86,12 @@ before reuse. A crash between cache publication and completion reuses that outpu
 Corrupt/incomplete cache entries recompute only their affected operation. Scientific
 note integration still uses the existing transaction journal and ownership checks.
 
+`.pipeline/operation-status.json` lists the status of every receipt so that
+`status` opens only deferred receipts. It is derived state: it is trusted only while
+the receipt folder keeps the modification time and file names it records, is
+rebuilt from the receipts otherwise, and is removed by a reset without being part
+of its preview.
+
 Provider allowance exhaustion stops further inference requests to that provider
 for the run, persists completed work and defers unfinished tasks. Another provider
 may continue its configured tasks. Status records the interruption and instructions:

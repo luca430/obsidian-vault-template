@@ -37,7 +37,7 @@ from .notes import (
     summary_content,
     update_note,
 )
-from .operations import OperationStore
+from .operations import deferred_operations
 from .paths import environment
 from .processing import Processor, size, terms
 from .recipes import content_recipe, document_recipe, reasoning_recipe, stage_recipe
@@ -2675,6 +2675,7 @@ class Pipeline:
     def status(self) -> dict:
         state = self.state()
         reviews = read_reviews(self.root, state["proposals"])
+        notes = read_notes(self.root)
         documents = {}
         for category, records in (("papers", state["papers"]), ("works", state["works"])):
             documents[category] = {
@@ -2725,10 +2726,8 @@ class Pipeline:
                 "provider_interruptions", {}
             ),
             "resume_instructions": (state.get("last_report") or {}).get("resume_instructions"),
-            "deferred_operations": [
-                r for r in OperationStore(self.root).records.values() if r["status"] == "deferred"
-            ],
-            "status": self.synchronization_status(state, reviews, read_notes(self.root)),
+            "deferred_operations": deferred_operations(self.root),
+            "status": self.synchronization_status(state, reviews, notes),
             "review_history": [
                 {
                     "id": p,
@@ -2757,7 +2756,7 @@ class Pipeline:
             },
             "reasoning_pending": bool(state.get("graph_error"))
             or state.get("graph_digest")
-            != graph_signature(read_notes(self.root), reasoning_recipe(self.config)),
+            != graph_signature(notes, reasoning_recipe(self.config)),
             "reasoning_error": state.get("graph_error"),
             "pending": counts(reviews, state["proposals"]),
             "pending_claim_reviews": counts(reviews, state["proposals"])["claim"],
