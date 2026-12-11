@@ -10,7 +10,10 @@ notes and user-editable sections are never written.
 from __future__ import annotations
 
 import difflib
+import re
+from array import array
 from copy import deepcopy
+from functools import lru_cache
 
 from .agents import LIGATURES, no_edges, plain_quote, quote_in_pages, source_normalized
 from .notes import BROKEN_LINK, read_notes, references
@@ -46,6 +49,36 @@ def line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
+# Runs of whitespace or of other characters; \s matches exactly what str.isspace does.
+RUNS = re.compile(r"\s+|\S+")
+LIGATURE_CHARACTERS = re.compile("[\ufb00-\ufb06]")
+
+
+@lru_cache(maxsize=32)
+def folded(text: str) -> tuple[str, array]:
+    """The note with whitespace runs collapsed and ligatures spelled out, plus the
+    offset in the note of each folded character.
+
+    Several reviews quote the same note, so each note is folded once per load.
+    """
+    parts, origin = [], array("q")
+    for run in RUNS.finditer(text):
+        start, chunk = run.start(), run.group()
+        if chunk[0].isspace():
+            if parts:
+                parts.append(" ")
+                origin.append(start)
+        elif not LIGATURE_CHARACTERS.search(chunk):
+            parts.append(chunk)
+            origin.extend(range(start, run.end()))
+        else:
+            for index, character in enumerate(chunk, start):
+                part = character.translate(LIGATURES)
+                parts.append(part)
+                origin.extend([index] * len(part))
+    return "".join(parts), origin
+
+
 def passage_lines(text: str, passage: str) -> list[list[int]]:
     """First and last line of each place where the passage occurs in the note.
 
@@ -55,17 +88,8 @@ def passage_lines(text: str, passage: str) -> list[list[int]]:
     expected = source_normalized(plain_quote(passage))
     if not expected:
         return []
-    folded, origin = [], []
-    for index, character in enumerate(text):
-        if character.isspace():
-            if folded and folded[-1] != " ":
-                folded.append(" ")
-                origin.append(index)
-            continue
-        for part in character.translate(LIGATURES):
-            folded.append(part)
-            origin.append(index)
-    haystack, found = "".join(folded), []
+    haystack, origin = folded(text)
+    found = []
     start = haystack.find(expected)
     while start != -1 and len(found) < SHOWN_OCCURRENCES:
         found.append(

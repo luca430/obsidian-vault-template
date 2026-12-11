@@ -14,6 +14,10 @@ from typing import Any, Iterator
 
 import yaml
 
+# libyaml's loader when PyYAML was built with it: the same safe schema, many times
+# faster on the frontmatter of every note and review read by status and reviews.
+SAFE_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 class VaultError(Exception):
     """An actionable failure; unsuccessful work must remain retryable."""
@@ -77,7 +81,7 @@ def frontmatter(text: str) -> tuple[dict, str]:
         raise VaultError("Missing YAML frontmatter")
     head, body = text[4:].split("\n---\n", 1)
     try:
-        data = yaml.safe_load(head)
+        data = yaml.load(head, Loader=SAFE_LOADER)
     except yaml.YAMLError as exc:
         raise VaultError(f"Malformed YAML: {exc}") from exc
     if not isinstance(data, dict):

@@ -72,6 +72,20 @@ export async function capture(command: Command, launch: Spawn, limit = 128 * 102
   });
 }
 
+interface WslPreflight { root: string; linuxPath: string; isVenv: boolean; verified: Set<string> }
+/**
+ * WSL preflight results kept for one plugin session. Each wsl.exe launch costs a
+ * noticeable fraction of a second, and the path translation, file checks and PATH
+ * probe would otherwise repeat before every command. Runner clears it whenever a
+ * WSL launch fails, so a venv or script removed later is still reported clearly.
+ */
+export class WslPreflightCache {
+  private entries = new Map<string, WslPreflight>();
+  get(key: string): WslPreflight | undefined { return this.entries.get(key); }
+  set(key: string, value: WslPreflight): void { this.entries.set(key, value); }
+  clear(): void { this.entries.clear(); }
+}
+
 export async function prepare(
   vault: string, settings: ResearchSettings, platform: string, action: Action,
   launch: Spawn = nodeSpawn,
@@ -80,6 +94,7 @@ export async function prepare(
     await fs.access(file, executable && platform !== 'win32' ? constants.X_OK : constants.R_OK);
   },
   selection?: ReviewSelection,
+  preflight?: WslPreflightCache,
 ): Promise<Command> {
   validText(vault, 'Vault'); validText(settings.distribution, 'Distribution');
   if (settings.mode !== 'native' && settings.mode !== 'wsl') throw new Error('Invalid execution mode.');
@@ -88,11 +103,14 @@ export async function prepare(
   if (!(windows ? path.win32 : path.posix).isAbsolute(vault)) throw new Error('Vault must have an absolute filesystem path.');
   const options: SpawnOptions = { cwd: vault, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] };
   let root = vault;
+  const preflightKey = JSON.stringify([vault, settings.distribution, settings.python, settings.script]);
+  const cached = settings.mode === 'wsl' ? preflight?.get(preflightKey) : undefined;
   const wsl = (args: string[]): Command => ({
     executable: 'wsl.exe',
     args: [...(settings.distribution ? ['--distribution', settings.distribution] : []), ...args], options,
   });
-  if (settings.mode === 'wsl') {
+  if (cached) root = cached.root;
+  else if (settings.mode === 'wsl') {
     if (!windows) throw new Error('WSL mode requires Windows Obsidian. Select Native for Linux Obsidian.');
     if (settings.distribution.startsWith('-')) throw new Error('WSL distribution must be a name, not an option.');
     const translated = await capture(wsl(['--cd', '~', '--exec', 'wslpath', '-a', '-u', vault]), launch);
@@ -186,13 +204,17 @@ export async function prepare(
       },
     } };
   }
+  const verified = new Set(cached?.verified);
   for (const [file, executable] of required) {
+    if (verified.has(file)) continue;
     try {
       await capture(wsl(['--cd', root, '--exec', '/usr/bin/test', '-f', file]), launch);
       if (executable) await capture(wsl(['--cd', root, '--exec', '/usr/bin/test', '-x', file]), launch);
     } catch (error) { throw new Error(`Missing or inaccessible WSL ${executable ? 'Python executable' : 'project file'}: ${file}. ${String(error)}`); }
+    verified.add(file);
   }
-  if (venvLayout) {
+  if (cached) isVenv = cached.isVenv;
+  else if (venvLayout) {
     try {
       await capture(wsl(['--cd', root, '--exec', '/usr/bin/test', '-f', venvConfig]), launch);
       isVenv = true;
@@ -201,9 +223,13 @@ export async function prepare(
     }
   }
   // Probe WSL's environment, never copy Windows PATH into Linux or log credentials.
-  const environment = await capture(wsl(['--cd', root, '--exec', '/usr/bin/env', '-0']), launch);
-  const linuxPath = environment.split('\0').find(line => line.startsWith('PATH='))?.slice(5);
-  if (!linuxPath) throw new Error('WSL did not supply PATH; repair the distribution environment.');
+  let linuxPath = cached?.linuxPath;
+  if (!linuxPath) {
+    const environment = await capture(wsl(['--cd', root, '--exec', '/usr/bin/env', '-0']), launch);
+    linuxPath = environment.split('\0').find(line => line.startsWith('PATH='))?.slice(5);
+    if (!linuxPath) throw new Error('WSL did not supply PATH; repair the distribution environment.');
+  }
+  preflight?.set(preflightKey, { root, linuxPath, isVenv, verified });
   return wsl(['--cd', root, '--exec', '/usr/bin/env', '-u', 'VIRTUAL_ENV',
     `PATH=${bin}:${linuxPath}`, 'PYTHONUNBUFFERED=1', 'PYTHONIOENCODING=utf-8',
     ...(isVenv ? [`VIRTUAL_ENV=${path.posix.dirname(bin)}`] : []), python, ...args]);
@@ -214,6 +240,7 @@ export async function prepare(
 const activeVaults = new Set<string>();
 export class Runner {
   snapshot: Snapshot = { status: 'idle', stage: 'Ready', logs: [], diagnostics: [] };
+  readonly preflight = new WslPreflightCache();
   busy = false;
   disposed = false;
   private control?: { vault: string; id: string; interrupted: boolean };
@@ -263,7 +290,7 @@ export class Runner {
     this.log(`Starting ${action}`, settings.maxLogLines); this.changed();
     let result: RecordValue | undefined;
     try {
-      const command = await prepare(vault, settings, platform, action, this.launch, undefined, selection);
+      const command = await prepare(vault, settings, platform, action, this.launch, undefined, selection, this.preflight);
       if (this.disposed) throw new Error('Plugin unloaded before the command started.');
       if (this.control?.interrupted) throw new Error('Synchronization interrupted before launch.');
       const code = await new Promise<number | null>((resolve, reject) => {
@@ -291,6 +318,12 @@ export class Runner {
           resolve(exitCode);
         });
       });
+      if (settings.mode === 'wsl' && code !== 0 && !result) {
+        // A WSL launch failed without a report: the venv, script or distribution may
+        // have changed since they were checked. Check again, reporting what is missing.
+        this.preflight.clear();
+        await prepare(vault, settings, platform, action, this.launch, undefined, selection, this.preflight);
+      }
       this.snapshot.status = this.control?.interrupted ? 'failed' : outcome(code, result);
       if (typeof result?.status === 'string') this.snapshot.syncStatus = result.status;
       if (result) {
@@ -318,6 +351,7 @@ export class Runner {
       }
       return result;
     } catch (error) {
+      this.preflight.clear();
       this.snapshot.status = 'failed'; this.snapshot.stage = 'Launch or execution failed';
       this.log(String(error), settings.maxLogLines);
       this.snapshot.diagnostics.push(redact(String(error)).slice(0, 4000));

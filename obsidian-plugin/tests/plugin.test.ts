@@ -8,7 +8,7 @@ import path from 'node:path';
 import { App, Element, FileSystemAdapter, MarkdownView, Modal, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import Plugin, { COMMANDS, ResearchView, ResearchSettingTab } from '../src/main';
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal } from '../src/agent-settings';
-import { ACTION_ARGS, Runner, capture, prepare, Spawn } from '../src/execution';
+import { ACTION_ARGS, Runner, WslPreflightCache, capture, prepare, Spawn } from '../src/execution';
 import { ProjectSettingsModal } from '../src/project-settings';
 import { ReviewCenterModal, ReviewHost, agentCalls, suggestedTab, tabCounts } from '../src/review-center';
 import { OutputParser, RecordValue, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
@@ -115,6 +115,56 @@ test('invalid WSL distribution, failed path conversion and malformed paths fail 
 test('missing WSL Linux virtual environment is clearly reported', async () => {
   await assert.rejects(prepare('C:\\Vault', defaults('win32'), 'win32', 'sync', wslSpawn('/mnt/c/Vault', '-x')), /WSL Python executable/);
   await assert.rejects(prepare('C:\\Vault', { ...defaults('win32'), python: 'C:\\env\\python.exe' }, 'win32', 'sync', wslSpawn('/mnt/c/Vault')), /Linux path/);
+});
+
+test('WSL preflight runs once per session and checks only files a new action needs', async () => {
+  const cache = new WslPreflightCache();
+  const launch = wslSpawn('/mnt/c/Vault');
+  calls.length = 0;
+  const first = await prepare('C:\\Vault', defaults('win32'), 'win32', 'status', launch, undefined, undefined, cache);
+  assert.equal(calls.length, 6);
+  calls.length = 0;
+  assert.deepEqual(await prepare('C:\\Vault', defaults('win32'), 'win32', 'status', launch, undefined, undefined, cache), first);
+  assert.equal(calls.length, 0);
+  // Synchronization also needs config.yaml, which status did not check.
+  const sync = await prepare('C:\\Vault', defaults('win32'), 'win32', 'sync', launch, undefined, undefined, cache);
+  assert.deepEqual(calls.map(call => call.args.at(-1)), ['/mnt/c/Vault/config.yaml']);
+  assert.deepEqual(sync.args.slice(0, -1), first.args.slice(0, -1));
+  calls.length = 0;
+  await prepare('C:\\Vault', { ...defaults('win32'), distribution: 'Other' }, 'win32', 'status', launch, undefined, undefined, cache);
+  assert.equal(calls.length, 6, 'a changed setting is checked anew');
+  cache.clear(); calls.length = 0;
+  await prepare('C:\\Vault', defaults('win32'), 'win32', 'status', launch, undefined, undefined, cache);
+  assert.equal(calls.length, 6);
+});
+
+test('a WSL launch failing after a cached preflight is checked again and clearly reported', async () => {
+  let removed = false;
+  const launch: Spawn = (command, args, options) => {
+    if (removed && args.includes('-x')) return wslSpawn('/mnt/c/Vault', '-x')(command, args, options);
+    if (!args.includes('--vault')) return wslSpawn('/mnt/c/Vault')(command, args, options);
+    const child = new Child();
+    queueMicrotask(() => {
+      if (removed) child.stderr.write("/usr/bin/env: '/mnt/c/Vault/.venv/bin/python': No such file or directory\n");
+      else child.stdout.write('{"status": "idle"}\n');
+      child.emit('close', removed ? 127 : 0, null);
+    });
+    return child as unknown as ReturnType<Spawn>;
+  };
+  const runner = new Runner(() => {}, launch);
+  assert.ok(await runner.run('C:\\Vault', defaults('win32'), 'win32', 'status'));
+  calls.length = 0;
+  assert.ok(await runner.run('C:\\Vault', defaults('win32'), 'win32', 'status'));
+  assert.equal(calls.length, 0, 'the second command skips the preflight');
+  removed = true;
+  await assert.rejects(runner.run('C:\\Vault', defaults('win32'), 'win32', 'status'), /Missing or inaccessible WSL Python executable/);
+  assert.equal(runner.snapshot.status, 'failed');
+  // A Python failure that still reports keeps the cache: it is not a launch failure.
+  removed = false;
+  assert.ok(await runner.run('C:\\Vault', defaults('win32'), 'win32', 'status'));
+  calls.length = 0;
+  assert.ok(await runner.run('C:\\Vault', defaults('win32'), 'win32', 'status'));
+  assert.equal(calls.length, 0);
 });
 
 test('invalid modes, relative vaults, newlines, tilde, script types and cross-platform paths fail', async () => {

@@ -594,10 +594,24 @@ async function capture(command, launch, limit = 128 * 1024) {
     child.once("close", (code) => done(code === 0 ? void 0 : new Error(`WSL validation failed (${code}): ${redact(stderr + err.end()).slice(0, 4e3)}`)));
   });
 }
+var WslPreflightCache = class {
+  constructor() {
+    this.entries = /* @__PURE__ */ new Map();
+  }
+  get(key) {
+    return this.entries.get(key);
+  }
+  set(key, value) {
+    this.entries.set(key, value);
+  }
+  clear() {
+    this.entries.clear();
+  }
+};
 async function prepare(vault, settings, platform, action, launch = nodeSpawn, checkFile = async (file, executable) => {
   if (!(await import_node_fs.promises.stat(file)).isFile()) throw new Error("not a regular file");
   await import_node_fs.promises.access(file, executable && platform !== "win32" ? import_node_fs.constants.X_OK : import_node_fs.constants.R_OK);
-}, selection) {
+}, selection, preflight) {
   validText(vault, "Vault");
   validText(settings.distribution, "Distribution");
   if (settings.mode !== "native" && settings.mode !== "wsl") throw new Error("Invalid execution mode.");
@@ -606,12 +620,15 @@ async function prepare(vault, settings, platform, action, launch = nodeSpawn, ch
   if (!(windows ? import_node_path.default.win32 : import_node_path.default.posix).isAbsolute(vault)) throw new Error("Vault must have an absolute filesystem path.");
   const options = { cwd: vault, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] };
   let root = vault;
+  const preflightKey = JSON.stringify([vault, settings.distribution, settings.python, settings.script]);
+  const cached = settings.mode === "wsl" ? preflight?.get(preflightKey) : void 0;
   const wsl = (args2) => ({
     executable: "wsl.exe",
     args: [...settings.distribution ? ["--distribution", settings.distribution] : [], ...args2],
     options
   });
-  if (settings.mode === "wsl") {
+  if (cached) root = cached.root;
+  else if (settings.mode === "wsl") {
     if (!windows) throw new Error("WSL mode requires Windows Obsidian. Select Native for Linux Obsidian.");
     if (settings.distribution.startsWith("-")) throw new Error("WSL distribution must be a name, not an option.");
     const translated = await capture(wsl(["--cd", "~", "--exec", "wslpath", "-a", "-u", vault]), launch);
@@ -714,15 +731,19 @@ async function prepare(vault, settings, platform, action, launch = nodeSpawn, ch
       }
     } };
   }
+  const verified = new Set(cached?.verified);
   for (const [file, executable] of required) {
+    if (verified.has(file)) continue;
     try {
       await capture(wsl(["--cd", root, "--exec", "/usr/bin/test", "-f", file]), launch);
       if (executable) await capture(wsl(["--cd", root, "--exec", "/usr/bin/test", "-x", file]), launch);
     } catch (error) {
       throw new Error(`Missing or inaccessible WSL ${executable ? "Python executable" : "project file"}: ${file}. ${String(error)}`);
     }
+    verified.add(file);
   }
-  if (venvLayout) {
+  if (cached) isVenv = cached.isVenv;
+  else if (venvLayout) {
     try {
       await capture(wsl(["--cd", root, "--exec", "/usr/bin/test", "-f", venvConfig]), launch);
       isVenv = true;
@@ -730,9 +751,13 @@ async function prepare(vault, settings, platform, action, launch = nodeSpawn, ch
       if (!settings.python) throw new Error(`WSL virtual environment is incomplete: missing ${venvConfig}. Create a Linux venv inside this distribution.`);
     }
   }
-  const environment = await capture(wsl(["--cd", root, "--exec", "/usr/bin/env", "-0"]), launch);
-  const linuxPath = environment.split("\0").find((line) => line.startsWith("PATH="))?.slice(5);
-  if (!linuxPath) throw new Error("WSL did not supply PATH; repair the distribution environment.");
+  let linuxPath = cached?.linuxPath;
+  if (!linuxPath) {
+    const environment = await capture(wsl(["--cd", root, "--exec", "/usr/bin/env", "-0"]), launch);
+    linuxPath = environment.split("\0").find((line) => line.startsWith("PATH="))?.slice(5);
+    if (!linuxPath) throw new Error("WSL did not supply PATH; repair the distribution environment.");
+  }
+  preflight?.set(preflightKey, { root, linuxPath, isVenv, verified });
   return wsl([
     "--cd",
     root,
@@ -754,6 +779,7 @@ var Runner = class {
     this.changed = changed;
     this.launch = launch;
     this.snapshot = { status: "idle", stage: "Ready", logs: [], diagnostics: [] };
+    this.preflight = new WslPreflightCache();
     this.busy = false;
     this.disposed = false;
   }
@@ -814,7 +840,7 @@ var Runner = class {
     this.changed();
     let result;
     try {
-      const command = await prepare(vault, settings, platform, action, this.launch, void 0, selection);
+      const command = await prepare(vault, settings, platform, action, this.launch, void 0, selection, this.preflight);
       if (this.disposed) throw new Error("Plugin unloaded before the command started.");
       if (this.control?.interrupted) throw new Error("Synchronization interrupted before launch.");
       const code = await new Promise((resolve, reject) => {
@@ -848,6 +874,10 @@ var Runner = class {
           resolve(exitCode);
         });
       });
+      if (settings.mode === "wsl" && code !== 0 && !result) {
+        this.preflight.clear();
+        await prepare(vault, settings, platform, action, this.launch, void 0, selection, this.preflight);
+      }
       this.snapshot.status = this.control?.interrupted ? "failed" : outcome(code, result);
       if (typeof result?.status === "string") this.snapshot.syncStatus = result.status;
       if (result) {
@@ -874,6 +904,7 @@ var Runner = class {
       }
       return result;
     } catch (error) {
+      this.preflight.clear();
       this.snapshot.status = "failed";
       this.snapshot.stage = "Launch or execution failed";
       this.log(String(error), settings.maxLogLines);
