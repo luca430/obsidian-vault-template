@@ -204,7 +204,7 @@ export class AgentSettingsEditor {
     }
     const policy = isRecord(profile.retry_policy) ? profile.retry_policy : {};
     for (const [key, label] of [['max_attempts', 'Maximum attempts'], ['retry_after_seconds', 'Rate-limit retry delay (seconds)']] as const) {
-      new Setting(el).setName(label).setDesc('Retries occur on the next eligible sync.').addText(control => control.setValue(String(policy[key] ?? '')).onChange(value => {
+      new Setting(el).setName(label).setDesc('Retries occur on the next eligible run.').addText(control => control.setValue(String(policy[key] ?? '')).onChange(value => {
         if (value.trim()) policy[key] = Number(value); else delete policy[key];
         if (Object.keys(policy).length) profile.retry_policy = policy; else delete profile.retry_policy;
         changed();

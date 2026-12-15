@@ -50,6 +50,9 @@ def test_reset_removes_sync_output_after_a_verified_backup(vault):
     note = root / LITERATURE
     note.write_text(note.read_text(encoding="utf-8").replace("Write here.", "My own remark."))
     personal = (root / PERSONAL).read_bytes()
+    home = root / "Home.md"
+    home.write_text(home.read_text(encoding="utf-8") + "\nMY PROJECT PLAN\n", encoding="utf-8")
+    assert "Papers summarized in depth: 1" in home.read_text(encoding="utf-8")
     preview = reset.plan(pipeline)
     assert preview["notes_with_your_additions"] == [LITERATURE]
     with pytest.raises(VaultError, match="preview the reset again"):
@@ -66,6 +69,11 @@ def test_reset_removes_sync_output_after_a_verified_backup(vault):
     assert (root / ".pipeline/logs/events.jsonl").exists()
     with zipfile.ZipFile(root / result["backup"]) as archive:
         assert "My own remark." in archive.read(LITERATURE).decode("utf-8")
+        assert "Papers summarized in depth: 1" in archive.read("Home.md").decode("utf-8")
+    # The dashboard describes the emptied vault; the user's part of Home.md stays.
+    text = home.read_text(encoding="utf-8")
+    assert "**Status:** Not started" in text and "Papers summarized in depth: 0" in text
+    assert "Last run: never" in text and "Warnings: 0" in text and "MY PROJECT PLAN" in text
     # A fresh state: the next sync starts over.
     state = pipeline.state()
     assert state["proposals"] == {} and state["papers"] == {}
@@ -115,4 +123,6 @@ def test_an_edit_after_the_preview_refuses_the_reset_and_backup_reports_progress
     stages = [event["stage"] for event in events]
     assert {"Backing up", "Verifying the backup", "Deleting"} <= set(stages)
     last = [e for e in events if e["stage"] == "Verifying the backup"][-1]
-    assert last["reason"] == f"{result['deleted']} of {result['deleted']} files"
+    # Every removed file, plus Home.md whose generated status is cleared.
+    backed_up = result["deleted"] + 1
+    assert last["reason"] == f"{backed_up} of {backed_up} files"

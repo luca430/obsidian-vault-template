@@ -32,6 +32,7 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var main_exports = {};
 __export(main_exports, {
   COMMANDS: () => COMMANDS,
+  OPERATION_LABELS: () => OPERATION_LABELS,
   ResearchSettingTab: () => ResearchSettingTab,
   ResearchView: () => ResearchView,
   VIEW_TYPE: () => VIEW_TYPE,
@@ -159,6 +160,9 @@ function progress(snapshot, value) {
   if (value.stage === "cache" && typeof value.reused === "number") snapshot.cacheHits = value.reused;
 }
 function statusDetails(snapshot, value) {
+  if (Array.isArray(value.source_changed)) {
+    snapshot.sourceChanged = value.source_changed.filter(isRecord).map((item) => ({ key: String(item.key ?? ""), title: String(item.title ?? item.key ?? "") })).filter((item) => item.key);
+  }
   if (isRecord(value.usage_by_agent)) snapshot.agentUsage = value.usage_by_agent;
   if (isRecord(value.task_status)) snapshot.taskCounts = value.task_status;
   snapshot.resumeInstructions = typeof value.resume_instructions === "string" ? value.resume_instructions : void 0;
@@ -410,7 +414,7 @@ var AgentSettingsEditor = class {
     }
     const policy = isRecord(profile.retry_policy) ? profile.retry_policy : {};
     for (const [key, label] of [["max_attempts", "Maximum attempts"], ["retry_after_seconds", "Rate-limit retry delay (seconds)"]]) {
-      new import_obsidian.Setting(el).setName(label).setDesc("Retries occur on the next eligible sync.").addText((control) => control.setValue(String(policy[key] ?? "")).onChange((value) => {
+      new import_obsidian.Setting(el).setName(label).setDesc("Retries occur on the next eligible run.").addText((control) => control.setValue(String(policy[key] ?? "")).onChange((value) => {
         if (value.trim()) policy[key] = Number(value);
         else delete policy[key];
         if (Object.keys(policy).length) profile.retry_policy = policy;
@@ -532,10 +536,11 @@ function defaultPython(settings, platform) {
 
 // src/execution.ts
 var ACTION_ARGS = {
-  sync: ["sync"],
-  full: ["sync", "--full"],
-  dry: ["sync", "--dry-run"],
-  startup: ["sync", "--startup"],
+  summarize: ["sync", "--stage", "summaries"],
+  links: ["sync", "--stage", "links"],
+  tidy: ["sync", "--stage", "tidy"],
+  run: ["sync"],
+  startup: ["sync", "--stage", "summaries", "--startup"],
   apply: ["apply"],
   preview: ["apply", "--dry-run"],
   status: ["status"],
@@ -552,6 +557,9 @@ var ACTION_ARGS = {
   projectSettings: ["settings", "project"],
   saveProjectSettings: ["settings", "save-project"]
 };
+var OPERATIONS = ["summarize", "links", "tidy"];
+var STAGES = { summarize: "summaries", links: "links", tidy: "tidy" };
+var RUNS = [...OPERATIONS, "run", "startup"];
 var nodeSpawn = (command, args, options) => (0, import_node_child_process.spawn)(command, args, options);
 function validText(value, label) {
   if (/[\u0000-\u001f]/.test(value)) throw new Error(`${label} contains control characters.`);
@@ -664,17 +672,22 @@ async function prepare(vault, settings, platform, action, launch = nodeSpawn, ch
   }
   const sync = selection?.syncOptions;
   if (sync) {
-    if (action !== "sync" || !["sync", "full", "startup"].includes(sync.mode) || !["", "codex", "claude"].includes(sync.provider)) throw new Error("Invalid sync options.");
+    if (action !== "run" || !OPERATIONS.includes(sync.operation) || !["", "codex", "claude"].includes(sync.provider)) throw new Error("Invalid run options.");
     if (sync.background && (sync.dryRun || selection?.controlId)) throw new Error("Background runs cannot be dry runs or interrupted from Obsidian.");
-    if (sync.mode === "full") args.push("--full");
-    if (sync.mode === "startup") args.push("--startup");
+    args.push("--stage", STAGES[sync.operation]);
+    if (sync.full) args.push("--full");
     if (sync.dryRun) args.push("--dry-run");
     if (sync.retry) args.push("--retry");
     if (sync.background) args.push("--background");
     if (sync.provider) args.push("--provider", sync.provider);
   }
+  if (action === "run" && !sync) throw new Error("Choose an operation to run.");
+  if (selection?.resummarize !== void 0) {
+    if (action !== "summarize" || !selection.resummarize.length || selection.resummarize.some((id) => !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(id))) throw new Error("Choose documents to re-summarize.");
+    for (const id of selection.resummarize) args.push("--resummarize", id);
+  }
   if (selection?.controlId) {
-    if (!["sync", "full", "startup", "dry"].includes(action) || !/^[a-f0-9]{32}$/.test(selection.controlId)) throw new Error("Invalid sync control identifier.");
+    if (!RUNS.includes(action) || !/^[a-f0-9]{32}$/.test(selection.controlId)) throw new Error("Invalid sync control identifier.");
     args.push("--control-id", selection.controlId);
   }
   if (action === "consolidate" && selection?.memberPaths) {
@@ -820,7 +833,7 @@ var Runner = class {
     if (this.busy || activeVaults.has(key)) throw new Error("A Research Vault command is already running in this vault.");
     activeVaults.add(key);
     this.busy = true;
-    if (["sync", "full", "startup", "dry"].includes(action) && !selection?.syncOptions?.background) {
+    if (RUNS.includes(action) && !selection?.syncOptions?.background) {
       this.control = { vault, id: (0, import_node_crypto.randomBytes)(16).toString("hex"), interrupted: false };
       selection = { ...selection, controlId: this.control.id };
     }
@@ -965,6 +978,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     this.savedWorks = new Set(this.works);
     this.roots = Array.isArray(report.source_roots) ? report.source_roots.map(text).join("\n") : "";
     this.literature = Array.isArray(report.literature) ? report.literature.filter(isRecord) : [];
+    if (typeof report.review_summaries === "boolean") this.reviewSummaries = report.review_summaries;
     if (isRecord(report.ocr)) this.ocr = { ...report.ocr, dpi: String(report.ocr.dpi ?? ""), timeout_seconds: String(report.ocr.timeout_seconds ?? "") };
     if (Array.isArray(report.summary_only)) {
       this.originalSummary = report.summary_only.map(text).filter(Boolean);
@@ -1051,6 +1065,12 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     new import_obsidian2.Setting(el).setName("Include subcollections").addToggle((input) => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy).onChange((value) => {
       this.zotero.include_subcollections = value;
     }));
+    if (this.reviewSummaries !== void 0) {
+      el.createEl("h3", { text: "Summaries" });
+      new import_obsidian2.Setting(el).setName("Review every summary").setDesc("Each new summary waits in Reviews \u2192 Summaries and enters its note, and from there concepts and links, only when you approve and apply it. When off, only summaries with quotes that could not be found on their cited pages wait. A summary already in a note is never replaced without your approval.").addToggle((input) => input.setValue(this.reviewSummaries === true).setDisabled(this.busy).onChange((value) => {
+        this.reviewSummaries = value;
+      }));
+    }
     if (this.originalSummary) this.buildProcessing(el);
     if (this.ocr) this.buildOcr(el, this.ocr);
     el.createEl("h3", { text: "Personal works" });
@@ -1086,8 +1106,8 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
   }
   buildProcessing(el) {
     el.createEl("h3", { text: "Literature processing" });
-    el.createEl("p", { text: "Summary only is for books and long reviews: the item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. The save buttons at the bottom save these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes." });
-    if (this.originalSkip) el.createEl("p", { text: "Skip leaves an item out, as if it were not in the collection: it is not read and gets no note. An item that already has a note gets a removal review at the next sync; nothing is deleted unless you approve that." });
+    el.createEl("p", { text: "Summary only is for books and long reviews: the item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. The save buttons at the bottom save these choices. They apply at the next Summarize, which drafts a new summary only for the items you switched; each draft replaces the old summary only when you approve it." });
+    if (this.originalSkip) el.createEl("p", { text: "Skip leaves an item out, as if it were not in the collection: it is not read and gets no note. An item that already has a note gets a removal review at the next Summarize; nothing is deleted unless you approve that." });
     const tag = text(this.report.summary_only_tag);
     if (tag) el.createEl("p", { text: `Items tagged ${tag} in Zotero are always summary-only${this.originalSkip ? " unless skipped" : ""}. Remove the tag in Zotero to analyze one in full.` });
     if (this.literatureStatus) el.createEl("p", { text: this.literatureStatus });
@@ -1112,7 +1132,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
   }
   buildOcr(el, ocr) {
     el.createEl("h3", { text: "OCR for scanned pages" });
-    el.createEl("p", { text: "Reads pages without extractable text, such as scanned books, with Tesseract on this computer. Nothing is uploaded. Recognized text is marked unverified in the notes, and figures are not interpreted. At the next sync, only items with such pages are processed again." });
+    el.createEl("p", { text: "Reads pages without extractable text, such as scanned books, with Tesseract on this computer. Nothing is uploaded. Recognized text is marked unverified in the notes, and figures are not interpreted. Summaries already in notes are not redone automatically: use Re-summarize\u2026 on the items listed below to read them again with OCR." });
     const check = isRecord(this.report.ocr_check) ? this.report.ocr_check : {};
     const languages = Array.isArray(check.languages) ? check.languages.map(text) : [];
     el.createEl("p", { text: typeof check.error === "string" ? `Tesseract cannot be used: ${redact(check.error)}. Install it, or enter its path below.` : `Tesseract found at ${text(check.executable)}. Installed languages: ${languages.join(", ") || "none"}.` });
@@ -1221,7 +1241,8 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
         works: this.works,
         ...summaryOnly ? { summary_only: summaryOnly } : {},
         ...skip ? { skip } : {},
-        ...ocr ? { ocr } : {}
+        ...ocr ? { ocr } : {},
+        ...this.reviewSummaries !== void 0 ? { review_summaries: this.reviewSummaries } : {}
       };
       let result = await this.save(request);
       if (result && Array.isArray(result.confirm_summary_only)) {
@@ -1270,10 +1291,10 @@ var SummaryOnlyConfirmModal = class extends import_obsidian2.Modal {
   onOpen() {
     const el = this.contentEl;
     el.createEl("h2", { text: `Switch ${plural(this.papers.length, "analyzed paper", "analyzed papers")} to summary-only?` });
-    el.createEl("p", { text: "These papers were already analyzed in full. At the next sync, each one:" });
+    el.createEl("p", { text: "These papers were already analyzed in full. At the next Summarize, each one gets a short overview of its opening pages as a draft for your review. Once you approve and apply it, the paper:" });
     const effects = el.createEl("ul");
     for (const effect of [
-      "gets a short overview of its opening pages in place of its detailed summary;",
+      "has the overview in place of its detailed summary, including any edits you made to it;",
       "leaves the concept graph: it gets no new link proposals, and its existing links are no longer re-checked;",
       "stops contributing concepts to the index used to match new literature. Concept notes already in the vault stay."
     ]) effects.createEl("li", { text: effect });
@@ -1317,7 +1338,7 @@ var SkipConfirmModal = class extends import_obsidian2.Modal {
   onOpen() {
     const el = this.contentEl;
     el.createEl("h2", { text: `Skip ${plural(this.papers.length, "paper that has a note", "papers that have notes")}?` });
-    el.createEl("p", { text: "At the next sync each one is treated as removed from the collection: its note is no longer updated, and a removal review asks you whether to keep, flag or delete it. Nothing is deleted unless you approve that. If you stop skipping a paper before deciding, its removal no longer applies." });
+    el.createEl("p", { text: "At the next Summarize each one is treated as removed from the collection: its note is no longer updated, and a removal review asks you whether to keep, flag or delete it. Nothing is deleted unless you approve that. If you stop skipping a paper before deciding, its removal no longer applies." });
     const list = el.createEl("ul");
     for (const paper of this.papers) list.createEl("li", { text: `${text(paper.title)} (${text(paper.key)})` });
     new import_obsidian2.Setting(el.createDiv({ cls: "research-vault-modal-footer" })).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText("Skip").setWarning().onClick(() => {
@@ -1868,12 +1889,13 @@ function describe(row, kind, summary) {
 // src/main.ts
 var VIEW_TYPE = "research-vault-sidebar";
 var COMMANDS = [
-  ["sync", "Research: Sync"],
-  ["full", "Research: Full Sync"],
-  ["sync-options", "Research: Sync Options"],
-  ["dry", "Research: Dry Run"],
+  ["summarize", "Research: Summarize"],
+  ["links", "Research: Find Concepts and Links"],
+  ["tidy", "Research: Tidy Vault"],
+  ["resummarize", "Research: Re-summarize a Document"],
+  ["run-options", "Research: Run Options"],
   ["apply", "Research: Apply Reviews"],
-  ["interrupt", "Research: Interrupt Sync"],
+  ["interrupt", "Research: Interrupt"],
   ["status", "Research: Status"],
   ["doctor", "Research: Doctor"],
   ["dashboard", "Research: Open Dashboard"],
@@ -1885,17 +1907,33 @@ var COMMANDS = [
   ["project-settings", "Research: Project Setup"],
   ["start-over", "Research: Start Over"]
 ];
-var SyncOptionsModal = class extends import_obsidian4.Modal {
+var OPERATION_LABELS = {
+  summarize: "Summarize",
+  links: "Find concepts and links",
+  tidy: "Tidy vault"
+};
+var FULL_RUN = {
+  summarize: "Every document is summarized again under the current settings. Each new summary is a draft for your review; your notes change only when you approve one.",
+  links: "Concept extraction and linking run again over every note, not only changed ones.",
+  tidy: "Revision suggestions are requested again for every note, even where they were already made."
+};
+var RunOptionsModal = class extends import_obsidian4.Modal {
   constructor(app, start) {
     super(app);
     this.start = start;
   }
   onOpen() {
     const el = this.contentEl;
-    const options = { mode: "sync", dryRun: false, retry: false, background: false, provider: "" };
-    el.createEl("h2", { text: "Sync options" });
-    new import_obsidian4.Setting(el).setName("Sync mode").addDropdown((input) => input.addOption("sync", "Incremental / resume").addOption("full", "Full reprocess").addOption("startup", "Bounded startup mode").setValue(options.mode).onChange((value) => {
-      options.mode = value;
+    const options = { operation: "summarize", full: false, dryRun: false, retry: false, background: false, provider: "" };
+    el.createEl("h2", { text: "Run options" });
+    new import_obsidian4.Setting(el).setName("Operation").addDropdown((input) => {
+      for (const operation of OPERATIONS) input.addOption(operation, OPERATION_LABELS[operation]);
+      input.setValue(options.operation).onChange((value) => {
+        options.operation = value;
+      });
+    });
+    new import_obsidian4.Setting(el).setName("Redo everything").setDesc("Not only new or changed work. Can involve substantial LLM usage.").addToggle((input) => input.onChange((value) => {
+      options.full = value;
     }));
     new import_obsidian4.Setting(el).setName("Provider for this run").addDropdown((input) => input.addOption("", "Use each agent\u2019s settings").addOption("codex", "Codex").addOption("claude", "Claude").setValue(options.provider).onChange((value) => {
       options.provider = value;
@@ -1903,13 +1941,13 @@ var SyncOptionsModal = class extends import_obsidian4.Modal {
     new import_obsidian4.Setting(el).setName("Retry unchanged failures").setDesc("Try tasks that reached their retry limit or have a persistent extraction limitation.").addToggle((input) => input.onChange((value) => {
       options.retry = value;
     }));
-    new import_obsidian4.Setting(el).setName("Dry run").setDesc("Preview the work without inference or research writes.").addToggle((input) => input.onChange((value) => {
+    new import_obsidian4.Setting(el).setName("Dry run").setDesc("Show what would run, without inference or research writes.").addToggle((input) => input.onChange((value) => {
       options.dryRun = value;
     }));
-    new import_obsidian4.Setting(el).setName("Run in background").setDesc("Launch a detached sync. Use Refresh Status or the dashboard to check its progress.").addToggle((input) => input.onChange((value) => {
+    new import_obsidian4.Setting(el).setName("Run in background").setDesc("Launch a detached run. Use Refresh Status or the dashboard to check its progress.").addToggle((input) => input.onChange((value) => {
       options.background = value;
     }));
-    new import_obsidian4.Setting(el).addButton((button) => button.setButtonText("Run").setCta().onClick(() => {
+    new import_obsidian4.Setting(el.createDiv({ cls: "research-vault-modal-footer" })).addButton((button) => button.setButtonText("Run").setCta().onClick(() => {
       if (options.background && options.dryRun) {
         new import_obsidian4.Notice("Choose either Dry run or Run in background.");
         return;
@@ -1920,6 +1958,29 @@ var SyncOptionsModal = class extends import_obsidian4.Modal {
   }
   onClose() {
     this.contentEl.empty();
+  }
+};
+var ResummarizePicker = class extends import_obsidian4.SuggestModal {
+  constructor(app, changed, choose) {
+    super(app);
+    this.changed = changed;
+    this.choose = choose;
+    this.setPlaceholder("Choose a literature or manuscript note to summarize again");
+  }
+  getSuggestions(query) {
+    const active = this.app.workspace.getActiveFile()?.path;
+    return this.app.vault.getMarkdownFiles().filter((file) => /^(Literature|My Work)\//.test(file.path) && file.path.toLowerCase().includes(query.toLowerCase())).flatMap((file) => {
+      const identity = this.app.metadataCache.getFileCache(file)?.frontmatter?.id;
+      const match = typeof identity === "string" ? /^(?:zotero|work):([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})$/.exec(identity) : null;
+      return match ? [{ id: match[1], path: file.path, changed: this.changed.has(match[1]) }] : [];
+    }).sort((a, b) => Number(b.path === active) - Number(a.path === active) || Number(b.changed) - Number(a.changed) || a.path.localeCompare(b.path));
+  }
+  renderSuggestion(value, el) {
+    el.createEl("div", { text: value.path });
+    if (value.changed) el.createEl("small", { text: "Source changed since its summary" });
+  }
+  onChooseSuggestion(value) {
+    this.choose(value.id, value.path);
   }
 };
 var ConfirmModal = class extends import_obsidian4.Modal {
@@ -1999,8 +2060,8 @@ var StartOverModal = class _StartOverModal extends import_obsidian4.Modal {
   static details(el, plan, keepCache) {
     const list = (value) => Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
     const notes = list(plan.generated_notes), additions = list(plan.notes_with_your_additions), linked = list(plan.personal_notes_with_links);
-    el.createEl("p", { text: `${String(plan.files)} files will be deleted: ${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? "" : ", cache"}). The next Sync ${keepCache ? "reuses cached agent outputs where the input is unchanged" : "runs every agent again"}.` });
-    el.createEl("p", { text: "Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero." });
+    el.createEl("p", { text: `${String(plan.files)} files will be deleted: ${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? "" : ", cache"}). The next runs ${keepCache ? "reuse cached agent outputs where the input is unchanged" : "run every agent again"}.` });
+    el.createEl("p", { text: "Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero. The status section of Home.md is cleared; your own sections of Home.md stay." });
     el.createEl("p", { text: "Every file is copied into a backup and checked before anything is deleted. With many files, or a vault on a Windows drive used from WSL, this can take several minutes; the Research Vault panel shows its progress." });
     if (additions.length) {
       el.createEl("h3", { text: "Generated notes you edited" });
@@ -2152,7 +2213,7 @@ var ResearchView = class extends import_obsidian4.ItemView {
     el.addClass("research-vault-view");
     el.createEl("h2", { text: "Research Vault" });
     const state = this.plugin.runner.snapshot;
-    const labels2 = { up_to_date: "Up to date", completed_reviews_pending: "Completed, reviews pending", completed_with_limitations: "Completed with limitations", incomplete_resumable: "Incomplete, resumable", failed: "Failed" };
+    const labels2 = { up_to_date: "Up to date", completed_reviews_pending: "Completed, reviews pending", completed_with_limitations: "Completed with limitations", links_pending: "Summaries done; concepts and links pending", incomplete_resumable: "Incomplete, resumable", failed: "Failed" };
     el.createEl("p", { text: `Status: ${state.status === "failed" ? "Failed" : labels2[state.syncStatus ?? ""] ?? state.status}`, cls: `research-vault-status status-${state.status}` });
     el.createEl("p", { text: `Stage: ${redact(state.stage)}` });
     const stats = el.createEl("dl", { cls: "research-vault-stats" });
@@ -2166,15 +2227,15 @@ var ResearchView = class extends import_obsidian4.ItemView {
       ["Pending claim drafts", state.pending?.claim],
       ["Pending removals", state.pending?.removal],
       ["Pending revisions", state.pending?.revision],
-      ["Last successful sync", state.lastSuccess],
-      ["Latest background sync", state.backgroundStatus],
+      ["Last successful run", state.lastSuccess],
+      ["Latest background run", state.backgroundStatus],
       ["Pending concept decisions", state.pending?.consolidation]
     ]) {
       stats.createEl("dt", { text: String(label) });
       stats.createEl("dd", { text: typeof value === "number" || typeof value === "string" ? redact(String(value)) : "Not reported" });
     }
     if (state.resumeInstructions) el.createEl("p", { text: state.resumeInstructions });
-    if (state.taskCounts) el.createEl("p", { text: `Tasks in the last sync: ${Object.entries(state.taskCounts).map(([name, count]) => `${name}: ${count}`).join(" \xB7 ")}` });
+    if (state.taskCounts) el.createEl("p", { text: `Tasks in the last run: ${Object.entries(state.taskCounts).map(([name, count]) => `${name}: ${count}`).join(" \xB7 ")}` });
     if (state.agentUsage && Object.keys(state.agentUsage).length) {
       el.createEl("h3", { text: "Inference usage by agent" });
       for (const [agent, usage] of Object.entries(state.agentUsage)) {
@@ -2190,22 +2251,29 @@ var ResearchView = class extends import_obsidian4.ItemView {
       control.disabled = disabled;
       control.addEventListener("click", click);
     };
-    const controls = group("Synchronization");
-    button(controls, "Sync", () => this.plugin.request("sync"));
-    button(controls, "Dry Run Sync", () => this.plugin.request("dry"));
-    button(controls, "Retry Failed Work", () => this.plugin.runSync({ mode: "sync", retry: true, dryRun: false, background: false, provider: "" }));
+    const controls = group("Work");
+    for (const operation of OPERATIONS) button(controls, OPERATION_LABELS[operation], () => this.plugin.request(operation));
+    button(controls, "Re-summarize\u2026", () => this.plugin.openResummarize());
     for (const role of state.timeoutAgents ?? []) {
       if (roles.includes(role)) button(controls, `Adjust ${role} timeout`, () => {
         void this.plugin.openAgentTimeout(role);
       });
     }
-    button(controls, "Sync Options", () => this.plugin.openSyncOptions());
-    const stop = controls.createEl("button", { text: "Interrupt Sync" });
+    button(controls, "Run Options", () => this.plugin.openRunOptions());
+    const stop = controls.createEl("button", { text: "Interrupt" });
     stop.disabled = !this.plugin.runner.canInterrupt;
     stop.addEventListener("click", () => {
       void this.interrupt();
     });
-    el.createEl("p", { text: "Sync reuses completed work and resumes eligible unfinished tasks." });
+    const steps = el.createEl("ul", { cls: "setting-item-description" });
+    for (const step of [
+      "Summarize: summarizes documents that have no summary yet. Each one waits in Reviews if review is on in Project Setup. Existing summaries are yours to edit; they are never overwritten.",
+      "Find concepts and links: extracts concepts and proposes links between the notes in the vault, only for notes that changed.",
+      "Tidy vault: suggests revisions of existing notes and compares overlapping concepts."
+    ]) steps.createEl("li", { text: step });
+    if (state.sourceChanged?.length) {
+      el.createEl("p", { text: `Sources changed since their summary: ${state.sourceChanged.map((item) => item.title).join("; ")}. Use Re-summarize\u2026 to draft a new summary.` });
+    }
     const reviews = group("Reviews");
     button(reviews, "Open Reviews", () => {
       void this.plugin.openReviewCenter();
@@ -2263,7 +2331,8 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
         else if (id === "review-history") this.openReviews(true);
         else if (id === "agent-settings") void this.openAgentSettings();
         else if (id === "project-settings") void this.openProjectSettings();
-        else if (id === "sync-options") this.openSyncOptions();
+        else if (id === "run-options") this.openRunOptions();
+        else if (id === "resummarize") this.openResummarize();
         else if (id === "start-over") this.openStartOver();
         else if (id === "review-readiness") void this.previewReviews();
         else if (id === "interrupt") void this.runner.interrupt().catch((error) => new import_obsidian4.Notice(`Cannot interrupt synchronization: ${redact(String(error))}`));
@@ -2308,19 +2377,10 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
       void this.previewReviews();
       return;
     }
-    if (action === "full") {
-      new ConfirmModal(
-        this.app,
-        "Full synchronization",
-        "This reprocesses the collection and can involve substantial LLM processing and usage costs. Continue?",
-        () => {
-          void this.execute(action);
-        }
-      ).open();
-    } else void this.execute(action);
+    void this.execute(action);
   }
-  openSyncOptions() {
-    new SyncOptionsModal(this.app, (options) => this.runSync(options)).open();
+  openRunOptions() {
+    new RunOptionsModal(this.app, (options) => this.runSync(options)).open();
   }
   runSync(options) {
     if (this.runner.busy) {
@@ -2328,16 +2388,36 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
       return;
     }
     const start = () => {
-      void this.execute("sync", false, { syncOptions: options });
+      void this.execute("run", false, { syncOptions: options });
     };
-    if (options.mode === "full" && !options.dryRun) {
+    if (options.full && !options.dryRun) {
       new ConfirmModal(
         this.app,
-        "Full synchronization",
-        "This reprocesses the collection and can involve substantial LLM usage. Continue?",
+        `${OPERATION_LABELS[options.operation]}: redo everything`,
+        `${FULL_RUN[options.operation]} This can involve substantial LLM usage. Continue?`,
         start
       ).open();
     } else start();
+  }
+  /** Draft a new summary of one document, for review; its note changes only on approval. */
+  openResummarize() {
+    if (this.runner.busy) {
+      new import_obsidian4.Notice("A Research Vault command is already running.");
+      return;
+    }
+    const changed = new Set((this.runner.snapshot.sourceChanged ?? []).map((item) => item.key));
+    new ResummarizePicker(this.app, changed, (id, notePath) => {
+      new ConfirmModal(
+        this.app,
+        "Summarize again",
+        `${notePath} gets a new summary from its current source (one LLM request or more). The new summary is a draft in Reviews; your note, including your edits, changes only if you approve it.`,
+        () => {
+          void this.execute("summarize", false, { resummarize: [id] });
+        },
+        void 0,
+        "Summarize again"
+      ).open();
+    }).open();
   }
   async openReviewCenter(tab) {
     if (this.runner.busy) {
@@ -2482,7 +2562,7 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
         if (isRecord(result.last_report)) this.runner.snapshot.status = outcome(0, result.last_report);
         else this.runner.snapshot.status = "idle";
         if (result.status === "needs_setup") this.runner.snapshot.stage = "Project setup required";
-      } else if (["sync", "full", "startup", "apply", "refresh", "consolidate", "reset"].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
+      } else if ([...RUNS, "apply", "refresh", "consolidate", "reset"].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
         const finished = { ...this.runner.snapshot };
         try {
           const status = await this.runner.run(vault, settings, process.platform, "status");
@@ -2499,7 +2579,7 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
       }
       this.scheduleRender();
       if (!this.runner.disposed && (this.runner.snapshot.status === "failed" || this.settings.notifications && (!quiet || action === "startup"))) {
-        new import_obsidian4.Notice(selection?.syncOptions?.background && this.runner.snapshot.status === "completed" ? "Research Vault background sync launched. Use Refresh Status to check it." : `Research Vault ${action}: ${this.runner.snapshot.status}. See the sidebar for details.`);
+        new import_obsidian4.Notice(selection?.syncOptions?.background && this.runner.snapshot.status === "completed" ? "Research Vault background run launched. Use Refresh Status to check it." : `Research Vault ${OPERATION_LABELS[selection?.syncOptions?.operation ?? action] ?? action}: ${this.runner.snapshot.status}. See the sidebar for details.`);
       }
       return result;
     } catch (error) {
@@ -2623,7 +2703,7 @@ var ResearchSettingTab = class extends import_obsidian4.PluginSettingTab {
         button.setDisabled(false);
       }
     }));
-    new import_obsidian4.Setting(el).setName("Start over").setDesc("Delete generated notes, reviews and pipeline state after a verified backup, then rebuild with the next Sync. Shows exactly what goes first.").addButton((button) => button.setButtonText("Start over").setWarning().onClick(() => this.plugin.openStartOver()));
+    new import_obsidian4.Setting(el).setName("Start over").setDesc("Delete generated notes, reviews and pipeline state after a verified backup, then rebuild with Summarize. Shows exactly what goes first.").addButton((button) => button.setButtonText("Start over").setWarning().onClick(() => this.plugin.openStartOver()));
     el.createEl("h3", { text: "Execution and interface" });
     const settings = this.plugin.settings;
     new import_obsidian4.Setting(el).setName("Execution environment").setDesc("Windows defaults to WSL; Linux defaults to Native. The virtual environment must match the selected environment.").addDropdown((dropdown) => dropdown.addOption("native", "Native").addOption("wsl", "WSL").setValue(settings.mode).onChange(async (value) => {
@@ -2642,7 +2722,7 @@ var ResearchSettingTab = class extends import_obsidian4.PluginSettingTab {
       }));
     }
     for (const [key, name, description] of [
-      ["startupSync", "Synchronize at startup", "Opt in to a bounded incremental sync once the workspace is ready. Never runs a full sync."],
+      ["startupSync", "Summarize at startup", "Opt in to a bounded Summarize of new documents once the workspace is ready. Never finds concepts or links, and never redoes summaries."],
       ["openSidebar", "Open sidebar automatically", "Open the Research Vault sidebar after the workspace is ready."],
       ["notifications", "Show completion notifications", "Errors are always reported."],
       ["ribbon", "Show ribbon icon", "Reload this plugin to apply this setting."]

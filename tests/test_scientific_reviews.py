@@ -67,7 +67,7 @@ def test_uncertain_summary_is_successful_quarantined_cached_and_isolated(vault):
     assert pipeline.sync()["complete"]
     assert len(agent.calls) == before
     assert pipeline.status()["pending_claim_reviews"] == 1
-    assert "Pending claim reviews: 1" in (root / "Home.md").read_text()
+    assert "Summary drafts awaiting your review: 1" in (root / "Home.md").read_text()
     pipeline.apply()
     assert not (root / "Literature/Synthetic item — PAPER001.md").exists()
     assert not pipeline.state()["proposals"][pid]["applied"]
@@ -95,6 +95,9 @@ def test_uncertain_update_preserves_established_note_and_user_additions(vault):
     add_paper(vault, version=2)
     uncertain_summaries(agent)
     assert pipeline.sync()["complete"]
+    assert pipeline.state()["papers"]["PAPER001"]["source_changed"]
+    assert not proposals(pipeline, "claim")
+    assert pipeline.sync(stage="summaries", resummarize=["PAPER001"])["complete"]
     assert path.read_text() == previous
     pid = next(iter(proposals(pipeline, "claim")))
     decide(root, pipeline.state(), pid)
@@ -496,7 +499,7 @@ def test_claim_update_and_link_approval_cannot_change_reviewed_endpoints_in_same
     write_pdf(source_pdf, "Changed synthetic scientific evidence.")
     add_paper(vault, version=2)
     uncertain_summaries(agent)
-    pipeline.sync()
+    pipeline.sync(stage="summaries", resummarize=["PAPER001"])
     claim_id = next(iter(proposals(pipeline, "claim")))
     decide(root, pipeline.state(), claim_id)
     decide(root, pipeline.state(), link_id)

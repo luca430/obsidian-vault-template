@@ -103,6 +103,7 @@ export interface Snapshot {
   cacheHits?: number;
   pending?: RecordValue;
   lastSuccess?: string;
+  sourceChanged?: { key: string; title: string }[];
   logs: string[];
   diagnostics: string[];
 }
@@ -118,6 +119,11 @@ export function progress(snapshot: Snapshot, value: RecordValue): void {
 }
 
 export function statusDetails(snapshot: Snapshot, value: RecordValue): void {
+  if (Array.isArray(value.source_changed)) {
+    snapshot.sourceChanged = value.source_changed.filter(isRecord)
+      .map(item => ({ key: String(item.key ?? ''), title: String(item.title ?? item.key ?? '') }))
+      .filter(item => item.key);
+  }
   if (isRecord(value.usage_by_agent)) snapshot.agentUsage = value.usage_by_agent;
   if (isRecord(value.task_status)) snapshot.taskCounts = value.task_status;
   snapshot.resumeInstructions = typeof value.resume_instructions === 'string' ? value.resume_instructions : undefined;

@@ -7,8 +7,9 @@ import { ResearchSettings, defaultPython } from './settings';
 import { OutputParser, RecordValue, Snapshot, isRecord, outcome, progress, redact, updateTimeoutAgents } from './protocol';
 
 export const ACTION_ARGS = {
-  sync: ['sync'], full: ['sync', '--full'], dry: ['sync', '--dry-run'],
-  startup: ['sync', '--startup'], apply: ['apply'], preview: ['apply', '--dry-run'],
+  summarize: ['sync', '--stage', 'summaries'], links: ['sync', '--stage', 'links'],
+  tidy: ['sync', '--stage', 'tidy'], run: ['sync'],
+  startup: ['sync', '--stage', 'summaries', '--startup'], apply: ['apply'], preview: ['apply', '--dry-run'],
   status: ['status'], doctor: ['doctor'],
   readiness: ['review', 'status'], refresh: ['review', 'refresh'], consolidate: ['concepts', 'suggest'],
   batch: ['review', 'batch'],
@@ -18,8 +19,15 @@ export const ACTION_ARGS = {
   projectSettings: ['settings', 'project'], saveProjectSettings: ['settings', 'save-project'],
 } as const;
 export type Action = keyof typeof ACTION_ARGS;
+/** The operations that run agents; each resumes its own unfinished work. */
+export const OPERATIONS = ['summarize', 'links', 'tidy'] as const;
+export type Operation = typeof OPERATIONS[number];
+const STAGES: Record<Operation, string> = { summarize: 'summaries', links: 'links', tidy: 'tidy' };
+export const RUNS: readonly string[] = [...OPERATIONS, 'run', 'startup'];
 export interface SyncOptions {
-  mode: 'sync' | 'full' | 'startup';
+  operation: Operation;
+  // Redo every document or note under the current settings, not only what is new.
+  full: boolean;
   dryRun: boolean;
   retry: boolean;
   background: boolean;
@@ -29,6 +37,8 @@ export interface ReviewSelection {
   proposalIds?: string[]; planToken?: string; id?: string; memberPaths?: string[];
   merge?: boolean; reviewRequestId?: string; keepCache?: boolean;
   controlId?: string; settingsRequestId?: string; library?: string; localSetup?: boolean; literature?: boolean; syncOptions?: SyncOptions;
+  // Zotero parent keys or work IDs whose summary is drafted again, for review.
+  resummarize?: string[];
 }
 export interface Command { executable: string; args: string[]; options: SpawnOptions }
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
@@ -146,17 +156,22 @@ export async function prepare(
   }
   const sync = selection?.syncOptions;
   if (sync) {
-    if (action !== 'sync' || !['sync', 'full', 'startup'].includes(sync.mode) || !['', 'codex', 'claude'].includes(sync.provider)) throw new Error('Invalid sync options.');
+    if (action !== 'run' || !OPERATIONS.includes(sync.operation) || !['', 'codex', 'claude'].includes(sync.provider)) throw new Error('Invalid run options.');
     if (sync.background && (sync.dryRun || selection?.controlId)) throw new Error('Background runs cannot be dry runs or interrupted from Obsidian.');
-    if (sync.mode === 'full') args.push('--full');
-    if (sync.mode === 'startup') args.push('--startup');
+    args.push('--stage', STAGES[sync.operation]);
+    if (sync.full) args.push('--full');
     if (sync.dryRun) args.push('--dry-run');
     if (sync.retry) args.push('--retry');
     if (sync.background) args.push('--background');
     if (sync.provider) args.push('--provider', sync.provider);
   }
+  if (action === 'run' && !sync) throw new Error('Choose an operation to run.');
+  if (selection?.resummarize !== undefined) {
+    if (action !== 'summarize' || !selection.resummarize.length || selection.resummarize.some(id => !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(id))) throw new Error('Choose documents to re-summarize.');
+    for (const id of selection.resummarize) args.push('--resummarize', id);
+  }
   if (selection?.controlId) {
-    if (!['sync', 'full', 'startup', 'dry'].includes(action) || !/^[a-f0-9]{32}$/.test(selection.controlId)) throw new Error('Invalid sync control identifier.');
+    if (!RUNS.includes(action) || !/^[a-f0-9]{32}$/.test(selection.controlId)) throw new Error('Invalid sync control identifier.');
     args.push('--control-id', selection.controlId);
   }
   if (action === 'consolidate' && selection?.memberPaths) {
@@ -277,7 +292,7 @@ export class Runner {
     if (this.disposed) throw new Error('Research Vault is unloaded.');
     if (this.busy || activeVaults.has(key)) throw new Error('A Research Vault command is already running in this vault.');
     activeVaults.add(key); this.busy = true;
-    if (['sync', 'full', 'startup', 'dry'].includes(action) && !selection?.syncOptions?.background) {
+    if (RUNS.includes(action) && !selection?.syncOptions?.background) {
       this.control = { vault, id: randomBytes(16).toString('hex'), interrupted: false };
       selection = { ...selection, controlId: this.control.id };
     }

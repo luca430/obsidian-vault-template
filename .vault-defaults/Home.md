@@ -6,57 +6,70 @@ Codex and the optional Shell Commands plugin. No external plugin is enabled here
 ## Pipeline status — generated
 
 <!-- dashboard:start -->
-Last successful synchronization: never
+**Status:** Not started
 
-Processed papers: 0
+**Next step:** Add references to the Zotero collection, then run Summarize.
 
-Active collection members: 0
+### Summarize
 
-Pending links: 0
+Last run: never
 
-Pending claim reviews: 0
+- Zotero collection members: 0
+- Papers summarized in depth: 0
+- Papers with a summary-only overview: 0
+- Manuscripts summarized: 0
+- Skipped documents: 0
+- Unfinished documents: 0
+- Failed documents: 0
+- Summaries with incomplete coverage: 0
+- Sources changed since their summary: 0
+- Summary drafts awaiting your review: 0
 
-Pending removals: 0
+### Find Concepts and Links
 
-Pending revisions: 0
+Last run: never
 
-Errors: 0
+- Concepts and links: up to date
+- Link reviews pending: 0
+- Concept decisions pending: 0
 
-Pending documents: 0
+### Tidy Vault
 
-Skipped documents: 0
+Last run: never
 
-Failed documents: 0
+- Revision suggestions pending: 0
 
-metadata_only coverage: 0
+### Reviews
 
-partial coverage: 0
-
-complete coverage: 0
-
-failed coverage: 0
-
-Current stage: not started
-
-Completed operations: 0
-
-Processing failures: 0
-
-Last attempt: never
+- Removal reviews pending: 0
+- Approved, waiting to be applied: 0
+- Archived reviews: 0
 
 Warnings: 0
 <!-- dashboard:end -->
 
-## Daily workflow
+## How to work
 
-1. Add references and local PDFs to the configured Zotero collection.
-2. Run **Research: Update knowledge base** from the command palette.
-3. Read pending files in Reviews/Links, Reviews/Removals and Reviews/Revisions.
-4. Change status to approved or rejected; select a decision for removals.
-5. Run **Research: Apply reviewed changes**. Revise suggested prose manually.
+Use the buttons in the Research sidebar (or the command palette).
+
+1. Add references and local PDFs to the configured Zotero collection; list your own
+   manuscripts in works.yaml. In Project setup choose, per paper, an in-depth summary,
+   a short summary-only overview, or skip.
+2. **Summarize** writes a summary for each document that has none yet. Papers already
+   summarized are left alone.
+3. If **Review every summary** is on, approve the summary drafts in Research: Open
+   Reviews, then apply them.
+4. **Find Concepts and Links** proposes concepts and links between your notes. Approve
+   or reject them in Research: Open Reviews, then apply.
+5. Now and then, **Tidy Vault** suggests revisions of existing notes and compares
+   overlapping concepts.
+
+A summary in a note is yours to edit: no operation rewrites it. A changed source is
+only flagged; use **Re-summarize…** to get a new draft for review.
 
 The graph represents approved scientific relationships. Citations are attribution.
-Write freely in My Notes/ and in the Your additions area of generated notes.
+Write freely in My Notes/. In generated notes you can edit the summary and the Your
+additions section; the links list is maintained by the review workflow.
 
 ## Your project dashboard — user editable
 

@@ -5,7 +5,7 @@ import subprocess
 from copy import deepcopy
 
 import pytest
-from conftest import decide, link, write_pdf
+from conftest import approve_summaries, decide, link, write_pdf
 from test_pipeline import add_paper, proposals
 
 from research_vault.agents import fits, validate_summary
@@ -40,6 +40,10 @@ def test_missing_supplement_processes_main_then_reuses_it(vault):
     z.items["PAPER001"] = complete
     assert pipeline.sync()["complete"]
     assert pipeline.state()["papers"]["PAPER001"]["completeness"] == "complete"
+    # The completed summary is a draft for review; the partial note stays until applied.
+    note = root / "Literature/Synthetic item — PAPER001.md"
+    assert "Supplementary scientific measurements" not in note.read_text()
+    assert approve_summaries(root, pipeline) == 1
     calls = [p for role, p in agent.calls if role == "literature" and p.get("item_key")]
     assert sum(p["attachments"][0]["key"] == "PDF00001" for p in calls) == 1
     assert sum(p["attachments"][0]["key"] == "PDF00002" for p in calls) == 1
@@ -241,7 +245,7 @@ def test_background_child_reports_completion_and_accessible_progress(vault, monk
     progress = json.loads((root / ".pipeline/progress.json").read_text())
     assert progress["stage"] == "complete"
     assert pipeline.status()["last_report"]["complete"]
-    assert "Last attempt: complete" in (root / "Home.md").read_text()
+    assert "- Full run: complete" in (root / "Home.md").read_text()
     capsys.readouterr()
 
 

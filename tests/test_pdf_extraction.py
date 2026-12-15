@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 import pymupdf
 import pytest
 import yaml
+from conftest import approve_summaries
 
 from research_vault import sources
 from research_vault.config import Config
@@ -244,11 +245,14 @@ def test_ocr_retry_reuses_successful_pages_then_becomes_complete(vault, monkeypa
         p["extraction_status"] == "ocr"
         for p in record["attachment_processing"]["PDF00001"]["page_processing"]
     )
+    assert approve_summaries(root, pipeline) == 1
     note = (root / "Literature/Synthetic item — PAPER001.md").read_text()
     assert "page 2 (ocr)" in note and "recognition is unverified" in note
     before = len(agent.calls)
     assert pipeline.sync()["complete"]
-    assert len(agent.calls) == before and calls == [0, 1, 1]
+    # The applied note is read for concepts; it is not summarized or recognized again.
+    assert not [r for r, _ in agent.calls[before:] if r == "literature"]
+    assert calls == [0, 1, 1]
 
 
 def test_interrupted_extraction_keeps_completed_page_cache(vault, monkeypatch):

@@ -432,7 +432,7 @@ def test_dry_run_reports_budget_blocker_without_accepting_snapshot(vault):
     assert not agent.calls
 
 
-def test_changed_recipe_reuses_pdf_extraction_but_reprocesses_summary(vault, monkeypatch):
+def test_changed_recipe_keeps_summary_and_resummarize_reuses_pdf_extraction(vault, monkeypatch):
     import research_vault.processing as processing
 
     root, _, _, agent, pipeline = vault
@@ -443,7 +443,10 @@ def test_changed_recipe_reuses_pdf_extraction_but_reprocesses_summary(vault, mon
     monkeypatch.setattr(
         processing, "pdf", lambda *a, **k: pytest.fail("unchanged PDF extraction must be reused")
     )
+    # Changed instructions never redo an established summary on their own.
     assert pipeline.sync()["complete"]
+    assert sum(r == "literature" for r, _ in agent.calls) == 1
+    assert pipeline.sync(stage="summaries", resummarize=["PAPER001"])["complete"]
     assert sum(r == "literature" for r, _ in agent.calls) == 2
 
 

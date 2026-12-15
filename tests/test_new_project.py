@@ -47,12 +47,12 @@ def test_dashboard_starts_from_the_starter_home_when_missing(vault):
     shutil.copytree(REPO / ".vault-defaults", root / ".vault-defaults")
     pipeline.sync()
     home = (root / "Home.md").read_text(encoding="utf-8")
-    assert "Processed papers: 0" in home and "## Daily workflow" in home
+    assert "Papers summarized in depth: 0" in home and "## How to work" in home
     (root / "Home.md").unlink()
     shutil.rmtree(root / ".vault-defaults")
     assert "<!-- dashboard:start -->" in home_template(root)
     pipeline.sync()
-    assert "Processed papers: 0" in (root / "Home.md").read_text(encoding="utf-8")
+    assert "Papers summarized in depth: 0" in (root / "Home.md").read_text(encoding="utf-8")
 
 
 def test_init_installs_missing_files_and_never_overwrites(tmp_path):

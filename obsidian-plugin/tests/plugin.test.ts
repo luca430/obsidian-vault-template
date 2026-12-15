@@ -54,9 +54,9 @@ test('settings are local, opt in, bounded and platform dependent', () => {
 
 test('native Linux uses an absolute project venv with literal space/Unicode/metacharacter arguments', async () => {
   const root = '/home/test/OneDrive café α $(touch NEVER)';
-  const command = await prepare(root, native, 'linux', 'sync', neverSpawn, noCheck);
+  const command = await prepare(root, native, 'linux', 'summarize', neverSpawn, noCheck);
   assert.equal(command.executable, root + '/.venv/bin/python');
-  assert.deepEqual(command.args, ['-u', root + '/scripts/research.py', '--vault', root, 'sync']);
+  assert.deepEqual(command.args, ['-u', root + '/scripts/research.py', '--vault', root, 'sync', '--stage', 'summaries']);
   assert.equal(command.options.cwd, root);
   assert.equal(command.options.shell, false);
   assert.equal(command.options.env?.VIRTUAL_ENV, root + '/.venv');
@@ -65,11 +65,11 @@ test('native Linux uses an absolute project venv with literal space/Unicode/meta
 
 test('native Windows selects Scripts/python.exe and never WSL or a shell', async () => {
   const root = 'R:\\OneDrive - University\\café α research';
-  const command = await prepare(root, { ...native }, 'win32', 'dry', neverSpawn, noCheck);
+  const command = await prepare(root, { ...native }, 'win32', 'tidy', neverSpawn, noCheck);
   assert.equal(command.executable, root + '\\.venv\\Scripts\\python.exe');
   assert.equal(command.options.env?.VIRTUAL_ENV, root + '\\.venv');
   assert.ok(command.options.env?.PATH?.startsWith(root + '\\.venv\\Scripts;'));
-  assert.deepEqual(command.args.slice(-2), ['sync', '--dry-run']);
+  assert.deepEqual(command.args.slice(-3), ['sync', '--stage', 'tidy']);
   assert.equal(command.options.shell, false);
 });
 
@@ -83,7 +83,7 @@ test('custom interpreter and script paths remain separate arguments and explicit
 test('WSL translates Windows paths without assuming drive/mount/distribution/user', async () => {
   calls.length = 0;
   const root = 'R:\\OneDrive - Lab\\café α $(echo hello)';
-  const command = await prepare(root, defaults('win32'), 'win32', 'sync', wslSpawn());
+  const command = await prepare(root, defaults('win32'), 'win32', 'summarize', wslSpawn());
   assert.deepEqual(calls[0].args, ['--cd', '~', '--exec', 'wslpath', '-a', '-u', root]);
   assert.equal(command.executable, 'wsl.exe');
   assert.equal(command.options.cwd, root);
@@ -91,7 +91,7 @@ test('WSL translates Windows paths without assuming drive/mount/distribution/use
   assert.deepEqual(command.args.slice(0, 4), ['--cd', '/custom mount/OneDrive - Lab/café α', '--exec', '/usr/bin/env']);
   assert.ok(command.args.includes('PATH=/custom mount/OneDrive - Lab/café α/.venv/bin:/usr/local/bin:/usr/bin:/bin'));
   assert.ok(command.args.includes('VIRTUAL_ENV=/custom mount/OneDrive - Lab/café α/.venv'));
-  assert.deepEqual(command.args.slice(-3), ['--vault', '/custom mount/OneDrive - Lab/café α', 'sync']);
+  assert.deepEqual(command.args.slice(-5), ['--vault', '/custom mount/OneDrive - Lab/café α', 'sync', '--stage', 'summaries']);
   assert.ok(!command.args.some(arg => arg.includes('not-for-display')));
   assert.equal(calls.filter(call => call.args.includes('/usr/bin/test')).length, 5);
 });
@@ -105,16 +105,16 @@ test('WSL uses the configured distribution consistently and supports custom Linu
 });
 
 test('invalid WSL distribution, failed path conversion and malformed paths fail before Python launches', async () => {
-  await assert.rejects(prepare('C:\\Vault', defaults('win32'), 'win32', 'sync', wslSpawn('', 'wslpath')), /WSL validation failed/);
+  await assert.rejects(prepare('C:\\Vault', defaults('win32'), 'win32', 'summarize', wslSpawn('', 'wslpath')), /WSL validation failed/);
   for (const value of ['relative', '/mnt/c\n/evil', '']) {
-    await assert.rejects(prepare('C:\\Vault', defaults('win32'), 'win32', 'sync', wslSpawn(value)), /invalid Linux path/);
+    await assert.rejects(prepare('C:\\Vault', defaults('win32'), 'win32', 'summarize', wslSpawn(value)), /invalid Linux path/);
   }
-  await assert.rejects(prepare('C:\\Vault', { ...defaults('win32'), distribution: 'bad\nvalue' }, 'win32', 'sync'), /control characters/);
+  await assert.rejects(prepare('C:\\Vault', { ...defaults('win32'), distribution: 'bad\nvalue' }, 'win32', 'summarize'), /control characters/);
 });
 
 test('missing WSL Linux virtual environment is clearly reported', async () => {
-  await assert.rejects(prepare('C:\\Vault', defaults('win32'), 'win32', 'sync', wslSpawn('/mnt/c/Vault', '-x')), /WSL Python executable/);
-  await assert.rejects(prepare('C:\\Vault', { ...defaults('win32'), python: 'C:\\env\\python.exe' }, 'win32', 'sync', wslSpawn('/mnt/c/Vault')), /Linux path/);
+  await assert.rejects(prepare('C:\\Vault', defaults('win32'), 'win32', 'summarize', wslSpawn('/mnt/c/Vault', '-x')), /WSL Python executable/);
+  await assert.rejects(prepare('C:\\Vault', { ...defaults('win32'), python: 'C:\\env\\python.exe' }, 'win32', 'summarize', wslSpawn('/mnt/c/Vault')), /Linux path/);
 });
 
 test('WSL preflight runs once per session and checks only files a new action needs', async () => {
@@ -127,9 +127,9 @@ test('WSL preflight runs once per session and checks only files a new action nee
   assert.deepEqual(await prepare('C:\\Vault', defaults('win32'), 'win32', 'status', launch, undefined, undefined, cache), first);
   assert.equal(calls.length, 0);
   // Synchronization also needs config.yaml, which status did not check.
-  const sync = await prepare('C:\\Vault', defaults('win32'), 'win32', 'sync', launch, undefined, undefined, cache);
+  const sync = await prepare('C:\\Vault', defaults('win32'), 'win32', 'summarize', launch, undefined, undefined, cache);
   assert.deepEqual(calls.map(call => call.args.at(-1)), ['/mnt/c/Vault/config.yaml']);
-  assert.deepEqual(sync.args.slice(0, -1), first.args.slice(0, -1));
+  assert.deepEqual(sync.args.slice(0, -3), first.args.slice(0, -1));
   calls.length = 0;
   await prepare('C:\\Vault', { ...defaults('win32'), distribution: 'Other' }, 'win32', 'status', launch, undefined, undefined, cache);
   assert.equal(calls.length, 6, 'a changed setting is checked anew');
@@ -168,16 +168,16 @@ test('a WSL launch failing after a cached preflight is checked again and clearly
 });
 
 test('invalid modes, relative vaults, newlines, tilde, script types and cross-platform paths fail', async () => {
-  await assert.rejects(prepare('/vault', { ...native, mode: 'wsl' }, 'linux', 'sync'), /requires Windows/);
-  await assert.rejects(prepare('relative', native, 'linux', 'sync'), /absolute/);
+  await assert.rejects(prepare('/vault', { ...native, mode: 'wsl' }, 'linux', 'summarize'), /requires Windows/);
+  await assert.rejects(prepare('relative', native, 'linux', 'summarize'), /absolute/);
   for (const settings of [{ python: 'bad\npath' }, { python: '~/env/python' }, { script: 'cmd.exe' }, { python: 'C:\\env\\python.exe' }]) {
-    await assert.rejects(prepare('/vault', { ...native, ...settings }, 'linux', 'sync', neverSpawn, noCheck));
+    await assert.rejects(prepare('/vault', { ...native, ...settings }, 'linux', 'summarize', neverSpawn, noCheck));
   }
 });
 
 test('required project files and Python executable are checked without global fallback', async () => {
   const checked: string[] = [];
-  await assert.rejects(prepare('/vault', native, 'linux', 'sync', neverSpawn, async file => {
+  await assert.rejects(prepare('/vault', native, 'linux', 'summarize', neverSpawn, async file => {
     checked.push(file); throw new Error('ENOENT');
   }), /Python executable.*\.venv/);
   assert.deepEqual(checked, ['/vault/.venv/bin/python']);
@@ -264,7 +264,7 @@ for (const [code, expected] of [[0, 'completed'], [1, 'failed'], [2, 'incomplete
     };
     let renders = 0;
     const runner = new Runner(() => { renders++; }, launch);
-    const result = await runner.run(fixture, fixtureSettings, process.platform, 'sync');
+    const result = await runner.run(fixture, fixtureSettings, process.platform, 'summarize');
     assert.equal(runner.snapshot.status, expected);
     assert.equal(runner.snapshot.processed, 1);
     assert.ok(JSON.stringify(result).includes('café α'));
@@ -275,7 +275,7 @@ for (const [code, expected] of [[0, 'completed'], [1, 'failed'], [2, 'incomplete
 test('runner prevents duplicate commands including asynchronous preparation and separate instances', async () => {
   let child: Child | undefined;
   const runner = new Runner(() => {}, (() => { child = new Child(); return child; }) as unknown as Spawn);
-  const pending = runner.run(fixture, fixtureSettings, process.platform, 'sync');
+  const pending = runner.run(fixture, fixtureSettings, process.platform, 'summarize');
   await assert.rejects(runner.run(fixture, fixtureSettings, process.platform, 'apply'), /already running/);
   const second = new Runner(() => {}, neverSpawn);
   await assert.rejects(second.run(fixture, fixtureSettings, process.platform, 'doctor'), /already running/);
@@ -292,7 +292,7 @@ test('launch errors release the command guard and logs remain bounded/redacted',
     return child as unknown as ReturnType<Spawn>;
   };
   const runner = new Runner(() => {}, launch);
-  await assert.rejects(runner.run(fixture, fixtureSettings, process.platform, 'sync'), /Cannot launch pipeline/);
+  await assert.rejects(runner.run(fixture, fixtureSettings, process.platform, 'summarize'), /Cannot launch pipeline/);
   assert.equal(runner.busy, false); assert.equal(runner.snapshot.status, 'failed');
   for (let i = 0; i < 30; i++) runner.log('password=private', 20);
   assert.equal(runner.snapshot.logs.length, 20);
@@ -322,8 +322,8 @@ test('all commands register; no process runs before workspace readiness', async 
   await plugin.onload();
   assert.deepEqual(plugin.commands.map(command => command.name), COMMANDS.map(command => command[1]));
   assert.deepEqual(actions, []);
-  for (const id of ['sync', 'dry', 'status', 'doctor']) plugin.commands.find(command => command.id === id)!.callback();
-  assert.deepEqual(actions, ['sync', 'dry', 'status', 'doctor']);
+  for (const id of ['summarize', 'links', 'tidy', 'status', 'doctor']) plugin.commands.find(command => command.id === id)!.callback();
+  assert.deepEqual(actions, ['summarize', 'links', 'tidy', 'status', 'doctor']);
   plugin.onunload();
 });
 
@@ -336,7 +336,7 @@ test('startup disabled performs status only; enabled runs bounded incremental st
     await plugin.ready();
     await plugin.ready();
     assert.deepEqual(actions, [enabled ? 'startup' : 'status']);
-    assert.deepEqual(ACTION_ARGS.startup, ['sync', '--startup']);
+    assert.deepEqual(ACTION_ARGS.startup, ['sync', '--stage', 'summaries', '--startup']);
     assert.ok(!ACTION_ARGS.startup.includes('--full' as never));
     plugin.onunload();
   }
@@ -350,19 +350,24 @@ test('startup is skipped after unload or when a command is active', async () => 
   plugin.runner.busy = false; plugin.onunload(); await plugin.ready(); assert.equal(runs, 0);
 });
 
-test('full sync requires confirmation and cancel launches nothing', async () => {
+test('redoing everything requires confirmation and cancel launches nothing', async () => {
   const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
-  const actions: string[] = [];
-  plugin.execute = async action => { actions.push(action); return undefined; };
-  plugin.request('full');
-  assert.equal(Modal.opened.length, 1); assert.deepEqual(actions, []);
+  const runs: unknown[] = [];
+  plugin.execute = async (action, _quiet, selection) => { runs.push([action, selection?.syncOptions]); return undefined; };
+  const options = { operation: 'summarize', full: true, dryRun: false, retry: false, background: false, provider: '' } as const;
+  plugin.runSync(options);
+  assert.equal(Modal.opened.length, 1); assert.deepEqual(runs, []);
   const modal = Modal.opened[0];
-  assert.ok(modal.contentEl.children.some(child => child.text.includes('substantial LLM')));
+  assert.ok(modal.contentEl.children.some(child => child.text.includes('draft for your review')));
   tree(modal.contentEl).find(child => child.text === 'Cancel')!.events.get('click')!();
-  assert.deepEqual(actions, []);
-  plugin.request('full');
+  assert.deepEqual(runs, []);
+  plugin.runSync(options);
   tree(Modal.opened[1].contentEl).find(child => child.text === 'Continue')!.events.get('click')!();
-  assert.deepEqual(actions, ['full']); plugin.onunload();
+  assert.deepEqual(runs, [['run', options]]);
+  // Incremental operations start at once.
+  plugin.request('links');
+  assert.equal(Modal.opened.length, 2); assert.deepEqual(runs.at(-1), ['links', undefined]);
+  plugin.onunload();
 });
 
 test('apply previews exact Python changes before confirmation and never approves or deletes in TypeScript', async () => {
@@ -539,7 +544,7 @@ test('Python lock errors propagate without retrying expensive work', async () =>
     return child as unknown as ReturnType<Spawn>;
   };
   const runner = new Runner(() => {}, launch);
-  await runner.run(fixture, fixtureSettings, process.platform, 'sync');
+  await runner.run(fixture, fixtureSettings, process.platform, 'summarize');
   assert.equal(launches, 1); assert.equal(runner.snapshot.status, 'failed');
   assert.ok(runner.snapshot.diagnostics.some(line => line.includes('vault lock')));
 });
@@ -549,12 +554,12 @@ test('post-sync status refresh preserves incomplete status while updating Python
   const actions: string[] = [];
   plugin.runner.run = async (_vault, _settings, _platform, action) => {
     actions.push(action);
-    plugin.runner.snapshot.status = action === 'sync' ? 'incomplete' : 'completed';
+    plugin.runner.snapshot.status = action === 'summarize' ? 'incomplete' : 'completed';
     if (action === 'status') return { pending: { link: 2 }, last_success: 'earlier', progress: { stage: 'incomplete', processed: 2 } };
     return { complete: false };
   };
-  await plugin.execute('sync');
-  assert.deepEqual(actions, ['sync', 'status']); assert.equal(plugin.runner.snapshot.status, 'incomplete');
+  await plugin.execute('summarize');
+  assert.deepEqual(actions, ['summarize', 'status']); assert.equal(plugin.runner.snapshot.status, 'incomplete');
   assert.equal(plugin.runner.snapshot.pending?.link, 2); assert.equal(plugin.runner.snapshot.lastSuccess, 'earlier');
   plugin.onunload();
 });
@@ -612,7 +617,7 @@ test('sidebar renders status, counters, review counts, diagnostics and disabled 
   assert.ok(elements.some(el => el.text === 'Status: incomplete'));
   assert.ok(elements.some(el => el.text === 'Pending removals'));
   assert.ok(elements.some(el => el.text === 'Source incomplete'));
-  assert.ok(elements.find(el => el.text === 'Sync')?.disabled);
+  assert.ok(elements.find(el => el.text === 'Summarize')?.disabled);
   plugin.onunload();
 });
 
@@ -635,7 +640,7 @@ test('interrupt uses a per-run marker, preserves the child for cleanup, and ends
     return child as unknown as ReturnType<Spawn>;
   };
   const runner = new Runner(() => {}, launch);
-  const pending = runner.run(fixture, fixtureSettings, process.platform, 'sync');
+  const pending = runner.run(fixture, fixtureSettings, process.platform, 'summarize');
   while (!child) await new Promise(resolve => setImmediate(resolve));
   const index = launchedArgs.indexOf('--control-id');
   assert.ok(index > 0);
@@ -658,8 +663,8 @@ test('dry-run sidebar control and interrupt command are available; only sync can
   const plugin = new Plugin(); await plugin.onload();
   const view = new ResearchView(new WorkspaceLeaf(), plugin); view.render();
   const controls = (view.contentEl as unknown as Element).children.find(child => child.cls === 'research-vault-controls')!;
-  assert.ok(controls.children.some(child => child.text === 'Dry Run Sync'));
-  assert.ok(controls.children.find(child => child.text === 'Interrupt Sync')?.disabled);
+  assert.ok(controls.children.some(child => child.text === 'Run Options'));
+  assert.ok(controls.children.find(child => child.text === 'Interrupt')?.disabled);
   assert.ok(plugin.commands.some(command => command.id === 'interrupt'));
   let child: Child | undefined;
   const runner = new Runner(() => {}, (() => { child = new Child(); return child; }) as unknown as Spawn);
@@ -858,13 +863,19 @@ test('settings CLI arguments accept only a private request ID, never model text 
   await assert.rejects(prepare('/vault', native, 'linux', 'saveAgentSettings', neverSpawn, noCheck, { settingsRequestId: '../bad' }), /Invalid agent settings/);
 });
 
-test('sync options send only supported flags and reject detached dry runs', async () => {
-  const options = { mode: 'startup', retry: true, background: true, dryRun: false, provider: 'claude' } as const;
-  const command = await prepare('/vault', native, 'linux', 'sync', neverSpawn, noCheck, { syncOptions: options });
-  assert.deepEqual(command.args.slice(-6), ['sync', '--startup', '--retry', '--background', '--provider', 'claude']);
-  await assert.rejects(prepare('/vault', native, 'linux', 'sync', neverSpawn, noCheck, {
+test('run options send only supported flags and reject detached dry runs', async () => {
+  const options = { operation: 'links', full: true, retry: true, background: true, dryRun: false, provider: 'claude' } as const;
+  const command = await prepare('/vault', native, 'linux', 'run', neverSpawn, noCheck, { syncOptions: options });
+  assert.deepEqual(command.args.slice(-8), ['sync', '--stage', 'links', '--full', '--retry', '--background', '--provider', 'claude']);
+  await assert.rejects(prepare('/vault', native, 'linux', 'run', neverSpawn, noCheck, {
     syncOptions: { ...options, dryRun: true },
   }), /Background runs cannot be dry runs/);
+  await assert.rejects(prepare('/vault', native, 'linux', 'summarize', neverSpawn, noCheck, { syncOptions: options }), /Invalid run options/);
+  await assert.rejects(prepare('/vault', native, 'linux', 'run', neverSpawn, noCheck), /Choose an operation/);
+  const again = await prepare('/vault', native, 'linux', 'summarize', neverSpawn, noCheck, { resummarize: ['PAPER001', 'draft-2026'] });
+  assert.deepEqual(again.args.slice(-7), ['sync', '--stage', 'summaries', '--resummarize', 'PAPER001', '--resummarize', 'draft-2026']);
+  await assert.rejects(prepare('/vault', native, 'linux', 'summarize', neverSpawn, noCheck, { resummarize: ['--full'] }), /re-summarize/);
+  await assert.rejects(prepare('/vault', native, 'linux', 'links', neverSpawn, noCheck, { resummarize: ['PAPER001'] }), /re-summarize/);
 });
 
 test('project setup can list collections before config.yaml exists', async () => {
@@ -1579,6 +1590,65 @@ test('manual concept comparison keeps its actions in a footer below the list', a
   plugin.onunload();
 });
 
+test('re-summarize lists generated notes, changed sources first, and drafts only on confirmation', async () => {
+  const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
+  const runs: unknown[] = [];
+  plugin.execute = async (action, _quiet, selection) => { runs.push([action, selection]); return undefined; };
+  plugin.app.files = ['Literature/A — PAPER001.md', 'Literature/B — PAPER002.md', 'My Work/draft.md', 'My Notes/idea.md'].map(name => new TFile(name));
+  const ids: Record<string, string> = { 'Literature/A — PAPER001.md': 'zotero:PAPER001', 'Literature/B — PAPER002.md': 'zotero:PAPER002', 'My Work/draft.md': 'work:draft-2026' };
+  plugin.app.metadataCache.getFileCache = file => ({ frontmatter: { id: ids[file.path] } });
+  plugin.runner.snapshot.sourceChanged = [{ key: 'PAPER002', title: 'B' }];
+  plugin.openResummarize();
+  const picker = Modal.opened[0] as unknown as { getSuggestions(query: string): { id: string; path: string; changed: boolean }[]; onChooseSuggestion(value: { id: string; path: string }): void };
+  assert.deepEqual(picker.getSuggestions('').map(item => [item.id, item.changed]), [['PAPER002', true], ['PAPER001', false], ['draft-2026', false]]);
+  plugin.app.workspace.active = plugin.app.files[0];
+  assert.equal(picker.getSuggestions('')[0].id, 'PAPER001');
+  picker.onChooseSuggestion({ id: 'draft-2026', path: 'My Work/draft.md' });
+  const confirm = Modal.opened[1].contentEl;
+  assert.ok(walk(confirm).some(el => el.text.includes('changes only if you approve it')));
+  assert.deepEqual(runs, []);
+  click(confirm, 'Summarize again', 1);
+  assert.deepEqual(runs, [['summarize', { resummarize: ['draft-2026'] }]]);
+  plugin.onunload();
+});
+
+test('the sidebar offers the three operations and names changed sources', async () => {
+  const plugin = new Plugin(); await plugin.onload();
+  const leaf = new WorkspaceLeaf(plugin.app); await leaf.setViewState({ type: 'research-vault-sidebar' });
+  const view = leaf.view as ResearchView;
+  plugin.runner.snapshot.sourceChanged = [{ key: 'PAPER002', title: 'A Changed Paper' }];
+  plugin.runner.snapshot.syncStatus = 'links_pending';
+  view.render();
+  const texts = walk(view.contentEl).map(el => el.text);
+  for (const label of ['Summarize', 'Find concepts and links', 'Tidy vault', 'Re-summarize…', 'Run Options']) assert.ok(texts.includes(label), label);
+  assert.ok(!texts.includes('Sync'));
+  assert.ok(texts.some(text => text.startsWith('Sources changed since their summary: A Changed Paper.')));
+  assert.ok(texts.includes('Status: Summaries done; concepts and links pending'));
+  plugin.onunload();
+});
+
+test('project setup saves whether every summary waits for review', async () => {
+  const plugin = new Plugin();
+  let saved: Record<string, unknown> | undefined;
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: 'REPLACE_ME', include_subcollections: false },
+    source_roots: [], works: [], review_summaries: true,
+  };
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => report, async request => { saved = request; return report; });
+  modal.open();
+  const root = modal.contentEl;
+  assert.equal(field(root, 'Review every summary').checked, true);
+  const toggle = field(root, 'Review every summary'); toggle.checked = false; toggle.events.get('change')!();
+  await tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!();
+  assert.equal(saved?.review_summaries, false);
+  // Reports from before the setting existed save nothing for it.
+  const older = new ProjectSettingsModal(plugin.app, { ...report, review_summaries: undefined }, async () => report, async request => { saved = request; return report; });
+  older.open();
+  assert.ok(!tree(older.contentEl).some(node => node.text === 'Review every summary'));
+  await tree(older.contentEl).find(node => node.text === 'Save without collection')!.events.get('click')!();
+  assert.ok(!('review_summaries' in saved!));
+});
+
 test('reset arguments are validated literally', async () => {
   const token = 'b'.repeat(64);
   const run = (action: keyof typeof ACTION_ARGS, selection?: object) => prepare('/synthetic-vault', native, 'linux', action, neverSpawn, noCheck, selection);
@@ -1586,5 +1656,5 @@ test('reset arguments are validated literally', async () => {
   assert.deepEqual((await run('reset', { planToken: token })).args.slice(-4), ['reset', '--execute', '--plan-token', token]);
   await assert.rejects(run('reset'), /preview token/);
   await assert.rejects(run('reset', { planToken: '--all' }), /preview token/);
-  await assert.rejects(run('sync', { keepCache: true }), /reset/);
+  await assert.rejects(run('summarize', { keepCache: true }), /reset/);
 });

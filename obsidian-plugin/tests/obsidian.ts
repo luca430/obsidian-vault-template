@@ -53,6 +53,8 @@ export class App {
   };
   workspace = {
     onLayoutReady: (callback: () => void) => this.ready.push(callback),
+    active: null as TFile | null,
+    getActiveFile: (): TFile | null => this.workspace.active,
     rootSplit: {},
     getLeavesOfType: (type: string) => this.leaves.filter(leaf => leaf.type === type),
     getRightLeaf: (_split: boolean) => new WorkspaceLeaf(this),

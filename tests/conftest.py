@@ -155,6 +155,25 @@ def decide(root, state, pid, status="approved", decision=None):
     path.write_text(markdown(meta, body), encoding="utf-8", newline="\n")
 
 
+def approve_summaries(root, pipeline):
+    """Approve every pending summary draft and apply it; return how many were applied."""
+    state = pipeline.state()
+    pending = [
+        pid
+        for pid, record in state["proposals"].items()
+        if record["kind"] == "claim"
+        and not record["applied"]
+        and not record.get("superseded_by")
+        and not record.get("resolution")
+        and not record.get("archived_at")
+    ]
+    for pid in pending:
+        decide(root, state, pid)
+    if pending:
+        pipeline.apply()
+    return len(pending)
+
+
 def link(source="Literature/Synthetic item — PAPER001.md", target="Concepts/mechanism.md"):
     return {
         "source": source,

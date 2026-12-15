@@ -7,7 +7,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { keepScroll } from './dom';
 import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal, roles } from './agent-settings';
-import { Action, ReviewSelection, Runner, SyncOptions } from './execution';
+import { Action, OPERATIONS, Operation, ReviewSelection, RUNS, Runner, SyncOptions } from './execution';
 import { ProjectSettingsModal } from './project-settings';
 import { REVIEW_VIEW, ReviewCenterView, ReviewHost, TabId } from './review-center';
 import { RecordValue, isRecord, outcome, redact, statusDetails } from './protocol';
@@ -15,10 +15,10 @@ import { ResearchSettings, defaultPython, loadSettings } from './settings';
 
 export const VIEW_TYPE = 'research-vault-sidebar';
 export const COMMANDS = [
-  ['sync', 'Research: Sync'], ['full', 'Research: Full Sync'],
-  ['sync-options', 'Research: Sync Options'],
-  ['dry', 'Research: Dry Run'], ['apply', 'Research: Apply Reviews'],
-  ['interrupt', 'Research: Interrupt Sync'],
+  ['summarize', 'Research: Summarize'], ['links', 'Research: Find Concepts and Links'],
+  ['tidy', 'Research: Tidy Vault'], ['resummarize', 'Research: Re-summarize a Document'],
+  ['run-options', 'Research: Run Options'], ['apply', 'Research: Apply Reviews'],
+  ['interrupt', 'Research: Interrupt'],
   ['status', 'Research: Status'], ['doctor', 'Research: Doctor'],
   ['dashboard', 'Research: Open Dashboard'], ['review-center', 'Research: Open Reviews'],
   ['reviews', 'Research: Find Review Note'],
@@ -29,25 +29,38 @@ export const COMMANDS = [
   ['start-over', 'Research: Start Over'],
 ] as const;
 
-class SyncOptionsModal extends Modal {
+export const OPERATION_LABELS: Record<Operation, string> = {
+  summarize: 'Summarize', links: 'Find concepts and links', tidy: 'Tidy vault',
+};
+// What a full run redoes, for its confirmation.
+const FULL_RUN: Record<Operation, string> = {
+  summarize: 'Every document is summarized again under the current settings. Each new summary is a draft for your review; your notes change only when you approve one.',
+  links: 'Concept extraction and linking run again over every note, not only changed ones.',
+  tidy: 'Revision suggestions are requested again for every note, even where they were already made.',
+};
+
+class RunOptionsModal extends Modal {
   constructor(app: App, private start: (options: SyncOptions) => void) { super(app); }
   onOpen(): void {
     const el = this.contentEl;
-    const options: SyncOptions = { mode: 'sync', dryRun: false, retry: false, background: false, provider: '' };
-    el.createEl('h2', { text: 'Sync options' });
-    new Setting(el).setName('Sync mode').addDropdown(input => input
-      .addOption('sync', 'Incremental / resume').addOption('full', 'Full reprocess').addOption('startup', 'Bounded startup mode')
-      .setValue(options.mode).onChange(value => { options.mode = value as SyncOptions['mode']; }));
+    const options: SyncOptions = { operation: 'summarize', full: false, dryRun: false, retry: false, background: false, provider: '' };
+    el.createEl('h2', { text: 'Run options' });
+    new Setting(el).setName('Operation').addDropdown(input => {
+      for (const operation of OPERATIONS) input.addOption(operation, OPERATION_LABELS[operation]);
+      input.setValue(options.operation).onChange(value => { options.operation = value as Operation; });
+    });
+    new Setting(el).setName('Redo everything').setDesc('Not only new or changed work. Can involve substantial LLM usage.')
+      .addToggle(input => input.onChange(value => { options.full = value; }));
     new Setting(el).setName('Provider for this run').addDropdown(input => input
       .addOption('', 'Use each agent’s settings').addOption('codex', 'Codex').addOption('claude', 'Claude')
       .setValue(options.provider).onChange(value => { options.provider = value as SyncOptions['provider']; }));
     new Setting(el).setName('Retry unchanged failures').setDesc('Try tasks that reached their retry limit or have a persistent extraction limitation.')
       .addToggle(input => input.onChange(value => { options.retry = value; }));
-    new Setting(el).setName('Dry run').setDesc('Preview the work without inference or research writes.')
+    new Setting(el).setName('Dry run').setDesc('Show what would run, without inference or research writes.')
       .addToggle(input => input.onChange(value => { options.dryRun = value; }));
-    new Setting(el).setName('Run in background').setDesc('Launch a detached sync. Use Refresh Status or the dashboard to check its progress.')
+    new Setting(el).setName('Run in background').setDesc('Launch a detached run. Use Refresh Status or the dashboard to check its progress.')
       .addToggle(input => input.onChange(value => { options.background = value; }));
-    new Setting(el).addButton(button => button.setButtonText('Run').setCta().onClick(() => {
+    new Setting(el.createDiv({ cls: 'research-vault-modal-footer' })).addButton(button => button.setButtonText('Run').setCta().onClick(() => {
       if (options.background && options.dryRun) {
         new Notice('Choose either Dry run or Run in background.'); return;
       }
@@ -55,6 +68,30 @@ class SyncOptionsModal extends Modal {
     }));
   }
   onClose(): void { this.contentEl.empty(); }
+}
+
+/** Generated literature and manuscript notes, those whose source changed first. */
+class ResummarizePicker extends SuggestModal<{ id: string; path: string; changed: boolean }> {
+  constructor(app: App, private changed: Set<string>, private choose: (id: string, path: string) => void) {
+    super(app);
+    this.setPlaceholder('Choose a literature or manuscript note to summarize again');
+  }
+  getSuggestions(query: string): { id: string; path: string; changed: boolean }[] {
+    const active = this.app.workspace.getActiveFile()?.path;
+    return this.app.vault.getMarkdownFiles()
+      .filter(file => /^(Literature|My Work)\//.test(file.path) && file.path.toLowerCase().includes(query.toLowerCase()))
+      .flatMap(file => {
+        const identity: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.id;
+        const match = typeof identity === 'string' ? /^(?:zotero|work):([a-zA-Z0-9][a-zA-Z0-9_-]{0,79})$/.exec(identity) : null;
+        return match ? [{ id: match[1], path: file.path, changed: this.changed.has(match[1]) }] : [];
+      })
+      .sort((a, b) => Number(b.path === active) - Number(a.path === active) || Number(b.changed) - Number(a.changed) || a.path.localeCompare(b.path));
+  }
+  renderSuggestion(value: { path: string; changed: boolean }, el: HTMLElement): void {
+    el.createEl('div', { text: value.path });
+    if (value.changed) el.createEl('small', { text: 'Source changed since its summary' });
+  }
+  onChooseSuggestion(value: { id: string; path: string }): void { this.choose(value.id, value.path); }
 }
 
 class ConfirmModal extends Modal {
@@ -120,8 +157,8 @@ class StartOverModal extends Modal {
   private static details(el: HTMLElement, plan: RecordValue, keepCache: boolean): void {
     const list = (value: unknown) => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
     const notes = list(plan.generated_notes), additions = list(plan.notes_with_your_additions), linked = list(plan.personal_notes_with_links);
-    el.createEl('p', { text: `${String(plan.files)} files will be deleted: ${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? '' : ', cache'}). The next Sync ${keepCache ? 'reuses cached agent outputs where the input is unchanged' : 'runs every agent again'}.` });
-    el.createEl('p', { text: 'Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero.' });
+    el.createEl('p', { text: `${String(plan.files)} files will be deleted: ${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? '' : ', cache'}). The next runs ${keepCache ? 'reuse cached agent outputs where the input is unchanged' : 'run every agent again'}.` });
+    el.createEl('p', { text: 'Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero. The status section of Home.md is cleared; your own sections of Home.md stay.' });
     el.createEl('p', { text: 'Every file is copied into a backup and checked before anything is deleted. With many files, or a vault on a Windows drive used from WSL, this can take several minutes; the Research Vault panel shows its progress.' });
     if (additions.length) {
       el.createEl('h3', { text: 'Generated notes you edited' });
@@ -232,7 +269,7 @@ export class ResearchView extends ItemView {
     el.empty(); el.addClass('research-vault-view');
     el.createEl('h2', { text: 'Research Vault' });
     const state = this.plugin.runner.snapshot;
-    const labels: Record<string, string> = { up_to_date: 'Up to date', completed_reviews_pending: 'Completed, reviews pending', completed_with_limitations: 'Completed with limitations', incomplete_resumable: 'Incomplete, resumable', failed: 'Failed' };
+    const labels: Record<string, string> = { up_to_date: 'Up to date', completed_reviews_pending: 'Completed, reviews pending', completed_with_limitations: 'Completed with limitations', links_pending: 'Summaries done; concepts and links pending', incomplete_resumable: 'Incomplete, resumable', failed: 'Failed' };
     el.createEl('p', { text: `Status: ${state.status === 'failed' ? 'Failed' : labels[state.syncStatus ?? ''] ?? state.status}`, cls: `research-vault-status status-${state.status}` });
     el.createEl('p', { text: `Stage: ${redact(state.stage)}` });
     const stats = el.createEl('dl', { cls: 'research-vault-stats' });
@@ -241,15 +278,15 @@ export class ResearchView extends ItemView {
       ['Failed documents', state.failed], ['Skipped documents', state.skipped],
       ['Cache hits', state.cacheHits], ['Pending conceptual links', state.pending?.link],
       ['Pending claim drafts', state.pending?.claim], ['Pending removals', state.pending?.removal],
-      ['Pending revisions', state.pending?.revision], ['Last successful sync', state.lastSuccess],
-      ['Latest background sync', state.backgroundStatus],
+      ['Pending revisions', state.pending?.revision], ['Last successful run', state.lastSuccess],
+      ['Latest background run', state.backgroundStatus],
       ['Pending concept decisions', state.pending?.consolidation],
     ]) {
       stats.createEl('dt', { text: String(label) });
       stats.createEl('dd', { text: typeof value === 'number' || typeof value === 'string' ? redact(String(value)) : 'Not reported' });
     }
     if (state.resumeInstructions) el.createEl('p', { text: state.resumeInstructions });
-    if (state.taskCounts) el.createEl('p', { text: `Tasks in the last sync: ${Object.entries(state.taskCounts).map(([name, count]) => `${name}: ${count}`).join(' · ')}` });
+    if (state.taskCounts) el.createEl('p', { text: `Tasks in the last run: ${Object.entries(state.taskCounts).map(([name, count]) => `${name}: ${count}`).join(' · ')}` });
     if (state.agentUsage && Object.keys(state.agentUsage).length) {
       el.createEl('h3', { text: 'Inference usage by agent' });
       for (const [agent, usage] of Object.entries(state.agentUsage)) {
@@ -265,18 +302,25 @@ export class ResearchView extends ItemView {
       control.disabled = disabled;
       control.addEventListener('click', click);
     };
-    const controls = group('Synchronization');
-    button(controls, 'Sync', () => this.plugin.request('sync'));
-    button(controls, 'Dry Run Sync', () => this.plugin.request('dry'));
-    button(controls, 'Retry Failed Work', () => this.plugin.runSync({ mode: 'sync', retry: true, dryRun: false, background: false, provider: '' }));
+    const controls = group('Work');
+    for (const operation of OPERATIONS) button(controls, OPERATION_LABELS[operation], () => this.plugin.request(operation));
+    button(controls, 'Re-summarize…', () => this.plugin.openResummarize());
     for (const role of state.timeoutAgents ?? []) {
       if (roles.includes(role)) button(controls, `Adjust ${role} timeout`, () => { void this.plugin.openAgentTimeout(role); });
     }
-    button(controls, 'Sync Options', () => this.plugin.openSyncOptions());
-    const stop = controls.createEl('button', { text: 'Interrupt Sync' });
+    button(controls, 'Run Options', () => this.plugin.openRunOptions());
+    const stop = controls.createEl('button', { text: 'Interrupt' });
     stop.disabled = !this.plugin.runner.canInterrupt;
     stop.addEventListener('click', () => { void this.interrupt(); });
-    el.createEl('p', { text: 'Sync reuses completed work and resumes eligible unfinished tasks.' });
+    const steps = el.createEl('ul', { cls: 'setting-item-description' });
+    for (const step of [
+      'Summarize: summarizes documents that have no summary yet. Each one waits in Reviews if review is on in Project Setup. Existing summaries are yours to edit; they are never overwritten.',
+      'Find concepts and links: extracts concepts and proposes links between the notes in the vault, only for notes that changed.',
+      'Tidy vault: suggests revisions of existing notes and compares overlapping concepts.',
+    ]) steps.createEl('li', { text: step });
+    if (state.sourceChanged?.length) {
+      el.createEl('p', { text: `Sources changed since their summary: ${state.sourceChanged.map(item => item.title).join('; ')}. Use Re-summarize… to draft a new summary.` });
+    }
     const reviews = group('Reviews');
     button(reviews, 'Open Reviews', () => { void this.plugin.openReviewCenter(); });
     button(reviews, 'Find Review Note', () => { void this.plugin.openReviews(); }, false);
@@ -320,7 +364,8 @@ export default class ResearchVaultPlugin extends Plugin {
         else if (id === 'review-history') this.openReviews(true);
         else if (id === 'agent-settings') void this.openAgentSettings();
         else if (id === 'project-settings') void this.openProjectSettings();
-        else if (id === 'sync-options') this.openSyncOptions();
+        else if (id === 'run-options') this.openRunOptions();
+        else if (id === 'resummarize') this.openResummarize();
         else if (id === 'start-over') this.openStartOver();
         else if (id === 'review-readiness') void this.previewReviews();
         else if (id === 'interrupt') void this.runner.interrupt().catch(error => new Notice(`Cannot interrupt synchronization: ${redact(String(error))}`));
@@ -361,24 +406,31 @@ export default class ResearchVaultPlugin extends Plugin {
   request(action: Action): void {
     if (this.runner.busy) { new Notice('A Research Vault command is already running.'); return; }
     if (action === 'apply') { void this.previewReviews(); return; }
-    if (action === 'full') {
-      new ConfirmModal(this.app, 'Full synchronization',
-        'This reprocesses the collection and can involve substantial LLM processing and usage costs. Continue?',
-        () => { void this.execute(action); }).open();
-    } else void this.execute(action);
+    void this.execute(action);
   }
 
-  openSyncOptions(): void {
-    new SyncOptionsModal(this.app, options => this.runSync(options)).open();
+  openRunOptions(): void {
+    new RunOptionsModal(this.app, options => this.runSync(options)).open();
   }
 
   runSync(options: SyncOptions): void {
     if (this.runner.busy) { new Notice('A Research Vault command is already running.'); return; }
-    const start = () => { void this.execute('sync', false, { syncOptions: options }); };
-    if (options.mode === 'full' && !options.dryRun) {
-      new ConfirmModal(this.app, 'Full synchronization',
-        'This reprocesses the collection and can involve substantial LLM usage. Continue?', start).open();
+    const start = () => { void this.execute('run', false, { syncOptions: options }); };
+    if (options.full && !options.dryRun) {
+      new ConfirmModal(this.app, `${OPERATION_LABELS[options.operation]}: redo everything`,
+        `${FULL_RUN[options.operation]} This can involve substantial LLM usage. Continue?`, start).open();
     } else start();
+  }
+
+  /** Draft a new summary of one document, for review; its note changes only on approval. */
+  openResummarize(): void {
+    if (this.runner.busy) { new Notice('A Research Vault command is already running.'); return; }
+    const changed = new Set((this.runner.snapshot.sourceChanged ?? []).map(item => item.key));
+    new ResummarizePicker(this.app, changed, (id, notePath) => {
+      new ConfirmModal(this.app, 'Summarize again',
+        `${notePath} gets a new summary from its current source (one LLM request or more). The new summary is a draft in Reviews; your note, including your edits, changes only if you approve it.`,
+        () => { void this.execute('summarize', false, { resummarize: [id] }); }, undefined, 'Summarize again').open();
+    }).open();
   }
 
   async openReviewCenter(tab?: TabId): Promise<void> {
@@ -515,7 +567,7 @@ export default class ResearchVaultPlugin extends Plugin {
         if (isRecord(result.last_report)) this.runner.snapshot.status = outcome(0, result.last_report);
         else this.runner.snapshot.status = 'idle';
         if (result.status === 'needs_setup') this.runner.snapshot.stage = 'Project setup required';
-      } else if (['sync', 'full', 'startup', 'apply', 'refresh', 'consolidate', 'reset'].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
+      } else if ([...RUNS, 'apply', 'refresh', 'consolidate', 'reset'].includes(action) && !selection?.syncOptions?.dryRun && !selection?.syncOptions?.background && !this.runner.disposed) {
         // Ask Python for authoritative pending counts and last_success; never read
         // or interpret state.json/review approval rules in TypeScript.
         const finished = { ...this.runner.snapshot };
@@ -536,8 +588,8 @@ export default class ResearchVaultPlugin extends Plugin {
       this.scheduleRender();
       if (!this.runner.disposed && (this.runner.snapshot.status === 'failed' || (this.settings.notifications && (!quiet || action === 'startup')))) {
         new Notice(selection?.syncOptions?.background && this.runner.snapshot.status === 'completed'
-          ? 'Research Vault background sync launched. Use Refresh Status to check it.'
-          : `Research Vault ${action}: ${this.runner.snapshot.status}. See the sidebar for details.`);
+          ? 'Research Vault background run launched. Use Refresh Status to check it.'
+          : `Research Vault ${OPERATION_LABELS[(selection?.syncOptions?.operation ?? action) as Operation] ?? action}: ${this.runner.snapshot.status}. See the sidebar for details.`);
       }
       return result;
     } catch (error) {
@@ -645,7 +697,7 @@ export class ResearchSettingTab extends PluginSettingTab {
         if (report && !this.plugin.runner.disposed) new AgentSettingsEditor(agents, report, request => this.plugin.saveAgentConfiguration(request), () => this.plugin.execute('agentSettings', true));
       } finally { button.setDisabled(false); }
     }));
-    new Setting(el).setName('Start over').setDesc('Delete generated notes, reviews and pipeline state after a verified backup, then rebuild with the next Sync. Shows exactly what goes first.')
+    new Setting(el).setName('Start over').setDesc('Delete generated notes, reviews and pipeline state after a verified backup, then rebuild with Summarize. Shows exactly what goes first.')
       .addButton(button => button.setButtonText('Start over').setWarning().onClick(() => this.plugin.openStartOver()));
     el.createEl('h3', { text: 'Execution and interface' });
     const settings = this.plugin.settings;
@@ -665,7 +717,7 @@ export class ResearchSettingTab extends PluginSettingTab {
       }));
     }
     for (const [key, name, description] of [
-      ['startupSync', 'Synchronize at startup', 'Opt in to a bounded incremental sync once the workspace is ready. Never runs a full sync.'],
+      ['startupSync', 'Summarize at startup', 'Opt in to a bounded Summarize of new documents once the workspace is ready. Never finds concepts or links, and never redoes summaries.'],
       ['openSidebar', 'Open sidebar automatically', 'Open the Research Vault sidebar after the workspace is ready.'],
       ['notifications', 'Show completion notifications', 'Errors are always reported.'],
       ['ribbon', 'Show ribbon icon', 'Reload this plugin to apply this setting.'],

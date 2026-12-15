@@ -74,7 +74,7 @@ audit history. Unmanaged reference edits require exact-note authorization and an
 unchanged preview token. Finalized reviews archive transactionally with application;
 restore checkpoints now allow the narrowly scoped archive paths as well.
 
-The bundled plugin exposes Dry Run Sync and Interrupt Sync. Interruption is
+The bundled plugin exposes dry runs (Run Options) and Interrupt. Interruption is
 cooperative, records Failed and preserves completed work; Python stops its own
 inference/OCR child tree without killing the WSL launcher. No provider tools,
 external integration permissions, shell permissions or source-upload destinations

@@ -106,7 +106,7 @@ An inference timeout records the request limit and any partial transport output
 in private staging. Use the sidebar's **Adjust timeout** button for the failed
 agent to view and save its timeout. You can also change its **Reasoning
 intensity** in Agent Settings. Saving settings does not start a run. Use
-**Retry Failed Work** in the plugin or `sync --retry` when ready.
+Run Options → *Retry unchanged failures* in the plugin, or `sync --retry`, when ready.
 
 Startup has a finite new-inference budget (`startup_max_operations`, default 20)
 in addition to its document budget. Deferred graph operations resume on subsequent
@@ -253,7 +253,11 @@ synthesis instruction leaves extraction, summaries and concept results valid.
 Changed scientific inputs appropriately invalidate dependent downstream results.
 `recipes.py` contains independent algorithm versions: implementation changes must
 bump the affected contract, rather than hashing unrelated repository files into
-every stage. A PDF extractor implementation/version change propagates to summaries.
+every stage. A PDF extractor implementation/version change invalidates cached
+extraction. An established summary is never rewritten automatically: a changed source
+or recipe only flags the note (`source_changed` in status), and an explicit
+re-summarize (`sync --stage summaries --resummarize ID`) or `--full` creates a claim
+review instead of replacing the note.
 Source bytes are hashed every snapshot and checked around processing. Invalid
 responses are not cached as successful; validated chunks and attachment summaries
 survive a later failure. Failed parent consolidation retains the detailed claims

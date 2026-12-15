@@ -32,7 +32,7 @@ def test_first_empty_collection_and_unchanged_avoid_agents(vault):
     assert not agent.calls
     pipeline.sync()
     assert not agent.calls
-    assert "Processed papers: 0" in (root / "Home.md").read_text()
+    assert "Papers summarized in depth: 0" in (root / "Home.md").read_text()
 
 
 def test_add_update_stable_id_and_user_additions(vault):
@@ -68,8 +68,33 @@ def test_multiple_pdfs_and_supplementary_byte_change(vault):
     supplement.unlink()
     write_pdf(supplement, "Updated supplementary measurements.")
     z.paper("PAPER001", [("PDF00001", main, "main"), ("PDF00002", supplement, "supplementary")])
+    note = root / "Literature/Synthetic item — PAPER001.md"
+    note.write_text(
+        note.read_text()
+        .replace("Write here.", "My own edit.")
+        .replace(
+            "<!-- bibliography:end -->", "<!-- bibliography:end -->\n\nMy edit of the summary.", 1
+        )
+    )
+    edited = note.read_text()
+    # A changed source is reported; the summary in the note is never redone on its own.
     pipeline.sync()
+    assert sum(r == "literature" and bool(p.get("item_key")) for r, p in agent.calls) == before
+    assert pipeline.state()["papers"]["PAPER001"]["source_changed"] is True
+    assert [row["id"] for row in pipeline.status()["source_changed"]] == ["PAPER001"]
+    assert note.read_text() == edited
+    # Re-summarizing on request drafts a new summary for review; the note waits for approval.
+    pipeline.sync(stage="summaries", resummarize=["PAPER001"])
     assert sum(r == "literature" and bool(p.get("item_key")) for r, p in agent.calls) == before + 1
+    [claim] = proposals(pipeline, "claim")
+    assert note.read_text() == edited
+    assert "source_changed" not in pipeline.state()["papers"]["PAPER001"]
+    decide(root, pipeline.state(), claim)
+    pipeline.apply()
+    assert "Updated supplementary measurements" in str(
+        [p for r, p in agent.calls if r == "literature"][-1]
+    )
+    assert note.read_text() != edited and "Human-reviewed draft" in note.read_text()
     assert len(list((root / "Literature").glob("*.md"))) == 1
 
 
@@ -196,7 +221,9 @@ def test_manuscript_incremental_includes_math_and_missing_source(vault):
     main = source / "main.tex"
     child = source / "methods.tex"
     main.write_text("Objective: synthetic study.\\input{methods}")
-    child.write_text("\\chapter{Foundations}\n\\section{Methods}\n\\subsection{Details}\nMathematics: $[f](x)$.")
+    child.write_text(
+        "\\chapter{Foundations}\n\\section{Methods}\n\\subsection{Details}\nMathematics: $[f](x)$."
+    )
     work = {
         "id": "draft1",
         "title": "Draft",
@@ -211,14 +238,21 @@ def test_manuscript_incremental_includes_math_and_missing_source(vault):
     assert "$[f](x)$" in (root / "My Work/draft1.md").read_text()
     payload = next(p for role, p in agent.calls if role == "manuscript")
     assert [(entry["heading"], entry["level"]) for entry in payload["source_outline_hints"]] == [
-        ("Foundations", 1), ("Methods", 2),
+        ("Foundations", 1),
+        ("Methods", 2),
     ]
     before = len(agent.calls)
     pipeline.sync()
     assert len(agent.calls) == before
     child.write_text("Mathematics: $[f](x)$. Additional term.")
+    # An edited include is reported; the summary is redone only on request, as a draft.
     assert pipeline.sync()["complete"]
+    assert sum(r == "manuscript" for r, _ in agent.calls) == 1
+    assert pipeline.state()["works"]["draft1"]["source_changed"] is True
+    pipeline.sync(stage="summaries", resummarize=["draft1"])
     assert sum(r == "manuscript" for r, _ in agent.calls) == 2
+    assert len(proposals(pipeline, "claim")) == 1
+    assert "source_changed" not in pipeline.state()["works"]["draft1"]
     main.unlink()
     pipeline.sync()
     assert (root / "My Work/draft1.md").exists()
@@ -267,7 +301,10 @@ def test_full_resync_reprocesses_without_duplicate_identities(vault):
     pipeline.sync()
     ids = set(pipeline.state()["proposals"])
     pipeline.sync(full=True)
-    assert set(pipeline.state()["proposals"]) == ids
+    # Redoing the summary drafts it for review; no other identity is duplicated.
+    new = set(pipeline.state()["proposals"]) - ids
+    assert ids <= set(pipeline.state()["proposals"])
+    assert [pipeline.state()["proposals"][p]["kind"] for p in new] == ["claim"]
     assert len(list((root / "Literature").glob("*.md"))) == 1
     assert sum(r == "literature" for r, _ in agent.calls) == 2
 
@@ -422,7 +459,9 @@ def test_pdf_only_manuscript_and_registered_metadata_change(vault):
     work["status"] = "submitted"
     registry.write_text(yaml.safe_dump({"works": [work]}))
     pipeline.sync()
-    assert sum(r == "manuscript" for r, _ in agent.calls) == 2
+    # A registration change is neither re-summarized nor reported as a new source.
+    assert sum(r == "manuscript" for r, _ in agent.calls) == 1
+    assert "source_changed" not in pipeline.state()["works"]["report"]
     assert frontmatter((root / "My Work/report.md").read_text())[0]["id"] == "work:report"
 
 

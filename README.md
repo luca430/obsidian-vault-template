@@ -517,7 +517,8 @@ PDF extraction, document summaries or concept extraction.
 
 ### Stage A: independent document processing
 
-Each new/changed Zotero **parent key** produces one literature note. Its main and
+Each new Zotero **parent key** produces one literature note (a summarized one is
+redone only on request; see [Summarize, find concepts and links, tidy](#summarize-find-concepts-and-links-tidy)). Its main and
 supplementary attachments are extracted and summarized independently, then their
 validated summaries are consolidated. A missing supplement permits a usable main
 summary with partial coverage; retries reuse unchanged attachment summaries. Missing
@@ -552,11 +553,11 @@ Partial parents keep successful attachment findings. Persistent coverage limitat
 
 Each extraction and inference operation has an atomic receipt under
 `.pipeline/operations/` with pending/running/completed/failed/deferred status.
-Validated results are saved before integration. Ordinary Sync and eligible startup
-Sync resume unfinished work, including after shutdown; `--full` is unnecessary.
+Validated results are saved before integration. Running the same operation again (or
+eligible startup summarizing) resumes unfinished work, including after shutdown; `--full` is unnecessary.
 Provider allowance exhaustion defers further requests to that provider for the
 current run. Other configured providers can continue. Status shows the reason and
-resume guidance: restore the allowance, then run Sync again. Rate limits honor a
+resume guidance: restore the allowance, then run the same operation again. Rate limits honor a
 reported retry delay; there is no polling or automatic model downgrade.
 
 In **Settings → Research Vault**, click **Load agent settings**. Each agent has
@@ -636,7 +637,7 @@ with disjoint vocabulary or distant passages; increasing `graph_neighbors` or us
 All fragments are indexed, but each reasoning call sees only its selected excerpts.
 Validated reasoning calls are cached, so interrupted Stage B work can resume too.
 Reasoning progress is recorded per note: a note is marked reasoned once all its
-fragments finish for every role, so an interrupted Sync resumes only unfinished
+fragments finish for every role, so an interrupted run resumes only unfinished
 notes, even after reviews are applied in between. Each finished fragment is keyed by
 its own text and the reasoning recipe, not by its retrieved neighbors, so other notes
 changing does not repeat it. A note is reconsidered only when its scientific text or
@@ -988,11 +989,12 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 
 | Command | Python operation |
 | --- | --- |
-| Research: Sync | Incremental `sync`; reuses completed work and resumes eligible unfinished tasks |
-| Research: Sync Options | Choose incremental, full or bounded startup mode, dry run, retry, background, and a provider override |
-| Research: Full Sync | `sync --full`, after a warning and confirmation |
-| Research: Dry Run | `sync --dry-run`, inspect changes without authentication, inference or research writes |
-| Research: Interrupt Sync | Cooperatively stop the current plugin sync; record Failed and retain completed work |
+| Research: Summarize | `sync --stage summaries`: summarize documents that have no summary yet (see [Summarize, find concepts and links, tidy](#summarize-find-concepts-and-links-tidy)) |
+| Research: Find Concepts and Links | `sync --stage links`: extract concepts and propose links between the notes in the vault |
+| Research: Tidy Vault | `sync --stage tidy`: suggest revisions of existing notes and compare overlapping concepts |
+| Research: Re-summarize a Document | `sync --stage summaries --resummarize ID`: a new summary of one document, as a draft for review |
+| Research: Run Options | Choose an operation with redo everything, dry run, retry, background or a provider override |
+| Research: Interrupt | Cooperatively stop the current run; record Failed and retain completed work |
 | Research: Open Reviews | The reviews pane beside your notes: tabs in the suggested order, decisions, merges, revision edits and selected apply (see [The reviews pane](#the-reviews-pane)) |
 | Research: Apply Reviews | Opens the reviews pane, where ready approvals are previewed and applied |
 | Research: Status | `status` |
@@ -1006,15 +1008,50 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 
 Click the **microscope ribbon icon** or **Settings → Research Vault → Open sidebar**
 to open the Research Vault sidebar. The ribbon can be disabled in settings (reload
-the plugin after changing it). The sidebar groups **Synchronization**, **Reviews**,
-and **Setup and diagnostics**. **Retry Failed Work** runs `sync --retry`.
-**Open sidebar automatically** is optional.
+the plugin after changing it). The sidebar groups **Work**, **Reviews**, and
+**Setup and diagnostics**. **Run Options** also offers *Retry unchanged failures*
+(`--retry`). **Open sidebar automatically** is optional.
 
-Run Doctor, then Dry Run, then Sync manually for your first run. Processing runs
-asynchronously in a finite child process; Obsidian remains responsive. The plugin
-keeps that process attached for progress and its real exit code. Choose **Run in
-background** in Sync Options to detach it, then use **Refresh Status** to check the
-run. The sidebar's Interrupt button applies to runs attached to the plugin.
+Run Doctor, then a dry run from Run Options, then Summarize for your first run.
+Processing runs asynchronously in a finite child process; Obsidian remains
+responsive. The plugin keeps that process attached for progress and its real exit
+code. Choose **Run in background** in Run Options to detach it, then use **Refresh
+Status** to check the run. The sidebar's Interrupt button applies to runs attached
+to the plugin.
+
+### Summarize, find concepts and links, tidy
+
+Work happens in three separate operations, each started by its own button. Each
+resumes its own unfinished work and skips what it already finished.
+
+1. **Summarize** reads the Zotero collection and your registered works and
+   summarizes only documents that have **no summary yet**: in depth over the whole
+   document, or, for [summary-only items](#summary-only-items-books-long-reviews),
+   one overview of the opening pages. It never runs the concept or linking agents.
+   With **Review every summary** on (Project Setup; `review_summaries: true`, the
+   default in new vaults), each new summary waits in **Reviews → Summaries** as a
+   draft and reaches its note only when you approve and apply it. When off, only
+   summaries whose quotes could not be found on their cited pages wait.
+2. **Find concepts and links** extracts concepts and proposes links between the
+   notes in the vault: approved summaries, manuscripts and your own notes. It works
+   only on notes whose text changed since its last run, and never contacts Zotero
+   or summarizes. Run it after applying summaries.
+3. **Tidy vault** puts the vault in order: the synthesis and maintenance agents
+   suggest revisions of existing notes (in **Reviews → Revisions**), and each group of
+   concepts with similar names is compared once by the consolidation agent (in
+   **Reviews → Concepts**). A comparison you decided is not asked again; you can
+   still compare any concepts yourself from the Concepts tab.
+
+**A summary in a note is yours.** Edit any part of it, not only the user-editable
+section. Python never rewrites a summary on its own: not when its agent's model or
+instructions change, and not when its source changes in Zotero. A changed source is
+listed in the sidebar instead (*Sources changed since their summary*). To get a new
+summary, use **Re-summarize…** (or Run Options → Summarize → Redo everything): the
+new summary is a draft in Reviews, and the apply preview shows exactly what it would
+replace, your edits included. Switching an item to or from summary-only also drafts
+its new summary for review. Two things are still written by Python into the note:
+the bibliography block from Zotero, and the approved-links section. Editing a note
+makes pending link reviews that quote it stale; refresh them from the reviews pane.
 
 The sidebar displays idle/running/completed/incomplete/failed status, the last
 reported stage, processed/remaining/failed/skipped document counts, cache hits,
@@ -1057,17 +1094,18 @@ a failed/oversized preview blocks the GUI apply. Python rechecks approvals, stal
 sources, ownership, removal impacts, clean Git state and recoverable backups. A
 confirmation never substitutes for an explicit approved/delete review decision.
 
-### Optional startup synchronization
+### Optional startup summarizing
 
-**Synchronize at startup** is disabled by default. Enable it explicitly in Research
-Vault settings only after a successful manual Doctor/Sync. Once the workspace is
-ready, the plugin runs `sync --startup` exactly once, asynchronously. This is the
-existing bounded incremental mode: it processes at most
-`processing.startup_max_documents` jobs (default 5) and
-`processing.startup_max_operations` inference requests (default 20). Later ordinary
-or startup Sync resumes deferred document and graph tasks using successful receipts.
-It can finish incomplete when the budget is reached. It still scans full membership
-and hashes sources. It never starts a full sync or a watcher/daemon.
+**Summarize at startup** is disabled by default. Enable it explicitly in Research
+Vault settings only after a successful manual Doctor/Summarize. Once the workspace is
+ready, the plugin runs `sync --stage summaries --startup` exactly once,
+asynchronously. This bounded mode summarizes at most
+`processing.startup_max_documents` documents (default 5) with at most
+`processing.startup_max_operations` inference requests (default 20). A later
+Summarize resumes deferred documents using successful receipts. It can finish
+incomplete when the budget is reached. It still scans full membership and hashes
+sources. It never finds concepts or links, redoes summaries, or starts a
+watcher/daemon.
 
 Only one plugin command runs per vault at a time; Python's existing OS lock also
 protects against terminal runs and other Obsidian windows. A lock conflict is
@@ -1102,7 +1140,7 @@ next ordinary sync/apply performs Python's existing transaction recovery.
   policy. Configuration and service errors stay with Python's Doctor diagnostics.
 - **Another run holds the vault lock:** let it finish, then run Status. Do not remove
   locks/state or relaunch expensive work automatically. If a process was interrupted,
-  retry ordinary Sync after addressing the cause; Python performs recovery.
+  rerun the interrupted operation after addressing the cause; Python performs recovery.
 
 ### Develop, distribute and update
 
@@ -1138,7 +1176,7 @@ To deploy a plugin update into an existing vault such as **vault-thermothing**:
    directory, `config.yaml`, `works.yaml`, `.venv/`, `.pipeline/`, `Home.md`, review
    queues, generated notes, personal notes, manuscripts or Zotero files.
 4. Enable/reload Research Vault. Check the environment/distribution and Python path
-   in settings, run Status and Doctor, then Dry Run before a manual Sync. If this
+   in settings, run Status and Doctor, then a dry run (Run Options) before the first Summarize. If this
    older vault lacks the supported CLI/progress/status contract, merge the matching
    Python **code** update separately using the template-update procedure below and
    reinstall Python dependencies. Copying the plugin does not migrate Python state.
@@ -1394,7 +1432,7 @@ Relations require existing endpoints and evidence from both. In a merge, a
 relationship's quote from the merged concept may come from its new definition or
 from its text before the merge; both appear in the review. Differing definitions
 using one identical path require a merge or revisions giving them distinct paths.
-For the latter, use each original link review's `revision` field and Sync.
+For the latter, use each original link review's `revision` field and run Find Concepts and Links.
 Consolidation output is immutable; to change a suggestion, request a replacement
 comparison against the current notes and review the new pending result.
 
@@ -1560,14 +1598,14 @@ use note identity, issue category and supporting scientific paragraphs; acknowle
 and rejections survive rewording. Structural deduplication is conservative and is not
 a general semantic-equivalence classifier.
 
-The sidebar's **Interrupt Sync** and command-palette action write a run-specific
+The sidebar's **Interrupt** and command-palette action write a run-specific
 cancellation request shared by native Python and WSL. Python checks it at safe
 boundaries and while waiting for inference/OCR, terminates the waiting runtime, and
 records **Failed**. Completed documents, chunks and reasoning batches remain resumable.
-A transaction is allowed to finish or roll back before stopping. **Sync** resumes
-unfinished work; **Dry Run Sync** inspects the plan without performing inference or
-changing research state. Interruption is available for plugin-started syncs, including
-dry runs; Apply Reviews cannot be interrupted through this control. Native extraction
+A transaction is allowed to finish or roll back before stopping. Running the same
+operation again resumes unfinished work; a dry run from Run Options inspects the plan
+without performing inference or changing research state. Interruption is available
+for plugin-started runs, including dry runs; Apply Reviews cannot be interrupted through this control. Native extraction
 and API reads stop at their next boundary/timeout rather than midway through an I/O call.
 
 Reports include selection reasons, new/modified/unchanged documents, scientific-note
@@ -1651,8 +1689,10 @@ continues to create a removal review rather than deleting a note.
 After a major fix you may want results that never saw the old behavior. **Research:
 Start Over** (also in the plugin settings) removes everything synchronization
 produced: generated literature, manuscript and concept notes, review files, review
-history and pipeline state. It keeps your own notes, `config.yaml`, `works.yaml`,
-agent instructions, manuscript sources, Zotero and the logs. The next Sync rebuilds
+history and pipeline state. It clears the generated status section of `Home.md`
+(backed up with the rest), so the dashboard no longer describes the removed results;
+your own sections of `Home.md` stay. It keeps your own notes, `config.yaml`, `works.yaml`,
+agent instructions, manuscript sources, Zotero and the logs. The next Summarize rebuilds
 from your sources.
 
 - **See what goes, then confirm.** The window lists what goes as soon as it opens,
@@ -1720,9 +1760,13 @@ The wrapper script selects its own vault directory, even when called from elsewh
 | `doctor` | Check config, packages, Zotero snapshot, native PDF page coverage, OCR availability, source authorization and both LLM runtimes' versions/login/flags |
 | `init [--collection KEY] [--library LIB] [--provider P]` | Install missing per-vault files (`Home.md`, Obsidian settings, `config.yaml`, `works.yaml`, plugin execution mode); never overwrites |
 
-`Home.md` shows last successful synchronization, processed/active papers, pending
-links/removals/revisions, warnings and errors. Edit only below the generated status
-section. Normal sync/apply commands take a nonblocking OS file lock. Read-only
+`Home.md` shows a status line and a suggested next step, then one block per
+operation: Summarize (summarized documents in depth and summary-only, unfinished,
+failed, incomplete coverage, sources changed since their summary, summary drafts to
+review), Find Concepts and Links (whether new or changed notes await it, pending link
+reviews and concept decisions) and Tidy Vault (pending revision suggestions), each with
+its last run; then other reviews, the last run's outcome and warnings. Edit only outside
+the generated status section. Normal sync/apply commands take a nonblocking OS file lock. Read-only
 status/doctor/dry-run commands may inspect a changing vault; dry runs refuse an
 unrecovered journal. No command requires an active VS Code session.
 

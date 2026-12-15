@@ -19,6 +19,8 @@ from .agents import (
 from .cancellation import check_cancelled
 from .chunking import outline
 from .config import ROLES, Config
+from .dashboard import OPERATIONS
+from .dashboard import render as render_dashboard
 from .identities import literature_path
 from .inference_errors import (
     AllowanceExhausted,
@@ -45,6 +47,7 @@ from .registry import Registry
 from .review_state import candidate_groups, concept_catalog, migrate_matching_dependencies
 from .review_workflow import readiness, select_reviews
 from .reviews import (
+    REMOVAL_FLAG,
     apply_decisions,
     archive_finalized,
     checkpoint,
@@ -93,6 +96,13 @@ from .storage import (
 from .zotero import Zotero
 
 STATE = ".pipeline/state.json"
+# The agents each operation runs over the notes in the vault after summarizing.
+STAGE_ROLES = {
+    "all": ("linking", "synthesis", "maintenance"),
+    "summaries": (),
+    "links": ("linking",),
+    "tidy": ("synthesis", "maintenance"),
+}
 RESOLVED_ORPHAN = (
     "\n\n## Resolution\n\nThe note is linked, has proposed relationships, or no longer "
     "exists. Sync closed this advisory without changing any note.\n"
@@ -117,6 +127,12 @@ def initial_state() -> dict:
         "last_success": None,
         "warnings": [],
     }
+
+
+def record_runs(state: dict, stage: str, run: dict) -> None:
+    """When each operation last ran; a full run counts for all three."""
+    stages = ("summaries", "links", "tidy") if stage == "all" else (stage,)
+    state.setdefault("last_runs", {}).update(dict.fromkeys(stages, run))
 
 
 class Pipeline:
@@ -232,7 +248,8 @@ class Pipeline:
         if notes is not None and graph_signature(notes, reasoning_recipe(self.config)) != state.get(
             "graph_digest"
         ):
-            return "incomplete_resumable"
+            # Summaries are done; Find Concepts and Links has notes to work on.
+            return "links_pending"
         if any(
             r.get("error") or r.get("completeness") in {"metadata_only", "partial"} for r in records
         ):
@@ -246,66 +263,65 @@ class Pipeline:
         )
         return "completed_reviews_pending" if active else "up_to_date"
 
-    def dashboard(self, state: dict, reviews: dict, error: str | None = None) -> str:
+    def dashboard(
+        self,
+        state: dict,
+        reviews: dict,
+        error: str | None = None,
+        notes: dict | None = None,
+        links_pending: bool | None = None,
+    ) -> str:
         path = inside(self.root, "Home.md")
         # Home.md is per-vault and untracked; a vault without one starts from the
         # starter copy, and the next commit writes it with the current dashboard.
         text = path.read_text(encoding="utf-8") if path.exists() else home_template(self.root)
-        pending = counts(reviews, state["proposals"])
-        lines = [
-            f"Last successful synchronization: {state['last_success'] or 'never'}",
-            f"Processed papers: {sum(p.get('processed', False) for p in state['papers'].values())}",
-            f"Active collection members: {len(state['membership'])}",
-            f"Pending links: {pending['link']}",
-            f"Pending claim reviews: {pending['claim']}",
-            f"Pending removals: {pending['removal']}",
-            f"Pending revisions: {pending['revision']}",
-            f"Pending concept decisions: {pending['consolidation']}",
-            f"Errors: {1 if error else 0}",
-            f"Synchronization status: {self.synchronization_status(state, reviews)}",
-            f"Archived reviews: {sum(bool(r.get('archived_at')) for r in state['proposals'].values())}",
-        ]
-        for status in ("pending", "skipped", "failed"):
-            total = sum(
-                r.get("status") == status
-                for r in [*state["papers"].values(), *state["works"].values()]
+        report = state.get("last_report") or {}
+        if links_pending is None:
+            # Hashing every note on each checkpoint is too slow for large vaults: without
+            # the notes, the last run's answer stands.
+            links_pending = (
+                bool(graph_notes(notes))
+                and graph_signature(notes, reasoning_recipe(self.config))
+                != state.get("graph_digest")
+                if notes is not None
+                else bool(report.get("links_pending"))
             )
-            lines.append(f"{status.capitalize()} documents: {total}")
-        for coverage in ("metadata_only", "partial", "complete", "summary_only", "failed"):
-            lines.append(
-                f"{coverage} coverage: "
-                + str(
-                    sum(
-                        r.get("completeness", "complete" if r.get("processed") else "metadata_only")
-                        == coverage
-                        for r in state["papers"].values()
-                    )
-                )
-            )
-        if getattr(self, "last_progress", None):
-            lines.append("Current stage: " + self.last_progress["stage"])
-        if state.get("last_report"):
-            lines.append(
-                f"Completed operations: {state['last_report'].get('completed_operations', 0)}"
-            )
-            lines.append(
-                f"Processing failures: {state['last_report'].get('processing_failures', 0)}"
-            )
-            lines.append(
-                "Last attempt: "
-                + (
-                    "complete"
-                    if state["last_report"]["complete"]
-                    else "incomplete; see status for details"
-                )
-            )
-        if error:
-            lines.append("Last error: see .pipeline/logs/events.jsonl for details.")
-        lines += ["Warnings: " + str(len(state.get("warnings", [])))]
-        lines += [
-            "- " + w.replace("[[", "［［").replace("]]", "］］") for w in state.get("warnings", [])
-        ]
-        return replace_section(text, "dashboard", "\n\n".join(lines))
+        progress = getattr(self, "last_progress", None) or {}
+        running = None
+        if progress and progress.get("stage") not in {"complete", "incomplete", "failed"}:
+            operation = OPERATIONS.get(getattr(self, "current_stage", "all"), "Full run")
+            running = f"{operation}: {progress['stage']}"
+        if running:
+            status = "running"
+        elif not report and not state["papers"] and not state["works"]:
+            status = "not_started"
+        elif error:
+            status = "failed"
+        else:
+            status = self.synchronization_status(state, reviews)
+            if links_pending and status in {
+                "up_to_date",
+                "completed_reviews_pending",
+                "completed_with_limitations",
+            }:
+                status = "links_pending"
+        approved = sum(
+            reviews.get(pid, {}).get("status") == "approved"
+            and not r.get("applied")
+            and not r.get("superseded_by")
+            and not r.get("resolution")
+            for pid, r in state["proposals"].items()
+        )
+        body = render_dashboard(
+            state,
+            status=status,
+            pending=counts(reviews, state["proposals"]),
+            approved=approved,
+            links_pending=links_pending,
+            running=running,
+            error=bool(error),
+        )
+        return replace_section(text, "dashboard", body)
 
     def merged_reviews(self, state: dict, changes: dict) -> dict:
         result = {}
@@ -338,7 +354,7 @@ class Pipeline:
             if inside(self.root, n).exists()
         }
 
-    def save(self, state, changes=None):
+    def save(self, state, changes=None, links_pending=None):
         changes = dict(changes or {})
         try:
             archived = archive_finalized(self.root, state["proposals"], changes)
@@ -354,7 +370,9 @@ class Pipeline:
                             current_notes[name] = value
                 registry.reviewed(state["proposals"], current_notes)
                 state["concept_registry"] = registry.data
-            changes["Home.md"] = self.dashboard(state, self.merged_reviews(state, changes))
+            changes["Home.md"] = self.dashboard(
+                state, self.merged_reviews(state, changes), links_pending=links_pending
+            )
             changes[STATE] = json.dumps(state, ensure_ascii=False, indent=2)
             self._commit_checked(changes)
         except (OSError, VaultError) as exc:
@@ -373,34 +391,104 @@ class Pipeline:
                     self._baseline_files[name] = text.encode("utf-8")
 
     def sync(
-        self, full: bool = False, dry_run: bool = False, startup: bool = False, retry: bool = False
+        self,
+        full: bool = False,
+        dry_run: bool = False,
+        startup: bool = False,
+        retry: bool = False,
+        stage: str = "all",
+        resummarize=(),
     ) -> dict:
+        """Run one operation, or all of them in order (stage "all").
+
+        summaries: read the collection and works; summarize only what has no summary yet
+        (or what resummarize names). links: concept extraction and linking over the notes
+        in the vault; tidy: synthesis and maintenance revisions. links and tidy never
+        contact Zotero and never summarize.
+        """
+        if stage not in STAGE_ROLES:
+            raise VaultError(f"Unknown stage {stage}")
+        if resummarize and stage not in {"all", "summaries"}:
+            raise VaultError("Only summarizing can re-summarize documents")
         self._interruption_reported = False
         try:
-            return self._sync(full, dry_run, startup, retry)
+            return self._sync(full, dry_run, startup, retry, stage, set(resummarize))
         except KeyboardInterrupt:
             if not dry_run:
                 self.report_error("Synchronization interrupted; completed work remains resumable")
                 self._interruption_reported = True
             raise
 
-    def _sync(self, full=False, dry_run=False, startup=False, retry=False):
+    def tidy(self, retry: bool = False, dry_run: bool = False) -> dict:
+        """Revision suggestions for every note, then one comparison per overlapping concepts.
+
+        A group of similar concepts is compared once: a decided or rejected comparison is
+        not asked again by later runs; Concepts in the reviews pane can still ask.
+        """
+        result = self.sync(retry=retry, dry_run=dry_run, stage="tidy")
+        if dry_run:
+            return result
+        state = self.state()
+        notes = read_notes(self.root)
+        reviews = read_reviews(self.root, state["proposals"])
+        asked = state.get("suggested_concept_groups") or {}
+        groups = [
+            g
+            for g in candidate_groups(
+                notes, state["proposals"], reviews, state.get("concept_distinctions")
+            )
+            if len(g["members"]) >= 2 and not g.get("settled_by") and g["id"] not in asked
+        ]
+        suggestions, errors = [], []
+        for number, group in enumerate(groups, 1):
+            self.progress("concept overlaps", processed=number - 1, remaining=len(groups))
+            try:
+                suggestions.append(self.suggest_consolidation(group["id"]))
+            except (AllowanceExhausted, OperationDeferred, RateLimited) as exc:
+                errors.append(f"Concept comparison stopped: {exc}")
+                break
+            except VaultError as exc:
+                errors.append(f"Concept comparison {group['id']} failed: {exc}")
+        result.update(
+            concept_overlaps=len(groups),
+            consolidation_suggestions=suggestions,
+            consolidation_errors=errors,
+            warnings=[*result.get("warnings", []), *errors],
+        )
+        return result
+
+    def _sync(
+        self, full=False, dry_run=False, startup=False, retry=False, stage="all", resummarize=()
+    ):
+        documents = stage in {"all", "summaries"}
+        roles = STAGE_ROLES[stage]
         self.archived_reviews = 0
         self.current_processor = None
         self.current_plan = {}
+        self.current_stage = stage
         state = deepcopy(self.state())
         if full and startup:
             raise VaultError("--startup is incremental; use --full separately")
         self.baseline(state)
         reviews = read_reviews(self.root, state["proposals"])
-        if getattr(self.zotero, "server", None) is None:
-            self.zotero.server = state.get("server")
-        self.progress("snapshot")
-        snapshot = self.zotero.snapshot()  # Incomplete/API/auth failures never advance membership.
-        # Skipped parents count as outside the collection: never processed, removal reviewed.
-        snapshot = {key: item for key, item in snapshot.items() if not self.config.skipped(key)}
-        if state.get("server") and self.zotero.server and state["server"] != self.zotero.server:
-            raise VaultError("Zotero instance differs from stored state; use a new vault")
+        if documents:
+            if getattr(self.zotero, "server", None) is None:
+                self.zotero.server = state.get("server")
+            self.progress("snapshot")
+            # Incomplete/API/auth failures never advance membership.
+            snapshot = self.zotero.snapshot()
+            # Skipped parents count as outside the collection: never processed, removal reviewed.
+            snapshot = {k: item for k, item in snapshot.items() if not self.config.skipped(k)}
+            if state.get("server") and self.zotero.server and state["server"] != self.zotero.server:
+                raise VaultError("Zotero instance differs from stored state; use a new vault")
+        else:
+            # Reasoning works on the notes in the vault: the collection as last summarized.
+            snapshot = {
+                k: {
+                    "metadata": state["papers"].get(k, {}).get("metadata") or {"key": k, "data": {}}
+                }
+                for k in state["membership"]
+            }
         # Summary-only parents get one quick overview and stay outside the concept graph.
         paper_roles = {
             key: "overview" if self.config.summary_only(key, item) else "literature"
@@ -551,8 +639,25 @@ class Pipeline:
                 if previous_source
                 else old.get("fingerprint") != digest([item["fingerprint"], recipe])
             )
+            # A summary in its note is the user's: it is redone only on request, for a new
+            # processing mode, or to finish an unfinished attempt; never because the source
+            # or the agent settings changed. A changed source is reported instead. A summary
+            # with incomplete coverage is unfinished: a source or recipe change (a missing
+            # supplement arriving, OCR enabled) drafts its completion for review.
+            established = (
+                bool(old.get("processed"))
+                and paths[key] in notes
+                and old.get("completeness", "complete") in {"complete", "summary_only"}
+            )
+            if key in state["papers"]:
+                if established and changed:
+                    old["source_changed"] = True
+                else:
+                    old.pop("source_changed", None)
             reason = (
-                "explicit full sync"
+                "re-summarize requested"
+                if key in resummarize
+                else "explicit full sync"
                 if full
                 else "explicit retry"
                 if retry
@@ -560,10 +665,13 @@ class Pipeline:
                     old.get("status", "successful") != "successful"
                     or old.get("completeness", "complete") not in {"complete", "summary_only"}
                 )
+                else "processing mode changed"
+                if established and old.get("processing_role", "literature") != role
                 else "new collection member"
-                if key not in state["membership"]
+                if key not in state["membership"] and not established
                 else "source or summary recipe changed"
-                if changed or old.get("summary_recipe", summary_recipe) != recipe
+                if not established
+                and (changed or old.get("summary_recipe", summary_recipe) != recipe)
                 else "unfinished operation"
                 if old.get("status") in {"pending", "running", "deferred"}
                 else "temporary failure retry"
@@ -583,12 +691,35 @@ class Pipeline:
                 selection_reasons[key] = reason
             return reason, attempt
 
-        selections = {k: select_paper(k, v) for k, v in sorted(snapshot.items())}
-        changed_papers = [key for key in sorted(snapshot) if selections[key][0]]
-        removed = sorted(set(state["membership"]) - set(snapshot))
+        selections = (
+            {k: select_paper(k, v) for k, v in sorted(snapshot.items())} if documents else {}
+        )
+        changed_papers = [
+            key for key in sorted(snapshot) if key in selections and selections[key][0]
+        ]
+        removed = sorted(set(state["membership"]) - set(snapshot)) if documents else []
+        unknown = sorted(
+            k
+            for k in resummarize - set(snapshot)
+            if k not in {w["id"] for w in self.config.works()}
+        )
+        if unknown:
+            raise VaultError(f"Nothing to re-summarize for {', '.join(unknown)}")
+        restored = {}
+        for key in sorted(snapshot) if documents else ():
+            # A summary that returns to the collection is current again; a removal flag
+            # Python added to it goes, since the summary itself is no longer rewritten.
+            record = state["papers"].get(key, {})
+            if record.get("disposition") not in {"absent", "flagged"}:
+                continue
+            path = paths[key]
+            if record["disposition"] == "flagged" and REMOVAL_FLAG in notes.get(path, ""):
+                notes[path] = notes[path].replace(REMOVAL_FLAG, "", 1)
+                restored[path] = notes[path]
+            record["disposition"] = "active"
         works, changed_works, warnings, skipped, partial_candidates = {}, [], [], {}, {}
         page_diagnostics = {}
-        for key, item in snapshot.items():
+        for key, item in snapshot.items() if documents else ():
             attachments = item["attachments"]
             for attachment in attachments:
                 if attachment["classification"] == "ignore":
@@ -609,7 +740,8 @@ class Pipeline:
             if errors and not readable:
                 skipped[key] = "; ".join(errors)
                 warnings.append(f"Paper {key} skipped: {skipped[key]}")
-        registered = self.config.works()  # Invalid registry/authorization is fatal.
+        # Invalid registry/authorization is fatal.
+        registered = self.config.works() if documents else []
         work_errors = {}
         for work in registered:
             key = work["id"]
@@ -621,8 +753,31 @@ class Pipeline:
                     self.config.authorized(name)  # Revoked include access invalidates reuse.
             try:
                 files = old.get("files", {})
+                # Registration details (title, status) alone are not a new source.
+                same_source = bool(
+                    old.get("source") == str(current_source)
+                    and files
+                    and all(file_hash(self.config.authorized(p)) == h for p, h in files.items())
+                )
+                # As for papers: a summary in its note is redone only on request.
+                established = (
+                    old.get("status", "successful") == "successful" and f"My Work/{key}.md" in notes
+                )
+                if key in state["works"]:
+                    if established and not same_source:
+                        old["source_changed"] = True
+                    else:
+                        old.pop("source_changed", None)
+                if (
+                    established
+                    and key not in resummarize
+                    and not full
+                    and not (retry and old.get("completeness", "complete") != "complete")
+                ):
+                    continue
                 unchanged = (
                     not full
+                    and key not in resummarize
                     and old.get("metadata") == work
                     and old.get("recipe")
                     == document_recipe(self.config, manuscript_recipe, old.get("page_processing"))
@@ -645,9 +800,7 @@ class Pipeline:
                         .get("retry_policy", {})
                         .get("max_attempts", self.config.processing("max_retry_attempts"))
                     )
-                    and old.get("source") == str(current_source)
-                    and files
-                    and all(file_hash(self.config.authorized(p)) == h for p, h in files.items())
+                    and same_source
                     and (f"My Work/{key}.md" in notes or old.get("claim_review"))
                 )
                 if unchanged:
@@ -685,7 +838,7 @@ class Pipeline:
             selection_reasons[f"work:{key}"] = (
                 "source/recipe changed, explicit retry, or unfinished operation"
             )
-        for key in list(state["works"]):
+        for key in list(state["works"]) if documents else ():
             if key in {w["id"] for w in registered}:
                 continue
             record = state["works"][key]
@@ -761,7 +914,15 @@ class Pipeline:
         graph_needed = bool(notes or changed_papers or changed_works) and (
             full or graph_input != state["graph_digest"] or bool(state.get("graph_error"))
         )
+        # Tidying revisits every note; its finished jobs are skipped through the ledger.
+        # Decided again after summarizing, which can add the first notes.
+        reasoning = (stage == "tidy" and bool(notes)) or (bool(roles) and graph_needed)
         plan = {
+            "stage": stage,
+            "source_changed": sorted(
+                [k for k, r in state["papers"].items() if r.get("source_changed")]
+                + [f"work:{k}" for k, r in state["works"].items() if r.get("source_changed")]
+            ),
             "providers": {
                 role: self.config.runtime(role)[0]
                 for role in (
@@ -834,14 +995,14 @@ class Pipeline:
                 for r in processor.tasks.records.values()
             )
         ) and (
-            (graph_needed and graph_eligible)
+            (reasoning and (graph_eligible or stage == "tidy"))
             or any(k not in skipped for k in changed_papers)
             or bool(works)
         )
         if (
             any(k not in skipped for k in changed_papers)
             or works
-            or (graph_needed and graph_eligible and notes)
+            or (reasoning and (graph_eligible or stage == "tidy"))
         ) and hasattr(self.agent, "authenticate"):
             self.authenticate_agent(changed_papers, changed_works, graph_auth)
         for key in removed:
@@ -895,14 +1056,14 @@ class Pipeline:
                 )
         state.update(
             identity=self.config.identity,
-            server=self.zotero.server,
+            server=self.zotero.server if documents else state.get("server"),
             membership=sorted(snapshot),
             personal=personal,
             warnings=warnings,
             last_attempt=now(),
         )
-        presentation = {}
-        for key, item in sorted(snapshot.items()):
+        presentation = dict(restored)
+        for key, item in sorted(snapshot.items()) if documents else ():
             state["papers"].setdefault(key, {})["metadata"] = item["metadata"]
             path = paths[key]
             if path in notes:
@@ -1049,7 +1210,8 @@ class Pipeline:
             path = paths[key]
             changes = {}
             verification = processor.warnings_for(result)
-            if verification:
+            # Unverifiable quotes, the user's choice, or an existing summary it would replace.
+            if verification or self.config.review_summaries or path in notes:
                 context = {
                     "note": path,
                     "identity": f"zotero:{key}",
@@ -1080,6 +1242,8 @@ class Pipeline:
                 old["claim_review_status"] = "pending"
                 warnings.append(
                     f"Paper {key}: unverified draft retained for claim review; established note retained."
+                    if verification
+                    else f"Paper {key}: summary draft awaits your review; existing note unchanged."
                 )
             else:
                 notes[path] = update_note(
@@ -1111,6 +1275,7 @@ class Pipeline:
                 error="; ".join(partial.get(key, {}).values()) or None,
                 retryable=bool(attachment_errors),
             )
+            old.pop("source_changed", None)
             if not verification and role == "overview":
                 # Original passages serve graph retrieval, which skips summary-only notes.
                 old.pop("passages", None)
@@ -1182,7 +1347,7 @@ class Pipeline:
                 warnings.append(f"Manuscript {key} partially processed: {issue}")
             changes = {}
             verification = processor.warnings_for(result)
-            if verification:
+            if verification or self.config.review_summaries or path in notes:
                 context = {
                     "note": path,
                     "identity": f"work:{key}",
@@ -1198,7 +1363,11 @@ class Pipeline:
                     result, verification, context, state["proposals"], notes, changes
                 )
                 old["claim_review_status"] = "pending"
-                warnings.append(f"Manuscript {key}: unverified draft retained for claim review.")
+                warnings.append(
+                    f"Manuscript {key}: unverified draft retained for claim review."
+                    if verification
+                    else f"Manuscript {key}: summary draft awaits your review; existing note unchanged."
+                )
             else:
                 notes[path] = update_note(
                     notes.get(path), f"work:{key}", "manuscript", result["title"], content
@@ -1218,6 +1387,7 @@ class Pipeline:
                 error=issue,
                 retryable=False,
             )
+            old.pop("source_changed", None)
             if not verification:
                 old["passages"] = self.store_passages(
                     f"work-{key}", source["fingerprint"], source["pages"]
@@ -1234,7 +1404,7 @@ class Pipeline:
                 current = state[context["category"]][context["key"]]
                 if current.get("claim_review") == pid:
                     current["claim_review"] = record["superseded_by"]
-        for key, paper in state["papers"].items():
+        for key, paper in state["papers"].items() if documents else ():
             path = paper["note"]
             if key not in snapshot and paper.get("disposition") == "absent" and path in notes:
                 proposal(
@@ -1258,6 +1428,14 @@ class Pipeline:
             or graph_signature(notes, recipe) != state["graph_digest"]
             or bool(state.get("graph_error"))
         )
+        # Links bookkeeping (graph_notes, graph_digest, failures) belongs to linking;
+        # tidying only revisits notes, and summarizing leaves both for their own runs.
+        tidy = stage == "tidy"
+        reasoning = bool(notes) and (tidy or (bool(roles) and graph_needed))
+        graph_state = {
+            k: deepcopy(state.get(k))
+            for k in ("graph_failures", "graph_agent_recipe", "graph_error", "graph_deferred")
+        }
         graph_profile = self.graph_profile()
         if retry or full or state.get("graph_agent_recipe") != graph_profile:
             # An explicit retry or another agent configuration may succeed where one failed.
@@ -1274,10 +1452,10 @@ class Pipeline:
             and r["status"] in {"pending", "running", "failed", "deferred"}
             for r in processor.tasks.records.values()
         )
-        graph_deferred = bool(startup and graph_needed and not resume_graph)
-        if graph_needed and notes and (not startup or resume_graph):
+        graph_deferred = bool(roles and startup and graph_needed and not resume_graph)
+        if reasoning and (not startup or resume_graph):
             recipe_changed = state.get("graph_recipe") != recipe
-            if full or recipe_changed:
+            if (full or recipe_changed) and not tidy:
                 # Record the recipe before any job runs, so notes completed by this run
                 # stay completed even if the run stops early.
                 state["graph_notes"] = {}
@@ -1289,6 +1467,8 @@ class Pipeline:
             for name in set(failures) - notes.keys():
                 del failures[name]
             changed, exhausted, fingerprints = self.graph_focus(state, notes, recipe)
+            if tidy:
+                changed, exhausted = set(fingerprints), set()
             attempted_before = set(failures)
             passages = {}
             for record in [*state["papers"].values(), *state["works"].values()]:
@@ -1310,7 +1490,8 @@ class Pipeline:
                 for name in set(concept_registry.data["documents"]) - graph_notes(notes).keys():
                     concept_registry.remove(name)
                 indexed = 0
-                for name, text in sorted(scientific_notes(notes).items()):
+                # Tidying retrieves context from the index as linking left it.
+                for name, text in sorted(scientific_notes(notes).items()) if not tidy else ():
                     self.progress(
                         "concepts",
                         current=name,
@@ -1373,10 +1554,7 @@ class Pipeline:
                             }
                         }
                         link_only = (state.get("link_focus") or {}).get(name) == fingerprints[name]
-                        roles = (
-                            ("linking",) if link_only else ("linking", "synthesis", "maintenance")
-                        )
-                        for role in roles:
+                        for role in ("linking",) if link_only and "linking" in roles else roles:
                             # Keyed by the focus fragment, not by its retrieved neighbors:
                             # a finished fragment is not re-reasoned because another note changed.
                             operation = digest(
@@ -1491,7 +1669,11 @@ class Pipeline:
                                 "focus": name,
                             }
                             self.save(state, changes)
-                    if failure:
+                    if failure and tidy:
+                        warnings.append(f"Revision suggestions incomplete for {name}: {failure}")
+                    elif tidy:
+                        pass
+                    elif failure:
                         previous = failures.get(name) or {}
                         failures[name] = {
                             "fingerprint": fingerprints[name],
@@ -1523,9 +1705,13 @@ class Pipeline:
                 warnings.append(f"Conceptual reasoning incomplete: {exc}")
             limit = self.graph_retry_limit()
             stopped = exhausted | {n for n in note_failures if failures[n]["attempts"] >= limit}
-            remaining = {
-                n for n in changed | exhausted if state["graph_notes"].get(n) != fingerprints[n]
-            }
+            remaining = (
+                set(unfinished)
+                if tidy
+                else {
+                    n for n in changed | exhausted if state["graph_notes"].get(n) != fingerprints[n]
+                }
+            )
             parts = [p for p in (phase_error, transport_error) if p]
             if note_failures:
                 first = sorted(note_failures)[0]
@@ -1549,7 +1735,7 @@ class Pipeline:
                 )
             graph_error = "; ".join(parts) or None
             graph_retryable = bool(remaining - stopped) or bool(phase_error)
-            if not graph_error and not graph_deferred:
+            if not graph_error and not graph_deferred and not tidy:
                 state.update(
                     graph_digest=graph_signature(notes, recipe),
                     graph_notes=dict(fingerprints),
@@ -1574,7 +1760,7 @@ class Pipeline:
                     if fingerprints.get(n) == h and state["graph_notes"].get(n) != h
                 }
             self.save(state, changes)
-        elif not graph_needed or not notes:
+        elif "linking" in roles and (not graph_needed or not notes):
             # Nothing is unfinished, so every note is reasoned under the current recipe.
             state.update(
                 graph_digest=graph_signature(notes, recipe),
@@ -1585,9 +1771,17 @@ class Pipeline:
         refresh_pending(
             self.root, {p: v for p, v in state["proposals"].items() if p in reviews}, notes, reviews
         )
-        state["graph_error"] = graph_error
-        state["graph_deferred"] = bool(graph_deferred)
-        state["graph_retryable"] = graph_retryable
+        if "linking" in roles:
+            state["graph_error"] = graph_error
+            state["graph_deferred"] = bool(graph_deferred)
+            state["graph_retryable"] = graph_retryable
+        else:
+            # Summarizing and tidying leave the links bookkeeping as linking left it.
+            for k, v in graph_state.items():
+                if v is None:
+                    state.pop(k, None)
+                else:
+                    state[k] = v
         outstanding = {
             k: r.get("error")
             for group in (state["papers"], state["works"])
@@ -1628,15 +1822,23 @@ class Pipeline:
                 )
             if not steps:
                 steps.append("Resolve the reported problem before retrying.")
+            again = {
+                "summaries": "Run Summarize again",
+                "links": "Run Find Concepts and Links again",
+                "tidy": "Run Tidy Vault again",
+            }.get(stage, "Run Sync")
             steps.append(
-                "Run Sync to resume. If attempts are exhausted, use Retry Failed Work "
-                "(sync --retry). Completed tasks are retained."
+                f"{again} to resume. If attempts are exhausted, use its retry option "
+                "(--retry). Completed tasks are retained."
             )
             resume = " ".join(steps)
         if complete:
             state["last_success"] = now()
         self.save(state)
         plan.update(
+            # Notes whose concepts and links are not current: work for Find Concepts and Links.
+            links_pending=bool(notes)
+            and graph_signature(notes, recipe) != state.get("graph_digest"),
             failed=failed,
             partial=partial,
             deferred_documents=deferred,
@@ -1752,7 +1954,10 @@ class Pipeline:
             cache_hits=processor.hits,
         )
         state["last_report"] = {**plan, "completed_at": now()}
-        self.save(state)
+        record_runs(
+            state, stage, {"at": state["last_report"]["completed_at"], "complete": complete}
+        )
+        self.save(state, links_pending=plan["links_pending"])
         self.log("sync", state["last_report"])
         return plan
 
@@ -1836,7 +2041,9 @@ class Pipeline:
                 if file_hash(path) != attachment["sha256"]:
                     raise VaultError("PDF changed while summarizing; retry sync")
                 summaries.append(result)
-                labels.append(f"{attachment['classification'].capitalize()} attachment {attachment_key}")
+                labels.append(
+                    f"{attachment['classification'].capitalize()} attachment {attachment_key}"
+                )
                 entry.update(
                     completeness="partial" if issue else "complete",
                     summary="complete",
@@ -1877,7 +2084,9 @@ class Pipeline:
             result = {
                 "title": summaries[0]["title"],
                 "summary": "Parent consolidation incomplete; validated attachment summaries follow.\n\n"
-                + "\n\n".join(f"### {label}\n\n{s['summary']}" for label, s in zip(labels, summaries)),
+                + "\n\n".join(
+                    f"### {label}\n\n{s['summary']}" for label, s in zip(labels, summaries)
+                ),
                 "evidence": [e for s in summaries for e in s["evidence"]],
                 "claims": [c for s in summaries for c in s["claims"]],
             }
@@ -2544,6 +2753,8 @@ class Pipeline:
                     inside(self.root, record["path"]).read_text(encoding="utf-8")
                 )
                 changes[record["path"]] = markdown({**meta, "superseded_by": pid}, body)
+        # Tidying compares a group of similar concepts once.
+        state.setdefault("suggested_concept_groups", {})[group["id"]] = pid
         self.save(state, changes)
         return {"proposal": pid, "path": state["proposals"][pid]["path"], "status": "pending"}
 
@@ -2666,7 +2877,7 @@ class Pipeline:
                     if not created:
                         state["graph_digest"] = graph_signature(notes, current_recipe)
         updated = self.merged_reviews(state, changes)
-        changes["Home.md"] = self.dashboard(state, updated)
+        changes["Home.md"] = self.dashboard(state, updated, notes=notes)
         changes[STATE] = json.dumps(state, ensure_ascii=False, indent=2)
         if destructive:
             result["backup"] = checkpoint(self.root, changes)
@@ -2732,6 +2943,26 @@ class Pipeline:
             "resume_instructions": (state.get("last_report") or {}).get("resume_instructions"),
             "deferred_operations": deferred_operations(self.root),
             "status": self.synchronization_status(state, reviews, notes),
+            "review_summaries": self.config.review_summaries,
+            # Summaries whose source changed since; only an explicit re-summary redoes them.
+            "source_changed": [
+                {
+                    "id": key if category == "papers" else f"work:{key}",
+                    "key": key,
+                    "note": record.get("note"),
+                    "title": str(
+                        (
+                            (record.get("metadata") or {}).get("data")
+                            or record.get("metadata")
+                            or {}
+                        ).get("title")
+                        or key
+                    ),
+                }
+                for category in ("papers", "works")
+                for key, record in sorted(state[category].items())
+                if record.get("source_changed")
+            ],
             "review_history": [
                 {
                     "id": p,
@@ -2759,8 +2990,7 @@ class Pipeline:
                 if p.get("error")
             },
             "reasoning_pending": bool(state.get("graph_error"))
-            or state.get("graph_digest")
-            != graph_signature(notes, reasoning_recipe(self.config)),
+            or state.get("graph_digest") != graph_signature(notes, reasoning_recipe(self.config)),
             "reasoning_error": state.get("graph_error"),
             "pending": counts(reviews, state["proposals"]),
             "pending_claim_reviews": counts(reviews, state["proposals"])["claim"],
@@ -2944,6 +3174,8 @@ class Pipeline:
                 "technical_complete": False,
                 "error": message,
                 "completed_at": now(),
+                # Errors outside a run (applying reviews) are not an operation's run.
+                "stage": getattr(self, "current_stage", "apply"),
                 "inference_operations": processor.calls if processor else 0,
                 "cache_hits": processor.hits if processor else 0,
                 "completed_operations": processor.completed_operations if processor else 0,
@@ -2956,6 +3188,13 @@ class Pipeline:
                     - getattr(self, "_run_initial_proposals", set(state["proposals"]))
                 ),
             }
+            if hasattr(self, "current_stage"):
+                record_runs(
+                    state,
+                    self.current_stage,
+                    {"at": state["last_report"]["completed_at"], "complete": False, "failed": True},
+                )
+            self.last_progress = {"stage": "failed", "error": message}
             self.baseline(state)
             self.save(state)
             atomic(

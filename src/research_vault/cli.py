@@ -38,6 +38,22 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Bounded incremental work; resume deferred document and graph operations",
     )
+    sync.add_argument(
+        "--stage",
+        choices=["all", "summaries", "links", "tidy"],
+        default="all",
+        help="summaries: summarize what has no summary yet; links: extract concepts and "
+        "propose links between notes; tidy: suggest revisions and compare overlapping "
+        "concepts; all (default): every step in order",
+    )
+    sync.add_argument(
+        "--resummarize",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="With --stage summaries: summarize this Zotero parent key or work ID again; "
+        "the new summary is a draft for review",
+    )
     sync.add_argument("--run-id", help=argparse.SUPPRESS)
     sync.add_argument(
         "--provider", choices=PROVIDERS, help="Override every agent's provider for this run only"
@@ -237,8 +253,15 @@ def main(argv: list[str] | None = None) -> int:
         def synchronize():
             marker = inside(pipeline.root, f".pipeline/cancel/{control_id}") if control_id else None
             with cancellation(marker):
+                if args.stage == "tidy":
+                    return pipeline.tidy(retry=args.retry, dry_run=dry)
                 return pipeline.sync(
-                    full=args.full, dry_run=dry, startup=args.startup, retry=args.retry
+                    full=args.full,
+                    dry_run=dry,
+                    startup=args.startup,
+                    retry=args.retry,
+                    stage=args.stage,
+                    resummarize=args.resummarize,
                 )
 
         if args.command == "reset":
@@ -355,7 +378,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.background:
                 print(
                     json.dumps(
-                        launch(pipeline.config, args.full, args.startup, args.retry), indent=2
+                        launch(pipeline.config, args.full, args.startup, args.retry, args.stage),
+                        indent=2,
                     )
                 )
                 return 0

@@ -276,6 +276,7 @@ def inspect_project(config, library=None, *, list_collections=True, list_literat
         "summary_only": config.data.get("literature", {}).get("summary_only", []),
         "summary_only_tag": SUMMARY_ONLY_TAG,
         "skip": config.data.get("literature", {}).get("skip", []),
+        "review_summaries": config.review_summaries,
         "literature": literature,
         "literature_source": literature_source,
         "literature_error": literature_error,
@@ -289,7 +290,8 @@ def save_project(config, request):
     required = {"plan_token", "source_roots", "works"}
     if (
         not isinstance(request, dict)
-        or set(request) - {"zotero", "summary_only", "confirm_summary_only", "skip", "ocr"}
+        or set(request)
+        - {"zotero", "summary_only", "confirm_summary_only", "skip", "ocr", "review_summaries"}
         != required
     ):
         raise VaultError("Invalid project settings request")
@@ -322,6 +324,12 @@ def save_project(config, request):
             data["literature"] = {**data.get("literature", {}), field: keys}
             if "literature" not in fields:
                 fields.append("literature")
+    if "review_summaries" in request:
+        if not isinstance(request["review_summaries"], bool):
+            raise VaultError("review_summaries must be true or false")
+        if request["review_summaries"] != config.review_summaries:
+            data["review_summaries"] = request["review_summaries"]
+            fields.append("review_summaries")
     ocr_changed = False
     if "ocr" in request:
         ocr = request["ocr"]

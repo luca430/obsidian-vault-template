@@ -1,7 +1,8 @@
 """Start over: remove what synchronization produced, after a verified backup.
 
 Removes generated notes (literature, manuscript and concept notes), review files,
-review history and pipeline state, and optionally the cache of agent outputs. It never
+review history and pipeline state, and optionally the cache of agent outputs. The
+generated status section of Home.md is cleared (and backed up). It never
 touches personal notes, configuration, works.yaml, agent instructions, manuscript
 sources or Zotero. A preview lists everything first; execution requires the preview's
 token, a clean tracked Git tree and a verified ZIP backup of every removed file.
@@ -14,7 +15,7 @@ import re
 from .notes import new_note, read_notes
 from .operations import INDEX
 from .reviews import checkpoint
-from .storage import VaultError, digest, frontmatter, inside, now, read_json
+from .storage import VaultError, atomic, digest, frontmatter, inside, now, read_json
 
 # Pipeline entries that survive a reset: history, backups, the lock and pending requests.
 KEEP = {"logs", "backups", "run.lock", "cancel", ".gitkeep"}
@@ -130,15 +131,38 @@ def survey(pipeline, keep_cache: bool) -> tuple[dict, list[str]]:
     }, files
 
 
+def fresh_home(pipeline) -> str | None:
+    """Home.md with its generated status rewritten for an empty vault; your sections stay.
+
+    None when there is no Home.md or it has no generated status section to rewrite.
+    """
+    from .pipeline import initial_state
+
+    if not inside(pipeline.root, "Home.md").is_file():
+        return None
+    pipeline.last_progress = None
+    try:
+        return pipeline.dashboard(initial_state(), {})
+    except VaultError:
+        return None
+
+
 def execute(pipeline, plan_token: str | None, keep_cache: bool = False) -> dict:
     current, files = survey(pipeline, keep_cache)
     if plan_token != current["plan_token"]:
         raise VaultError("The vault changed after the preview; preview the reset again")
+    home = fresh_home(pipeline)
+    changes = {name: None for name in files}
+    if home is not None:
+        changes["Home.md"] = home
     # Refuses on a dirty tracked tree; verifies every file in the ZIP before deleting.
-    backup = checkpoint(pipeline.root, {name: None for name in files}, pipeline.progress)
+    backup = checkpoint(pipeline.root, changes, pipeline.progress)
     pipeline.progress("Deleting", reason=f"{len(files)} files")
     for name in files:
         inside(pipeline.root, name).unlink(missing_ok=True)
+    if home is not None:
+        # Otherwise the dashboard keeps describing the vault that was just removed.
+        atomic(inside(pipeline.root, "Home.md"), home)
     inside(pipeline.root, INDEX).unlink(missing_ok=True)
     base = inside(pipeline.root, ".pipeline")
     for directory in sorted(

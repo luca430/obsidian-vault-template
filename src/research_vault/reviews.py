@@ -139,6 +139,9 @@ def proposal(kind: str, payload: dict, registry: dict, notes: dict[str, str], ch
         "For claims/links, set `revision` to a complete replacement summary/link object and run sync. Python registers a new pending proposal; approve that exact revision afterward. Original payload fields remain immutable.\n"
         + (
             "\n**UNVERIFIED DRAFT — withheld from established notes and conceptual reasoning.**\n"
+            if kind == "claim" and payload.get("validation_warnings")
+            else "\n**SUMMARY DRAFT FOR YOUR REVIEW — every quote was found on its cited page; "
+            "the note changes only when you approve and apply it.**\n"
             if kind == "claim"
             else ""
         )
@@ -322,7 +325,8 @@ def claim_proposal(result, warnings, context, registry, notes, changes, revised_
     registry[pid].setdefault("claim_context", context)
     path = registry[pid]["path"]
     if path in changes:
-        changes[path] += "\n## Unverified draft for review\n\n" + summary_content(
+        heading = "Unverified draft for review" if warnings else "Draft for review"
+        changes[path] += f"\n## {heading}\n\n" + summary_content(
             result, context["pages"], context["metadata"]
         )
     return pid
@@ -457,6 +461,10 @@ def relationship_present(text, target, relationship, source, notes, *, allow_unt
             ):
                 return True
     return False
+
+
+# Added to a flagged paper's summary; pipeline removes it when the paper returns.
+REMOVAL_FLAG = "**Collection status: removed from the active collection.**\n\n"
 
 
 def checkpoint(root: Path, changes: dict[str, str | None], progress=None) -> str:
@@ -645,7 +653,11 @@ def apply_decisions(
             content = (
                 "Human-reviewed draft (approval "
                 + pid
-                + "). Automatic verification warnings remain in the review record.\n\n"
+                + (
+                    "). Automatic verification warnings remain in the review record.\n\n"
+                    if payload.get("validation_warnings")
+                    else ").\n\n"
+                )
                 + content
             )
             notes[target] = update_note(
@@ -815,8 +827,7 @@ def apply_decisions(
                 text = replace_section(
                     text,
                     "managed",
-                    "**Collection status: removed from the active collection.**\n\n"
-                    + section.strip(),
+                    REMOVAL_FLAG + section.strip(),
                 )
                 notes[target] = text
                 changes[target] = text

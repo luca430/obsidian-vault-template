@@ -35,7 +35,7 @@ MINIMAL_HOME = """# Research vault
 ## Pipeline status — generated
 
 <!-- dashboard:start -->
-Last successful synchronization: never
+**Status:** Not started
 <!-- dashboard:end -->
 
 ## Your project dashboard — user editable

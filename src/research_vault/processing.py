@@ -584,7 +584,11 @@ class Processor:
                     "source": f"chunk-{i + 1}",
                     "locator": "validated partial summary",
                     "text": item["summary"],
-                    **({"attachment": attachment_labels[i]} if attachment_labels and depth == 0 else {}),
+                    **(
+                        {"attachment": attachment_labels[i]}
+                        if attachment_labels and depth == 0
+                        else {}
+                    ),
                 }
                 for i, item in enumerate(level)
             ]

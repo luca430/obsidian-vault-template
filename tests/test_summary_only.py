@@ -5,7 +5,7 @@ from __future__ import annotations
 import pymupdf
 import pytest
 import yaml
-from conftest import link, write_pdf
+from conftest import approve_summaries, link, write_pdf
 
 from research_vault import sources as research_sources
 from research_vault.config import Config
@@ -131,8 +131,12 @@ def test_switching_depth_rewrites_only_managed_text_and_restores_the_graph(book_
     pipeline.sync()
     assert [p["item_key"] for r, p in agent.calls if r == "overview"] == ["PAPER001"]
     assert "literature" not in roles(agent)
+    # A new processing mode drafts the replacement summary; the note waits for approval.
+    assert "analysis" not in frontmatter(note.read_text())[0]
+    assert approve_summaries(root, pipeline) == 1
     text = note.read_text()
     assert frontmatter(text)[0]["analysis"] == "summary-only" and "USER ADDITION" in text
+    pipeline.sync(stage="links")
     assert PAPER not in pipeline.state()["concept_registry"]["documents"]
 
     z.items["BOOK0001"]["metadata"]["data"]["tags"] = []
@@ -142,11 +146,13 @@ def test_switching_depth_rewrites_only_managed_text_and_restores_the_graph(book_
     pipeline.sync()
     assert sorted(p["item_key"] for r, p in agent.calls if r == "literature" and "item_key" in p)
     assert "overview" not in roles(agent)
+    assert approve_summaries(root, pipeline) == 2
     for name in (PAPER, BOOK):
         text = (root / name).read_text()
         assert "analysis" not in frontmatter(text)[0]
         assert "Summary-only overview." not in text
     assert "USER ADDITION" in note.read_text()
+    pipeline.sync(stage="links")
     assert mentions(agent, BOOK, "concepts")
     assert {PAPER, BOOK} <= set(pipeline.state()["concept_registry"]["documents"])
 

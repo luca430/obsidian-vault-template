@@ -12,7 +12,7 @@ import uuid
 from .storage import VaultError, atomic, inside, lock, now, read_json
 
 
-def launch(config, full=False, startup=False, retry=False):
+def launch(config, full=False, startup=False, retry=False, stage="all"):
     # Detect an existing writer before spawning. The child also takes the same OS lock;
     # simultaneous launch requests can never execute synchronization concurrently.
     with lock(config.root):
@@ -26,6 +26,7 @@ def launch(config, full=False, startup=False, retry=False):
         "full": full,
         "startup": startup,
         "retry": retry,
+        "stage": stage,
         "provider_override": config.provider_override,
     }
     record_path = inside(config.root, f".pipeline/runs/{run_id}.json")
@@ -46,6 +47,8 @@ def launch(config, full=False, startup=False, retry=False):
         command.append("--startup")
     if retry:
         command.append("--retry")
+    if stage != "all":
+        command.extend(["--stage", stage])
     if config.provider_override:
         command.extend(["--provider", config.provider_override])
     options = (

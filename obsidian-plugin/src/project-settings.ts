@@ -46,6 +46,8 @@ export class ProjectSettingsModal extends Modal {
   private literatureStatus = '';
   // OCR settings as edited; undefined when the report predates them, so a save leaves them alone.
   private ocr?: RecordValue;
+  // Whether every new summary waits for approval; undefined in older reports.
+  private reviewSummaries?: boolean;
 
   constructor(
     app: App, private report: RecordValue,
@@ -61,6 +63,7 @@ export class ProjectSettingsModal extends Modal {
     this.savedWorks = new Set(this.works);
     this.roots = Array.isArray(report.source_roots) ? report.source_roots.map(text).join('\n') : '';
     this.literature = Array.isArray(report.literature) ? report.literature.filter(isRecord) : [];
+    if (typeof report.review_summaries === 'boolean') this.reviewSummaries = report.review_summaries;
     if (isRecord(report.ocr)) this.ocr = { ...report.ocr, dpi: String(report.ocr.dpi ?? ''), timeout_seconds: String(report.ocr.timeout_seconds ?? '') };
     if (Array.isArray(report.summary_only)) {
       this.originalSummary = report.summary_only.map(text).filter(Boolean);
@@ -148,6 +151,12 @@ export class ProjectSettingsModal extends Modal {
     new Setting(el).setName('Include subcollections')
       .addToggle(input => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy)
         .onChange(value => { this.zotero.include_subcollections = value; }));
+    if (this.reviewSummaries !== undefined) {
+      el.createEl('h3', { text: 'Summaries' });
+      new Setting(el).setName('Review every summary')
+        .setDesc('Each new summary waits in Reviews → Summaries and enters its note, and from there concepts and links, only when you approve and apply it. When off, only summaries with quotes that could not be found on their cited pages wait. A summary already in a note is never replaced without your approval.')
+        .addToggle(input => input.setValue(this.reviewSummaries === true).setDisabled(this.busy).onChange(value => { this.reviewSummaries = value; }));
+    }
     if (this.originalSummary) this.buildProcessing(el);
     if (this.ocr) this.buildOcr(el, this.ocr);
     el.createEl('h3', { text: 'Personal works' });
@@ -182,8 +191,8 @@ export class ProjectSettingsModal extends Modal {
 
   private buildProcessing(el: HTMLElement): void {
     el.createEl('h3', { text: 'Literature processing' });
-    el.createEl('p', { text: 'Summary only is for books and long reviews: the item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. The save buttons at the bottom save these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes.' });
-    if (this.originalSkip) el.createEl('p', { text: 'Skip leaves an item out, as if it were not in the collection: it is not read and gets no note. An item that already has a note gets a removal review at the next sync; nothing is deleted unless you approve that.' });
+    el.createEl('p', { text: 'Summary only is for books and long reviews: the item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. The save buttons at the bottom save these choices. They apply at the next Summarize, which drafts a new summary only for the items you switched; each draft replaces the old summary only when you approve it.' });
+    if (this.originalSkip) el.createEl('p', { text: 'Skip leaves an item out, as if it were not in the collection: it is not read and gets no note. An item that already has a note gets a removal review at the next Summarize; nothing is deleted unless you approve that.' });
     const tag = text(this.report.summary_only_tag);
     if (tag) el.createEl('p', { text: `Items tagged ${tag} in Zotero are always summary-only${this.originalSkip ? ' unless skipped' : ''}. Remove the tag in Zotero to analyze one in full.` });
     if (this.literatureStatus) el.createEl('p', { text: this.literatureStatus });
@@ -207,7 +216,7 @@ export class ProjectSettingsModal extends Modal {
 
   private buildOcr(el: HTMLElement, ocr: RecordValue): void {
     el.createEl('h3', { text: 'OCR for scanned pages' });
-    el.createEl('p', { text: 'Reads pages without extractable text, such as scanned books, with Tesseract on this computer. Nothing is uploaded. Recognized text is marked unverified in the notes, and figures are not interpreted. At the next sync, only items with such pages are processed again.' });
+    el.createEl('p', { text: 'Reads pages without extractable text, such as scanned books, with Tesseract on this computer. Nothing is uploaded. Recognized text is marked unverified in the notes, and figures are not interpreted. Summaries already in notes are not redone automatically: use Re-summarize… on the items listed below to read them again with OCR.' });
     const check = isRecord(this.report.ocr_check) ? this.report.ocr_check : {};
     const languages = Array.isArray(check.languages) ? check.languages.map(text) : [];
     el.createEl('p', { text: typeof check.error === 'string'
@@ -325,6 +334,7 @@ export class ProjectSettingsModal extends Modal {
         ...(summaryOnly ? { summary_only: summaryOnly } : {}),
         ...(skip ? { skip } : {}),
         ...(ocr ? { ocr } : {}),
+        ...(this.reviewSummaries !== undefined ? { review_summaries: this.reviewSummaries } : {}),
       };
       let result = await this.save(request);
       // Python writes nothing until analyzed papers switching to summary-only are confirmed.
@@ -369,10 +379,10 @@ export class SummaryOnlyConfirmModal extends Modal {
   onOpen(): void {
     const el = this.contentEl;
     el.createEl('h2', { text: `Switch ${plural(this.papers.length, 'analyzed paper', 'analyzed papers')} to summary-only?` });
-    el.createEl('p', { text: 'These papers were already analyzed in full. At the next sync, each one:' });
+    el.createEl('p', { text: 'These papers were already analyzed in full. At the next Summarize, each one gets a short overview of its opening pages as a draft for your review. Once you approve and apply it, the paper:' });
     const effects = el.createEl('ul');
     for (const effect of [
-      'gets a short overview of its opening pages in place of its detailed summary;',
+      'has the overview in place of its detailed summary, including any edits you made to it;',
       'leaves the concept graph: it gets no new link proposals, and its existing links are no longer re-checked;',
       'stops contributing concepts to the index used to match new literature. Concept notes already in the vault stay.',
     ]) effects.createEl('li', { text: effect });
@@ -412,7 +422,7 @@ export class SkipConfirmModal extends Modal {
   onOpen(): void {
     const el = this.contentEl;
     el.createEl('h2', { text: `Skip ${plural(this.papers.length, 'paper that has a note', 'papers that have notes')}?` });
-    el.createEl('p', { text: 'At the next sync each one is treated as removed from the collection: its note is no longer updated, and a removal review asks you whether to keep, flag or delete it. Nothing is deleted unless you approve that. If you stop skipping a paper before deciding, its removal no longer applies.' });
+    el.createEl('p', { text: 'At the next Summarize each one is treated as removed from the collection: its note is no longer updated, and a removal review asks you whether to keep, flag or delete it. Nothing is deleted unless you approve that. If you stop skipping a paper before deciding, its removal no longer applies.' });
     const list = el.createEl('ul');
     for (const paper of this.papers) list.createEl('li', { text: `${text(paper.title)} (${text(paper.key)})` });
     new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
