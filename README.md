@@ -340,8 +340,10 @@ one note. Long documents are split into chunks along their sections and then
 consolidated, so the summary covers the whole document and cites attachment and page
 for its claims.
 
-With **Review every summary** on, each new summary waits in the reviews pane
-(**Summaries** tab) and reaches its note only when you approve and apply it. With it
+With **Review every summary** on (the default, also when `config.yaml` does not
+mention it), each new summary waits in the reviews pane (**Summaries** tab). Until you
+approve and apply it there is no note, so nothing appears in the graph or in Find
+Concepts and Links. With it
 off, a summary is written directly unless one of its quotes could not be found on the
 cited page; such summaries always wait, marked **UNVERIFIED DRAFT**.
 
@@ -707,7 +709,7 @@ Non-PDF files are reported and ignored.
 ### Summaries and literature choices
 
 ```yaml
-review_summaries: true    # every new summary waits for approval
+review_summaries: true    # default: every new summary waits for approval (false: only unverified ones)
 literature:
   summary_only: [ABCDEFGH, IJKLMNPQ]
   skip: [RSTUVWXY]

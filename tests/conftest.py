@@ -137,7 +137,14 @@ def vault(tmp_path):
     source = tmp_path / "sources"
     source.mkdir()
     (root / "config.yaml").write_text(
-        yaml.safe_dump({"zotero": {"collection_key": "COLLECT1"}, "source_roots": [str(source)]})
+        yaml.safe_dump(
+            {
+                "zotero": {"collection_key": "COLLECT1"},
+                "source_roots": [str(source)],
+                # Most tests exercise direct writes; review-by-default has its own tests.
+                "review_summaries": False,
+            }
+        )
     )
     z, agent = FakeZotero(), FakeAgent()
     config = Config.load(root)

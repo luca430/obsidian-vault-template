@@ -15,7 +15,7 @@ attachments:
 # Every new summary waits in Reviews/Revisions for your approval before it is written
 # into its note, even when all its quotes were found on the cited pages. With false,
 # only summaries with unverifiable quotes wait. An existing summary is never
-# overwritten without approval either way.
+# overwritten without approval either way. Default true, also when this line is absent.
 review_summaries: true
 
 # Parent items that get only a quick overview and stay out of concepts and linking

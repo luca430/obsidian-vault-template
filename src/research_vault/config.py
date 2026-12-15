@@ -197,7 +197,7 @@ class Config:
                 raise VaultError(f"literature.{field} must be a list of Zotero parent item keys")
         if set(data.get("literature", {})) - {"summary_only", "skip"}:
             raise VaultError("literature accepts only summary_only and skip")
-        if not isinstance(data.get("review_summaries", False), bool):
+        if not isinstance(data.get("review_summaries", True), bool):
             raise VaultError("review_summaries must be true or false")
         if not isinstance(data.get("source_roots", []), list) or any(
             not isinstance(p, str) for p in data.get("source_roots", [])
@@ -481,8 +481,11 @@ class Config:
 
     @property
     def review_summaries(self) -> bool:
-        """Whether every new summary waits for approval, even when all its quotes verify."""
-        return self.data.get("review_summaries", False)
+        """Whether every new summary waits for approval, even when all its quotes verify.
+
+        On unless switched off: no note enters the vault (or the graph) unapproved.
+        """
+        return self.data.get("review_summaries", True)
 
     def skipped(self, key: str) -> bool:
         """Whether a Zotero parent of the collection is left out, as if outside the collection.

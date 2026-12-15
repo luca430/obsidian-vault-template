@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import yaml
-from conftest import decide, link
+from conftest import approve_summaries, decide, link, write_pdf
 from test_pipeline import add_paper, proposals
 
 from research_vault.config import Config
@@ -185,3 +185,52 @@ def test_home_dashboard_follows_the_three_operations(vault):
     assert "then run Tidy Vault again." in text
     assert text.split("### Tidy Vault\n\nLast run: ")[1].split("\n")[0].endswith("(failed)")
     assert "### Summarize\n\nLast run: " in text and "Last run: never" not in text
+
+
+def test_without_a_setting_nothing_reaches_the_vault_before_approval(vault):
+    """A config without review_summaries reviews every summary: no note, and so no graph
+    node, exists for a paper, a summary-only item, an unreadable PDF or a manuscript
+    until its summary is approved and applied."""
+    root, sources, z, agent, _ = vault
+    data = yaml.safe_load((root / "config.yaml").read_text())
+    data.pop("review_summaries")
+    (root / "config.yaml").write_text(yaml.safe_dump(data))
+    add_paper(vault)
+    z.paper(
+        "BOOK0001",
+        [("PDF00010", write_pdf(sources / "book.pdf"), "main")],
+        tags=[{"tag": "research-vault:summary-only"}],
+    )
+    broken = sources / "broken.pdf"
+    broken.write_bytes(b"Not PDF text")
+    z.paper("BROKEN01", [("PDF00020", broken, "main")])
+    draft = sources / "draft.tex"
+    draft.write_text("\\section{Results}\nScientific manuscript claims.")
+    work = {
+        "id": "draft1",
+        "title": "Draft",
+        "document_type": "manuscript",
+        "status": "draft",
+        "source_type": "latex",
+        "source_path": str(draft),
+    }
+    (root / "works.yaml").write_text(yaml.safe_dump({"works": [work]}))
+    pipeline = Pipeline(Config.load(root), z, agent)
+    assert pipeline.config.review_summaries
+
+    pipeline.sync(stage="summaries")
+    notes = [
+        p for folder in ("Literature", "My Work", "Concepts") for p in (root / folder).glob("*.md")
+    ]
+    assert notes == []
+    assert len(proposals(pipeline, "claim")) == 3  # The unreadable PDF has nothing to review.
+    start = len(agent.calls)
+    pipeline.sync(stage="links")
+    assert roles(agent, start) == []
+
+    assert approve_summaries(root, pipeline) == 3
+    assert sorted(p.name for p in (root / "Literature").glob("*.md")) == [
+        "Synthetic item — BOOK0001.md",
+        PAPER.removeprefix("Literature/"),
+    ]
+    assert (root / "My Work/draft1.md").exists()
