@@ -520,6 +520,7 @@ function describe(row: HTMLElement, kind: string, summary: RecordValue): void {
     if (summary.editable !== true) row.createEl('p', { text: 'This is your own note: edit it yourself, then mark the revision done.', cls: 'setting-item-description' });
   } else if (kind === 'claim') {
     line('Draft title', summary.title);
+    if (summary.edited === true) row.createEl('p', { text: 'You edited this draft in its review file: the note gets your edited text.', cls: 'setting-item-description' });
     claimWarnings(row, summary);
   } else if (kind === 'consolidation') {
     if (isRecord(summary.canonical)) {

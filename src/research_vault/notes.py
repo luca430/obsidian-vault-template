@@ -45,9 +45,31 @@ def read_notes(root: Path) -> dict[str, str]:
     return notes
 
 
-def new_note(identity: str, kind: str, title: str, content: str, **meta) -> str:
+def reviewer_text(content: str) -> None:
+    """Checks summary text the user edited in a review file before approving it.
+
+    Links the user typed are theirs to keep, unlike links in agent output. Comment
+    markers and a leading frontmatter fence would break the note's managed section.
+    """
+    if not content.strip() or "<!--" in content or content.startswith("---"):
+        raise VaultError(
+            "The edited summary is empty or contains '<!--' or a leading '---'; "
+            "remove them from the draft in the review file"
+        )
+
+
+def checked_content(content: str, edited: bool) -> None:
+    if edited:
+        reviewer_text(content)
+    else:
+        no_edges(content)
+
+
+def new_note(
+    identity: str, kind: str, title: str, content: str, *, edited: bool = False, **meta
+) -> str:
     no_edges(title)
-    no_edges(content)
+    checked_content(content, edited)
     return markdown(
         {"id": identity, "generated": True, "kind": kind, **meta},
         f"<!-- managed:start -->\n# {title}\n\n{(math_markdown(content) if kind == 'concept' else content).rstrip()}\n<!-- managed:end -->\n\n"
@@ -56,13 +78,23 @@ def new_note(identity: str, kind: str, title: str, content: str, **meta) -> str:
     )
 
 
-def update_note(old: str | None, identity: str, kind: str, title: str, content: str, **meta) -> str:
+def update_note(
+    old: str | None,
+    identity: str,
+    kind: str,
+    title: str,
+    content: str,
+    *,
+    edited: bool = False,
+    **meta,
+) -> str:
+    """Write a generated note's managed section; edited marks text the user wrote."""
     if old is None:
-        return new_note(identity, kind, title, content, **meta)
+        return new_note(identity, kind, title, content, edited=edited, **meta)
     head, _ = frontmatter(old)
     if head.get("id") != identity or head.get("generated") is not True or head.get("kind") != kind:
         raise VaultError("Refusing to overwrite a note with mismatched ownership or identity")
-    no_edges(content)
+    checked_content(content, edited)
     no_edges(title)
     return replace_section(
         old, "managed", f"# {title}\n\n{math_markdown(content) if kind == 'concept' else content}"

@@ -347,6 +347,14 @@ Concepts and Links. With it
 off, a summary is written directly unless one of its quotes could not be found on the
 cited page; such summaries always wait, marked **UNVERIFIED DRAFT**.
 
+**Editing a draft before approving it.** Open the review file (in `Reviews/Revisions`)
+and edit the text under **Draft for review**: reword it, fix quotes, add links you want,
+or remove the remarks about unverified text once you have checked the sources yourself.
+When you approve and apply, the note gets the draft exactly as you left it, preceded by
+one line naming the approval; nothing re-adds the remarks you removed. The reviews pane
+says when a draft carries your edits. Keep the **Draft for review** heading, and do not
+write `<!--` in the draft: it would break the note's generated section.
+
 **A summary in a note is yours.** Once written, you can edit any part of it. The tool
 never rewrites it on its own: not when the agent's model or instructions change, and
 not when the PDF changes in Zotero. A changed source is only listed in the sidebar
@@ -1057,7 +1065,9 @@ Each review note has a stable ID, the proposal (source, target, relationship,
 justification, evidence, proposed concept), and `status: pending`. Python records a
 digest of the proposal and snapshots of the notes it depends on; apply refuses a
 review whose proposal fields were edited or whose notes changed since. Only `status`,
-`decision` (removals) and `revision` may be edited by hand.
+`decision` (removals) and `revision` may be edited by hand in the frontmatter. Below it,
+the text under a summary draft's **Draft for review** heading is yours to edit: apply
+writes that text, as you left it, to the note.
 
 - **Revising a proposal by hand:** leave `status: pending` and replace
   `revision: null` with a complete replacement (for a link: `source`, `target`,

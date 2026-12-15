@@ -234,3 +234,51 @@ def test_without_a_setting_nothing_reaches_the_vault_before_approval(vault):
         PAPER.removeprefix("Literature/"),
     ]
     assert (root / "My Work/draft1.md").exists()
+
+
+def test_edits_to_a_summary_draft_reach_the_note(vault):
+    """The note gets the draft as the user edited it in the review file, including links
+    they typed and verification remarks they removed; nothing re-adds those remarks."""
+    root = vault[0]
+    add_paper(vault)
+    pipeline = reviewing(vault)
+    pipeline.sync(stage="summaries")
+    [claim] = proposals(pipeline, "claim")
+    path = root / pipeline.state()["proposals"][claim]["path"]
+    review = path.read_text()
+    assert "Edit the draft below directly" in review
+    limitation = next(line for line in review.splitlines() if "Processing limitation" in line)
+    uncertainty = next(line for line in review.splitlines() if "are unverified" in line)
+    edited = review.replace(limitation, "Checked against the PDF by me. See [[My reading]].")
+    edited = edited.replace(uncertainty, "- Equations checked by hand.")
+    path.write_text(edited)
+    report = pipeline.review_status()
+    assert next(i for i in report["items"] if i["id"] == claim)["summary"]["edited"] is True
+    decide(root, pipeline.state(), claim)
+    pipeline.apply()
+    text = (root / PAPER).read_text()
+    assert "Checked against the PDF by me. See [[My reading]]." in text
+    assert "Processing limitation" not in text and "unverified" not in text.casefold()
+    assert f"Human-reviewed draft (approval {claim}), edited by the reviewer." in text
+    assert "You may edit the draft below this line" not in text
+    # The edited note is the user's: a later sync leaves it alone.
+    pipeline.sync(stage="summaries")
+    assert (root / PAPER).read_text() == text
+
+
+def test_an_edited_draft_may_not_break_the_managed_section(vault):
+    root = vault[0]
+    add_paper(vault)
+    pipeline = reviewing(vault)
+    pipeline.sync(stage="summaries")
+    [claim] = proposals(pipeline, "claim")
+    path = root / pipeline.state()["proposals"][claim]["path"]
+    path.write_text(path.read_text() + "\n<!-- managed:end -->\n")
+    decide(root, pipeline.state(), claim)
+    try:
+        pipeline.apply()
+    except VaultError as exc:
+        assert "'<!--'" in str(exc)
+    else:
+        raise AssertionError("an edit with a comment marker must not apply")
+    assert not (root / PAPER).exists()

@@ -37,6 +37,14 @@ def readiness(root, state, notes, reviews, config):
             "summary": review_summary(record, notes, pid),
         }
         items[pid] = item
+        if record["kind"] == "claim":
+            from .reviews import edited_claim
+
+            try:
+                item["summary"]["edited"] = edited_claim(root, record, {}) is not None
+            except VaultError as exc:
+                # Apply blocks this review with the same message once it is approved.
+                item.update(reason=str(exc))
         if differences:
             item.update(
                 state="needs-revalidation",

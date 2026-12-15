@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import uuid
 import zipfile
@@ -150,7 +151,12 @@ def proposal(kind: str, payload: dict, registry: dict, notes: dict[str, str], ch
             if payload.get("validation_warnings")
             else ""
         )
-        + "Revisions are advisory; edit the source manually after reviewing.\n",
+        + (
+            "\nEdit the draft below directly: the note gets your edited text. Once you have "
+            "checked the sources, you may also remove the remarks about unverified text.\n"
+            if kind == "claim"
+            else "Revisions are advisory; edit the source manually after reviewing.\n"
+        ),
     )
     return pid
 
@@ -326,10 +332,44 @@ def claim_proposal(result, warnings, context, registry, notes, changes, revised_
     path = registry[pid]["path"]
     if path in changes:
         heading = "Unverified draft for review" if warnings else "Draft for review"
-        changes[path] += f"\n## {heading}\n\n" + summary_content(
-            result, context["pages"], context["metadata"]
+        changes[path] += (
+            f"\n## {heading}\n\n{DRAFT_EDIT_HINT}\n\n"
+            + summary_content(result, context["pages"], context["metadata"])
         )
     return pid
+
+
+# Under the draft heading; not part of the draft itself.
+DRAFT_EDIT_HINT = (
+    "*You may edit the draft below this line. When you approve and apply, the note gets "
+    "the draft exactly as it stands here, your edits included.*"
+)
+DRAFT_HEADING = re.compile(r"^## (?:Unverified draft|Draft) for review[ \t]*$", re.M)
+
+
+def edited_claim(root, record: dict, changes: dict) -> str | None:
+    """The summary draft as the user edited it in the review file, or None if unedited.
+
+    The review file is the user's to edit below the draft heading: their wording,
+    including links they typed and verification notes they removed, is what they
+    approved. Frontmatter edits stay checked separately by read_reviews.
+    """
+    path = record["path"]
+    text = changes.get(path)
+    if text is None:
+        text = inside(root, path).read_text(encoding="utf-8")
+    _, body = frontmatter(text.replace("\r\n", "\n"))
+    headings = list(DRAFT_HEADING.finditer(body))
+    if len(headings) != 1:
+        raise VaultError(
+            f"Review {path}: keep exactly one '## Draft for review' heading above the "
+            "summary draft, so the edited draft can be found"
+        )
+    draft = body[headings[0].end() :].strip()
+    draft = draft.removeprefix(DRAFT_EDIT_HINT).strip()
+    context = record["claim_context"]
+    original = summary_content(record["payload"]["draft"], context["pages"], context["metadata"])
+    return None if draft == original.strip() else draft
 
 
 def revise_proposals(root, registry, reviews, notes, changes):
@@ -642,24 +682,32 @@ def apply_decisions(
                 )
             if target in notes and target not in record["expected"]:
                 raise VaultError("Stale claim approval: destination appeared after proposal")
-            content = summary_content(payload["draft"], context["pages"], context["metadata"])
-            content = (
-                "Human-reviewed draft (approval "
-                + pid
-                + (
-                    "). Automatic verification warnings remain in the review record.\n\n"
-                    if payload.get("validation_warnings")
-                    else ").\n\n"
+            edited = edited_claim(root, record, changes)
+            if edited is not None:
+                # The user's own wording, verification notes included, replaces the draft.
+                content = f"Human-reviewed draft (approval {pid}), edited by the reviewer.\n\n"
+                content += edited
+            else:
+                content = summary_content(payload["draft"], context["pages"], context["metadata"])
+                content = (
+                    "Human-reviewed draft (approval "
+                    + pid
+                    + (
+                        "). Automatic verification warnings remain in the review record.\n\n"
+                        if payload.get("validation_warnings")
+                        else ").\n\n"
+                    )
+                    + content
                 )
-                + content
-            )
             notes[target] = update_note(
                 notes.get(target),
                 context["identity"],
                 context["kind"],
                 payload["draft"]["title"],
                 content,
+                edited=edited is not None,
             )
+            record["edited_by_reviewer"] = edited is not None
             if context["kind"] == "literature":
                 notes[target] = bibliography(
                     notes[target],
