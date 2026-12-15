@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import zipfile
 
 import pytest
@@ -93,3 +94,25 @@ def test_reset_refuses_a_dirty_tracked_tree_and_reports_through_the_cli(vault, c
     assert (root / LITERATURE).exists()
     assert main(["--vault", str(root), "reset"]) == 0
     assert '"plan_token"' in capsys.readouterr().out
+
+
+def test_an_edit_after_the_preview_refuses_the_reset_and_backup_reports_progress(vault):
+    root, pipeline = synced(vault)
+    note = root / LITERATURE
+    preview = reset.plan(pipeline)
+    # Same size, new content: the modification time still reveals the edit.
+    text = note.read_text(encoding="utf-8")
+    note.write_text(text.replace("Write here.", "Write HERE."), encoding="utf-8")
+    info = note.stat()
+    os.utime(note, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000))
+    with pytest.raises(VaultError, match="preview the reset again"):
+        reset.execute(pipeline, preview["plan_token"])
+    assert note.exists()
+    events = []
+    pipeline.on_progress = events.append
+    preview = reset.plan(pipeline)
+    result = reset.execute(pipeline, preview["plan_token"])
+    stages = [event["stage"] for event in events]
+    assert {"Backing up", "Verifying the backup", "Deleting"} <= set(stages)
+    last = [e for e in events if e["stage"] == "Verifying the backup"][-1]
+    assert last["reason"] == f"{result['deleted']} of {result['deleted']} files"

@@ -35,8 +35,12 @@ A source's own propositions, worked examples, derivation steps, parameter choice
 and special cases belong in its summary, not in separate concepts. When the fragment
 applies or specializes a general notion, link the focus note to that general concept
 with application or special-case. Propose a narrower concept only for a named,
-substantive result that other work could cite on its own. Most fragments need zero
-to three new concepts. concept_candidates whose source is the focus note were
+substantive result that other work could cite on its own. Before proposing a new
+concept, ask whether a researcher in the field would look its title up in a textbook
+index or a review's glossary; if it exists only inside this source, or only as a step
+towards its result, link to the general concept or propose none. Standard
+mathematical tools used in passing do not need concept notes. Titles name the notion
+alone, never its source or status. Most fragments need zero to two new concepts. concept_candidates whose source is the focus note were
 extracted from that note; use only those that this fragment discusses and that meet
 this standard.
 

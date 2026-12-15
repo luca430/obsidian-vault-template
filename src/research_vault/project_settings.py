@@ -275,6 +275,7 @@ def inspect_project(config, library=None, *, list_collections=True, list_literat
         "works": works,
         "summary_only": config.data.get("literature", {}).get("summary_only", []),
         "summary_only_tag": SUMMARY_ONLY_TAG,
+        "skip": config.data.get("literature", {}).get("skip", []),
         "literature": literature,
         "literature_source": literature_source,
         "literature_error": literature_error,
@@ -288,7 +289,8 @@ def save_project(config, request):
     required = {"plan_token", "source_roots", "works"}
     if (
         not isinstance(request, dict)
-        or set(request) - {"zotero", "summary_only", "confirm_summary_only", "ocr"} != required
+        or set(request) - {"zotero", "summary_only", "confirm_summary_only", "skip", "ocr"}
+        != required
     ):
         raise VaultError("Invalid project settings request")
     if request["plan_token"] != _token(config.root):
@@ -309,14 +311,17 @@ def save_project(config, request):
         data["zotero"] = {**config.zotero, **z}
     data["source_roots"] = request["source_roots"]
     fields = ["source_roots"]
-    if "summary_only" in request:
-        keys = request["summary_only"]
+    for field in ("summary_only", "skip"):
+        if field not in request:
+            continue
+        keys = request[field]
         if not isinstance(keys, list) or any(not isinstance(key, str) for key in keys):
-            raise VaultError("literature.summary_only must be a list of Zotero parent item keys")
+            raise VaultError(f"literature.{field} must be a list of Zotero parent item keys")
         keys = list(dict.fromkeys(keys))
-        if keys or "literature" in data:
-            data["literature"] = {**data.get("literature", {}), "summary_only": keys}
-            fields.append("literature")
+        if keys or field in data.get("literature", {}):
+            data["literature"] = {**data.get("literature", {}), field: keys}
+            if "literature" not in fields:
+                fields.append("literature")
     ocr_changed = False
     if "ocr" in request:
         ocr = request["ocr"]
@@ -374,10 +379,13 @@ def save_project(config, request):
     # Papers already analyzed in full lose their detailed summary and leave the concept
     # graph; the user must confirm exactly those papers before anything is written.
     previous = set(config.data.get("literature", {}).get("summary_only", []))
+    # A skipped paper is not processed at all, so its summary-only choice changes nothing.
     switched = [
         key
         for key in data.get("literature", {}).get("summary_only", [])
-        if key not in previous and _processed_as(state["papers"].get(key)) == "full"
+        if key not in previous
+        and key not in data.get("literature", {}).get("skip", [])
+        and _processed_as(state["papers"].get(key)) == "full"
     ]
     confirmed = request.get("confirm_summary_only", [])
     if not isinstance(confirmed, list):

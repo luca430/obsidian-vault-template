@@ -64,7 +64,7 @@ class ConfirmModal extends Modal {
     this.contentEl.createEl('h2', { text: this.title });
     this.contentEl.createEl('p', { text: this.message });
     this.details?.(this.contentEl);
-    new Setting(this.contentEl)
+    new Setting(this.contentEl.createDiv({ cls: 'research-vault-modal-footer' }))
       .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
       .addButton(button => button.setButtonText(this.confirmLabel).setWarning().onClick(() => {
         this.close(); this.proceed();
@@ -73,21 +73,70 @@ class ConfirmModal extends Modal {
   onClose(): void { this.contentEl.empty(); }
 }
 
+/** Lists what a reset removes as soon as it opens; deletes only that plan, on confirmation. */
 class StartOverModal extends Modal {
-  constructor(app: App, private proceed: (keepCache: boolean) => void) { super(app); }
-  onOpen(): void {
-    let keepCache = false;
-    const el = this.contentEl;
+  private keepCache = false;
+  // One plan per cache choice; null when Python could not prepare it.
+  private plans = new Map<boolean, RecordValue | null>();
+  private closed = false;
+  constructor(app: App, private plan: (keepCache: boolean) => Promise<RecordValue | undefined>,
+    private proceed: (plan: RecordValue, keepCache: boolean) => void) { super(app); }
+  onOpen(): void { void this.load(); }
+  onClose(): void { this.closed = true; this.contentEl.empty(); }
+
+  private async load(): Promise<void> {
+    const keepCache = this.keepCache;
+    this.render();
+    if (this.plans.has(keepCache)) return;
+    let plan: RecordValue | undefined;
+    try { plan = await this.plan(keepCache); } catch { plan = undefined; }
+    this.plans.set(keepCache, plan ?? null);
+    if (!this.closed) this.render();
+  }
+
+  private render(): void { keepScroll(this.contentEl, () => this.build()); }
+
+  private build(): void {
+    const el = this.contentEl; el.empty();
+    const keepCache = this.keepCache, plan = this.plans.get(keepCache);
     el.createEl('h2', { text: 'Start over' });
-    el.createEl('p', { text: 'Removes everything synchronization produced: generated notes, reviews, review history and pipeline state. Nothing is deleted yet: the next step shows exactly what would go.' });
+    el.createEl('p', { text: 'Removes everything synchronization produced: generated notes, reviews, review history and pipeline state, after a verified backup. The next Sync rebuilds everything from your sources.' });
     new Setting(el).setName('Keep cached agent outputs')
       .setDesc('Unchanged work is reused instead of paid for again. Leave off after a fix that should change every result.')
-      .addToggle(toggle => toggle.setValue(false).onChange(value => { keepCache = value; }));
-    new Setting(el)
+      .addToggle(toggle => toggle.setValue(keepCache).setDisabled(plan === undefined).onChange(value => {
+        this.keepCache = value; void this.load();
+      }));
+    if (plan === undefined) el.createEl('p', { text: 'Checking what would be removed… On a large vault this can take a minute.' });
+    else if (plan === null) el.createEl('p', { text: 'Could not list what would be removed. See the Research Vault panel for details.' });
+    else StartOverModal.details(el, plan, keepCache);
+    new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
       .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
-      .addButton(button => button.setButtonText('Preview').setCta().onClick(() => { this.close(); this.proceed(keepCache); }));
+      .addButton(button => button.setButtonText('Confirm').setWarning().setDisabled(!plan).onClick(() => {
+        if (!plan) return;
+        this.close(); this.proceed(plan, keepCache);
+      }));
   }
-  onClose(): void { this.contentEl.empty(); }
+
+  private static details(el: HTMLElement, plan: RecordValue, keepCache: boolean): void {
+    const list = (value: unknown) => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+    const notes = list(plan.generated_notes), additions = list(plan.notes_with_your_additions), linked = list(plan.personal_notes_with_links);
+    el.createEl('p', { text: `${String(plan.files)} files will be deleted: ${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? '' : ', cache'}). The next Sync ${keepCache ? 'reuses cached agent outputs where the input is unchanged' : 'runs every agent again'}.` });
+    el.createEl('p', { text: 'Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero.' });
+    el.createEl('p', { text: 'Every file is copied into a backup and checked before anything is deleted. With many files, or a vault on a Windows drive used from WSL, this can take several minutes; the Research Vault panel shows its progress.' });
+    if (additions.length) {
+      el.createEl('h3', { text: 'Generated notes you edited' });
+      el.createEl('p', { text: 'Your additions in these notes are deleted with them; they stay in the backup.' });
+      el.createEl('pre', { text: redact(additions.join('\n')), cls: 'research-vault-diagnostic' });
+    }
+    if (linked.length) {
+      el.createEl('h3', { text: 'Your notes with approved links' });
+      el.createEl('p', { text: 'Links that Python added to these notes are left in place and may point to notes that no longer exist.' });
+      el.createEl('pre', { text: redact(linked.join('\n')), cls: 'research-vault-diagnostic' });
+    }
+    const details = el.createEl('details');
+    details.createEl('summary', { text: 'Generated notes to delete' });
+    details.createEl('pre', { text: redact(notes.join('\n')), cls: 'research-vault-diagnostic' });
+  }
 }
 
 class ConceptComparisonModal extends Modal {
@@ -96,18 +145,24 @@ class ConceptComparisonModal extends Modal {
     const selected = new Set<string>();
     this.contentEl.createEl('h2', { text: 'Compare existing or proposed concepts' });
     this.contentEl.createEl('p', { text: 'Choose at least two concepts. This also supports differently named concepts that the name-based candidate search did not find.' });
+    const list = this.contentEl.createDiv();
+    // The actions stay in view below a long list.
+    const footer = this.contentEl.createDiv({ cls: 'research-vault-modal-footer' });
+    const count = footer.createEl('p', { text: 'No concepts selected.' });
+    const counted = () => count.setText(selected.size ? `${selected.size} ${selected.size === 1 ? 'concept' : 'concepts'} selected.` : 'No concepts selected.');
     for (const member of this.catalog) {
-      const row = this.contentEl.createDiv();
+      const row = list.createDiv();
       row.createEl('p', { text: String(member.path) });
       new Setting(row).addToggle(toggle => toggle.setValue(false).onChange(value => {
         if (value) selected.add(String(member.path)); else selected.delete(String(member.path));
+        counted();
       }));
     }
     const enough = () => {
       if (selected.size >= 2) return true;
       new Notice('Select at least two concepts.'); return false;
     };
-    new Setting(this.contentEl)
+    new Setting(footer)
       .addButton(button => button.setButtonText('Merge').setCta().onClick(() => {
         if (!enough()) return;
         new ConfirmModal(this.app, 'Merge these concepts',
@@ -416,39 +471,19 @@ export default class ResearchVaultPlugin extends Plugin {
 
   openStartOver(): void {
     if (this.runner.busy) { new Notice('A Research Vault command is already running.'); return; }
-    new StartOverModal(this.app, keepCache => { void this.previewStartOver(keepCache); }).open();
+    new StartOverModal(this.app, keepCache => this.planStartOver(keepCache), (plan, keepCache) => {
+      new Notice('Starting over: backing up, then deleting. This can take several minutes.');
+      void this.execute('reset', false, { planToken: String(plan.plan_token), ...(keepCache ? { keepCache } : {}) }).then(result => {
+        if (result && typeof result.backup === 'string') new Notice(`Research Vault reset. Backup: ${redact(result.backup)}`);
+      });
+    }).open();
   }
 
-  /** Show exactly what a reset removes; delete only that, on confirmation. */
-  async previewStartOver(keepCache: boolean): Promise<void> {
+  /** Exactly what a reset would remove; nothing is deleted. */
+  async planStartOver(keepCache: boolean): Promise<RecordValue | undefined> {
     const plan = await this.execute('resetPlan', true, keepCache ? { keepCache } : undefined);
-    if (!plan || this.runner.snapshot.status !== 'completed' || this.runner.disposed || typeof plan.plan_token !== 'string') return;
-    const list = (value: unknown) => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
-    const notes = list(plan.generated_notes), additions = list(plan.notes_with_your_additions), linked = list(plan.personal_notes_with_links);
-    new ConfirmModal(this.app, 'Start over',
-      `${String(plan.files)} files will be deleted after a verified backup. The next Sync rebuilds everything from your sources${keepCache ? ', reusing cached agent outputs where the input is unchanged' : ' and runs every agent again'}.`,
-      () => {
-        void this.execute('reset', false, { planToken: String(plan.plan_token), ...(keepCache ? { keepCache } : {}) }).then(result => {
-          if (result && typeof result.backup === 'string') new Notice(`Research Vault reset. Backup: ${redact(result.backup)}`);
-        });
-      },
-      el => {
-        el.createEl('p', { text: `${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? '' : ', cache'}).` });
-        el.createEl('p', { text: 'Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero.' });
-        if (additions.length) {
-          el.createEl('h3', { text: 'Generated notes you edited' });
-          el.createEl('p', { text: 'Your additions in these notes are deleted with them; they stay in the backup.' });
-          el.createEl('pre', { text: redact(additions.join('\n')), cls: 'research-vault-diagnostic' });
-        }
-        if (linked.length) {
-          el.createEl('h3', { text: 'Your notes with approved links' });
-          el.createEl('p', { text: 'Links that Python added to these notes are left in place and may point to notes that no longer exist.' });
-          el.createEl('pre', { text: redact(linked.join('\n')), cls: 'research-vault-diagnostic' });
-        }
-        const details = el.createEl('details');
-        details.createEl('summary', { text: 'Generated notes to delete' });
-        details.createEl('pre', { text: redact(notes.join('\n')), cls: 'research-vault-diagnostic' });
-      }, 'Delete and start over').open();
+    if (!plan || this.runner.snapshot.status !== 'completed' || this.runner.disposed || typeof plan.plan_token !== 'string') return undefined;
+    return plan;
   }
 
   async refreshReview(id: string): Promise<void> {

@@ -14,7 +14,7 @@ import re
 from .notes import new_note, read_notes
 from .operations import INDEX
 from .reviews import checkpoint
-from .storage import VaultError, digest, file_hash, frontmatter, inside, now, read_json
+from .storage import VaultError, digest, frontmatter, inside, now, read_json
 
 # Pipeline entries that survive a reset: history, backups, the lock and pending requests.
 KEEP = {"logs", "backups", "run.lock", "cancel", ".gitkeep"}
@@ -69,6 +69,16 @@ def files_under(root, folder: str) -> list[str]:
     )
 
 
+def stamp(root, name: str) -> list[int]:
+    """Size and modification time: enough to notice an edit, without reading the file.
+
+    Reading thousands of files is slow on some filesystems (a Windows drive under WSL).
+    The backup still records and verifies the SHA-256 of every file it removes.
+    """
+    info = inside(root, name).stat()
+    return [info.st_size, info.st_mtime_ns]
+
+
 def plan(pipeline, keep_cache: bool = False) -> dict:
     """What a reset would remove; changes nothing."""
     return survey(pipeline, keep_cache)[0]
@@ -76,6 +86,7 @@ def plan(pipeline, keep_cache: bool = False) -> dict:
 
 def survey(pipeline, keep_cache: bool) -> tuple[dict, list[str]]:
     root = pipeline.root
+    pipeline.progress("Listing what a reset removes")
     if inside(root, ".pipeline/transaction.json").exists():
         raise VaultError("An interrupted transaction exists; run Sync once to recover it first")
     notes = read_notes(root)
@@ -114,7 +125,7 @@ def survey(pipeline, keep_cache: bool) -> tuple[dict, list[str]]:
             n for n, t in notes.items() if not generated(t) and linked(t)
         ),
         "plan_token": digest(
-            {"keep_cache": keep_cache, "files": {f: file_hash(inside(root, f)) for f in files}}
+            {"keep_cache": keep_cache, "files": {f: stamp(root, f) for f in files}}
         ),
     }, files
 
@@ -124,7 +135,8 @@ def execute(pipeline, plan_token: str | None, keep_cache: bool = False) -> dict:
     if plan_token != current["plan_token"]:
         raise VaultError("The vault changed after the preview; preview the reset again")
     # Refuses on a dirty tracked tree; verifies every file in the ZIP before deleting.
-    backup = checkpoint(pipeline.root, {name: None for name in files})
+    backup = checkpoint(pipeline.root, {name: None for name in files}, pipeline.progress)
+    pipeline.progress("Deleting", reason=f"{len(files)} files")
     for name in files:
         inside(pipeline.root, name).unlink(missing_ok=True)
     inside(pipeline.root, INDEX).unlink(missing_ok=True)

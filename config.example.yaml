@@ -15,8 +15,11 @@ attachments:
 # Parent items that get only a quick overview and stay out of concepts and linking
 # (books, long reviews). Zotero parent keys, never filenames. Alternatively tag the
 # parent item research-vault:summary-only in Zotero.
+# Parent items to leave out entirely, as if outside the collection; this wins over
+# summary-only. An item that already has a note gets a removal review instead.
 literature:
   summary_only: [] # [ABCDEFGH, IJKLMNPQ]
+  skip: [] # [RSTUVWXY]
 
 # Optional local page-level fallback. No sources are uploaded to an OCR service.
 # Install Tesseract and the chosen language data in the same OS as Python (WSL:

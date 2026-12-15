@@ -191,13 +191,12 @@ class Config:
                 raise VaultError(
                     "Attachment overrides map attachment keys to main/supplementary/ignore"
                 )
-        summary_only = data.get("literature", {}).get("summary_only", [])
-        if not isinstance(summary_only, list) or any(
-            not KEY.fullmatch(str(key)) for key in summary_only
-        ):
-            raise VaultError("literature.summary_only must be a list of Zotero parent item keys")
-        if set(data.get("literature", {})) - {"summary_only"}:
-            raise VaultError("literature accepts only summary_only")
+        for field in ("summary_only", "skip"):
+            keys = data.get("literature", {}).get(field, [])
+            if not isinstance(keys, list) or any(not KEY.fullmatch(str(key)) for key in keys):
+                raise VaultError(f"literature.{field} must be a list of Zotero parent item keys")
+        if set(data.get("literature", {})) - {"summary_only", "skip"}:
+            raise VaultError("literature accepts only summary_only and skip")
         if not isinstance(data.get("source_roots", []), list) or any(
             not isinstance(p, str) for p in data.get("source_roots", [])
         ):
@@ -477,6 +476,13 @@ class Config:
         return key in self.data.get("literature", {}).get(
             "summary_only", []
         ) or tagged_summary_only(item.get("metadata"))
+
+    def skipped(self, key: str) -> bool:
+        """Whether a Zotero parent of the collection is left out, as if outside the collection.
+
+        Selected only by its parent key in literature.skip; this wins over summary-only.
+        """
+        return key in self.data.get("literature", {}).get("skip", [])
 
     def processing(self, key: str) -> int:
         return self.data.get("processing", {}).get(key, PROCESSING_DEFAULTS[key])

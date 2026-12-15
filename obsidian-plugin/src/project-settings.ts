@@ -12,8 +12,15 @@ const workFields = [
   ['source_path', 'Source file', 'Path to the main LaTeX or PDF file, absolute or relative to the vault.'],
   ['bibliography_path', 'Bibliography file', 'Optional path to a bibliography, under an authorized source folder.'],
 ] as const;
-// Long collections stay usable: selected items come first, the filter finds the rest.
+// Long collections stay usable: items not analyzed in full come first, the filter finds the rest.
 const shownLiterature = 50;
+type Choice = 'full' | 'summary' | 'skip';
+const keyList = (value: string): string[] => {
+  const keys = value.split(/[\s,]+/).map(key => key.trim()).filter(Boolean);
+  const invalid = keys.find(key => !zoteroKey.test(key));
+  if (invalid) throw new Error(`${invalid} is not a Zotero item key. Enter 8-character keys such as ABCD1234, one per line.`);
+  return keys;
+};
 
 export class ProjectSettingsModal extends Modal {
   private zotero: RecordValue;
@@ -30,6 +37,10 @@ export class ProjectSettingsModal extends Modal {
   private originalSummary?: string[];
   private selected = new Set<string>();
   private otherKeys = '';
+  // Skipped items; undefined when the report predates skipping, so a save leaves them alone.
+  private originalSkip?: string[];
+  private skipped = new Set<string>();
+  private otherSkip = '';
   private literature: RecordValue[];
   private filter = '';
   private literatureStatus = '';
@@ -56,6 +67,11 @@ export class ProjectSettingsModal extends Modal {
       const known = new Set(this.literature.map(row => text(row.key)));
       this.selected = new Set(this.originalSummary.filter(key => known.has(key)));
       this.otherKeys = this.originalSummary.filter(key => !known.has(key)).join('\n');
+      if (Array.isArray(report.skip)) {
+        this.originalSkip = report.skip.map(text).filter(Boolean);
+        this.skipped = new Set(this.originalSkip.filter(key => known.has(key)));
+        this.otherSkip = this.originalSkip.filter(key => !known.has(key)).join('\n');
+      }
     }
   }
 
@@ -78,10 +94,16 @@ export class ProjectSettingsModal extends Modal {
     if (!Array.isArray(report.literature)) return;
     this.literature = report.literature.filter(isRecord);
     const known = new Set(this.literature.map(row => text(row.key)));
-    const other = this.otherKeys.split(/[\s,]+/).filter(Boolean);
-    for (const key of [...this.selected]) if (!known.has(key)) { this.selected.delete(key); other.push(key); }
-    for (const key of other) if (known.has(key)) this.selected.add(key);
-    this.otherKeys = [...new Set(other.filter(key => !known.has(key)))].join('\n');
+    const regroup = (chosen: Set<string>, otherText: string): string => {
+      const other = otherText.split(/[\s,]+/).filter(Boolean);
+      for (const key of [...chosen]) if (!known.has(key)) { chosen.delete(key); other.push(key); }
+      for (const key of other) if (known.has(key)) chosen.add(key);
+      return [...new Set(other.filter(key => !known.has(key)))].join('\n');
+    };
+    this.otherKeys = regroup(this.selected, this.otherKeys);
+    this.otherSkip = regroup(this.skipped, this.otherSkip);
+    // Skipping wins over summary-only, as it does in Python.
+    for (const key of this.skipped) this.selected.delete(key);
     this.literatureStatus = report.literature_source === 'sync' && typeof report.literature_error === 'string'
       ? `Could not read the Zotero collection (${redact(report.literature_error)}). Showing the literature of the last sync.` : '';
   }
@@ -126,7 +148,7 @@ export class ProjectSettingsModal extends Modal {
     new Setting(el).setName('Include subcollections')
       .addToggle(input => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy)
         .onChange(value => { this.zotero.include_subcollections = value; }));
-    if (this.originalSummary) this.buildSummaryOnly(el);
+    if (this.originalSummary) this.buildProcessing(el);
     if (this.ocr) this.buildOcr(el, this.ocr);
     el.createEl('h3', { text: 'Personal works' });
     new Setting(el).setName('Authorized source folders').setDesc('One folder per line. Add the folders that contain originals, LaTeX includes, and bibliographies.')
@@ -151,15 +173,19 @@ export class ProjectSettingsModal extends Modal {
     new Setting(el).addButton(button => button.setButtonText('Add work').setDisabled(this.busy).onClick(() => {
       this.works.push({ id: '', title: '', document_type: 'manuscript', status: 'draft', source_type: 'latex', source_path: '' });
       this.render();
-    })).addButton(button => button.setButtonText('Save without collection').setDisabled(this.busy).onClick(() => this.persist(false)))
+    }));
+    // Always in view, so choices in a long literature list are saved without scrolling.
+    new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
+      .addButton(button => button.setButtonText('Save without collection').setDisabled(this.busy).onClick(() => this.persist(false)))
       .addButton(button => button.setButtonText('Save project settings').setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
   }
 
-  private buildSummaryOnly(el: HTMLElement): void {
-    el.createEl('h3', { text: 'Summary-only literature' });
-    el.createEl('p', { text: 'For books and long reviews: a selected item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. Both save buttons at the bottom save these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes.' });
+  private buildProcessing(el: HTMLElement): void {
+    el.createEl('h3', { text: 'Literature processing' });
+    el.createEl('p', { text: 'Summary only is for books and long reviews: the item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. The save buttons at the bottom save these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes.' });
+    if (this.originalSkip) el.createEl('p', { text: 'Skip leaves an item out, as if it were not in the collection: it is not read and gets no note. An item that already has a note gets a removal review at the next sync; nothing is deleted unless you approve that.' });
     const tag = text(this.report.summary_only_tag);
-    if (tag) el.createEl('p', { text: `Items tagged ${tag} in Zotero are always summary-only. Remove the tag in Zotero to analyze one in full.` });
+    if (tag) el.createEl('p', { text: `Items tagged ${tag} in Zotero are always summary-only${this.originalSkip ? ' unless skipped' : ''}. Remove the tag in Zotero to analyze one in full.` });
     if (this.literatureStatus) el.createEl('p', { text: this.literatureStatus });
     if (this.literature.length) {
       new Setting(el).setName('Filter').setDesc('Search by title, author, year or key.')
@@ -171,8 +197,12 @@ export class ProjectSettingsModal extends Modal {
     } else {
       el.createEl('p', { text: 'No literature to choose from yet. Choose a Zotero collection and reopen this window, or enter parent item keys below.' });
     }
-    new Setting(el).setName('Other parent item keys').setDesc('One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.')
+    new Setting(el).setName('Other summary-only keys').setDesc('One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.')
       .addTextArea(input => input.setValue(this.otherKeys).setDisabled(this.busy).onChange(value => { this.otherKeys = value; }));
+    if (this.originalSkip) {
+      new Setting(el).setName('Other skipped keys').setDesc('One Zotero parent item key per line, for items to skip that are not listed above.')
+        .addTextArea(input => input.setValue(this.otherSkip).setDisabled(this.busy).onChange(value => { this.otherSkip = value; }));
+    }
   }
 
   private buildOcr(el: HTMLElement, ocr: RecordValue): void {
@@ -229,19 +259,27 @@ export class ProjectSettingsModal extends Modal {
   private buildLiterature(list: HTMLElement): void {
     list.empty();
     const query = this.filter.trim().toLocaleLowerCase();
-    const on = (row: RecordValue) => row.tagged === true || this.selected.has(text(row.key));
+    const choice = (row: RecordValue): Choice => this.skipped.has(text(row.key)) ? 'skip'
+      : row.tagged === true || this.selected.has(text(row.key)) ? 'summary' : 'full';
     const matches = this.literature.filter(row => !query
       || [row.title, row.byline, row.key].map(text).join(' ').toLocaleLowerCase().includes(query));
-    const shown = [...matches.filter(on), ...matches.filter(row => !on(row))].slice(0, shownLiterature);
+    const shown = [...matches.filter(row => choice(row) !== 'full'), ...matches.filter(row => choice(row) === 'full')].slice(0, shownLiterature);
     for (const row of shown) {
-      const key = text(row.key);
+      const key = text(row.key), tagged = row.tagged === true;
       const current = row.processed_as === 'summary_only' ? 'currently summary-only'
         : row.processed_as === 'full' ? 'currently analyzed in full' : 'not processed yet';
-      const description = [text(row.byline), key, row.tagged === true ? 'tagged in Zotero' : '', current].filter(Boolean).join(' · ');
+      const description = [text(row.byline), key, tagged ? 'tagged in Zotero' : '', current].filter(Boolean).join(' · ');
       new Setting(list).setName(text(row.title) || key).setDesc(description)
-        .addToggle(input => input.setValue(on(row)).setDisabled(this.busy || row.tagged === true).onChange(value => {
-          if (value) this.selected.add(key); else this.selected.delete(key);
-        }));
+        .addDropdown(input => {
+          if (!tagged) input.addOption('full', 'Analyze in full');
+          input.addOption('summary', tagged ? 'Summary only (tagged)' : 'Summary only');
+          if (this.originalSkip) input.addOption('skip', 'Skip');
+          input.setValue(choice(row)).setDisabled(this.busy || (tagged && !this.originalSkip)).onChange(value => {
+            this.selected.delete(key); this.skipped.delete(key);
+            if (value === 'summary' && !tagged) this.selected.add(key);
+            if (value === 'skip') this.skipped.add(key);
+          });
+        });
     }
     if (!matches.length) list.createEl('p', { text: 'No literature matches the filter.' });
     else if (matches.length > shown.length) list.createEl('p', { text: `Showing ${shown.length} of ${matches.length} items. Type in the filter to find others.` });
@@ -250,11 +288,14 @@ export class ProjectSettingsModal extends Modal {
   /** Keeps the saved order, so an unchanged selection does not rewrite config.yaml. */
   private summaryOnly(): string[] | undefined {
     if (!this.originalSummary) return undefined;
-    const other = this.otherKeys.split(/[\s,]+/).map(key => key.trim()).filter(Boolean);
-    const invalid = other.find(key => !zoteroKey.test(key));
-    if (invalid) throw new Error(`${invalid} is not a Zotero item key. Enter 8-character keys such as ABCD1234, one per line.`);
-    const wanted = new Set([...this.selected, ...other]);
+    const wanted = new Set([...this.selected, ...keyList(this.otherKeys)]);
     return [...new Set([...this.originalSummary.filter(key => wanted.has(key)), ...wanted])];
+  }
+
+  private skipList(): string[] | undefined {
+    if (!this.originalSkip) return undefined;
+    const wanted = new Set([...this.skipped, ...keyList(this.otherSkip)]);
+    return [...new Set([...this.originalSkip.filter(key => wanted.has(key)), ...wanted])];
   }
 
   private async persist(includeCollection: boolean): Promise<void> {
@@ -266,13 +307,23 @@ export class ProjectSettingsModal extends Modal {
     }
     await this.run(async () => {
       const summaryOnly = this.summaryOnly();
+      const skip = this.skipList();
       const ocr = this.ocrRequest();
+      // Newly skipped items that already have a note get a removal review; confirm that first.
+      const processed = (skip ?? []).filter(key => !this.originalSkip?.includes(key))
+        .map(key => this.literature.find(row => text(row.key) === key))
+        .filter((row): row is RecordValue => row !== undefined && (row.processed_as === 'full' || row.processed_as === 'summary_only'));
+      if (processed.length && !await new SkipConfirmModal(this.app, processed).ask()) {
+        new Notice('Nothing was saved.');
+        return;
+      }
       const request: RecordValue = {
         plan_token: this.report.plan_token,
         ...(includeCollection ? { zotero: this.zotero } : {}),
         source_roots: this.roots.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
         works: this.works,
         ...(summaryOnly ? { summary_only: summaryOnly } : {}),
+        ...(skip ? { skip } : {}),
         ...(ocr ? { ocr } : {}),
       };
       let result = await this.save(request);
@@ -289,6 +340,7 @@ export class ProjectSettingsModal extends Modal {
       this.report = { ...this.report, ...result };
       this.savedWorks = new Set(this.works);
       if (summaryOnly) this.originalSummary = summaryOnly;
+      if (skip) this.originalSkip = skip;
       new Notice(includeCollection ? 'Research Vault project settings saved.' : 'Saved. The Zotero collection was not changed.');
       if (includeCollection) this.close();
     });
@@ -336,9 +388,36 @@ export class SummaryOnlyConfirmModal extends Modal {
       facts.createEl('li', { text: `${plural(Number(paper.pending_links) || 0, 'link review', 'link reviews')} awaiting your decision.` });
       facts.createEl('li', { text: concepts.length ? `Concepts found only in this paper: ${names(concepts)}.` : 'No concept was found only in this paper.' });
     }
-    new Setting(el)
+    new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
       .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
       .addButton(button => button.setButtonText('Switch to summary-only').setWarning().onClick(() => {
+        this.finish(true); this.close();
+      }));
+  }
+
+  onClose(): void { this.contentEl.empty(); this.finish(false); }
+
+  private finish(confirmed: boolean): void { this.answer?.(confirmed); this.answer = undefined; }
+}
+
+/** Lists the papers with notes that skipping takes out of the vault's sync; true only on confirmation. */
+export class SkipConfirmModal extends Modal {
+  private answer?: (confirmed: boolean) => void;
+  constructor(app: App, private papers: RecordValue[]) { super(app); }
+
+  ask(): Promise<boolean> {
+    return new Promise(resolve => { this.answer = resolve; this.open(); });
+  }
+
+  onOpen(): void {
+    const el = this.contentEl;
+    el.createEl('h2', { text: `Skip ${plural(this.papers.length, 'paper that has a note', 'papers that have notes')}?` });
+    el.createEl('p', { text: 'At the next sync each one is treated as removed from the collection: its note is no longer updated, and a removal review asks you whether to keep, flag or delete it. Nothing is deleted unless you approve that. If you stop skipping a paper before deciding, its removal no longer applies.' });
+    const list = el.createEl('ul');
+    for (const paper of this.papers) list.createEl('li', { text: `${text(paper.title)} (${text(paper.key)})` });
+    new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
+      .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
+      .addButton(button => button.setButtonText('Skip').setWarning().onClick(() => {
         this.finish(true); this.close();
       }));
   }

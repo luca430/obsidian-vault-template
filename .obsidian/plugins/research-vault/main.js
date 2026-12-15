@@ -935,6 +935,12 @@ var workFields = [
   ["bibliography_path", "Bibliography file", "Optional path to a bibliography, under an authorized source folder."]
 ];
 var shownLiterature = 50;
+var keyList = (value) => {
+  const keys = value.split(/[\s,]+/).map((key) => key.trim()).filter(Boolean);
+  const invalid = keys.find((key) => !zoteroKey.test(key));
+  if (invalid) throw new Error(`${invalid} is not a Zotero item key. Enter 8-character keys such as ABCD1234, one per line.`);
+  return keys;
+};
 var ProjectSettingsModal = class extends import_obsidian2.Modal {
   constructor(app, report, browse, save, loadLiterature) {
     super(app);
@@ -948,6 +954,8 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     this.collapsed = /* @__PURE__ */ new WeakSet();
     this.selected = /* @__PURE__ */ new Set();
     this.otherKeys = "";
+    this.skipped = /* @__PURE__ */ new Set();
+    this.otherSkip = "";
     this.filter = "";
     this.literatureStatus = "";
     this.zotero = isRecord(report.zotero) ? { ...report.zotero } : {};
@@ -963,6 +971,11 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
       const known = new Set(this.literature.map((row) => text(row.key)));
       this.selected = new Set(this.originalSummary.filter((key) => known.has(key)));
       this.otherKeys = this.originalSummary.filter((key) => !known.has(key)).join("\n");
+      if (Array.isArray(report.skip)) {
+        this.originalSkip = report.skip.map(text).filter(Boolean);
+        this.skipped = new Set(this.originalSkip.filter((key) => known.has(key)));
+        this.otherSkip = this.originalSkip.filter((key) => !known.has(key)).join("\n");
+      }
     }
   }
   onOpen() {
@@ -982,13 +995,18 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     if (!Array.isArray(report.literature)) return;
     this.literature = report.literature.filter(isRecord);
     const known = new Set(this.literature.map((row) => text(row.key)));
-    const other = this.otherKeys.split(/[\s,]+/).filter(Boolean);
-    for (const key of [...this.selected]) if (!known.has(key)) {
-      this.selected.delete(key);
-      other.push(key);
-    }
-    for (const key of other) if (known.has(key)) this.selected.add(key);
-    this.otherKeys = [...new Set(other.filter((key) => !known.has(key)))].join("\n");
+    const regroup = (chosen, otherText) => {
+      const other = otherText.split(/[\s,]+/).filter(Boolean);
+      for (const key of [...chosen]) if (!known.has(key)) {
+        chosen.delete(key);
+        other.push(key);
+      }
+      for (const key of other) if (known.has(key)) chosen.add(key);
+      return [...new Set(other.filter((key) => !known.has(key)))].join("\n");
+    };
+    this.otherKeys = regroup(this.selected, this.otherKeys);
+    this.otherSkip = regroup(this.skipped, this.otherSkip);
+    for (const key of this.skipped) this.selected.delete(key);
     this.literatureStatus = report.literature_source === "sync" && typeof report.literature_error === "string" ? `Could not read the Zotero collection (${redact(report.literature_error)}). Showing the literature of the last sync.` : "";
   }
   onClose() {
@@ -1033,7 +1051,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     new import_obsidian2.Setting(el).setName("Include subcollections").addToggle((input) => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy).onChange((value) => {
       this.zotero.include_subcollections = value;
     }));
-    if (this.originalSummary) this.buildSummaryOnly(el);
+    if (this.originalSummary) this.buildProcessing(el);
     if (this.ocr) this.buildOcr(el, this.ocr);
     el.createEl("h3", { text: "Personal works" });
     new import_obsidian2.Setting(el).setName("Authorized source folders").setDesc("One folder per line. Add the folders that contain originals, LaTeX includes, and bibliographies.").addTextArea((input) => input.setValue(this.roots).setDisabled(this.busy).onChange((value) => {
@@ -1063,13 +1081,15 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     new import_obsidian2.Setting(el).addButton((button) => button.setButtonText("Add work").setDisabled(this.busy).onClick(() => {
       this.works.push({ id: "", title: "", document_type: "manuscript", status: "draft", source_type: "latex", source_path: "" });
       this.render();
-    })).addButton((button) => button.setButtonText("Save without collection").setDisabled(this.busy).onClick(() => this.persist(false))).addButton((button) => button.setButtonText("Save project settings").setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
+    }));
+    new import_obsidian2.Setting(el.createDiv({ cls: "research-vault-modal-footer" })).addButton((button) => button.setButtonText("Save without collection").setDisabled(this.busy).onClick(() => this.persist(false))).addButton((button) => button.setButtonText("Save project settings").setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
   }
-  buildSummaryOnly(el) {
-    el.createEl("h3", { text: "Summary-only literature" });
-    el.createEl("p", { text: "For books and long reviews: a selected item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. Both save buttons at the bottom save these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes." });
+  buildProcessing(el) {
+    el.createEl("h3", { text: "Literature processing" });
+    el.createEl("p", { text: "Summary only is for books and long reviews: the item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. The save buttons at the bottom save these choices. They apply at the next sync, which re-summarizes only the items you switched and keeps your additions to their notes." });
+    if (this.originalSkip) el.createEl("p", { text: "Skip leaves an item out, as if it were not in the collection: it is not read and gets no note. An item that already has a note gets a removal review at the next sync; nothing is deleted unless you approve that." });
     const tag = text(this.report.summary_only_tag);
-    if (tag) el.createEl("p", { text: `Items tagged ${tag} in Zotero are always summary-only. Remove the tag in Zotero to analyze one in full.` });
+    if (tag) el.createEl("p", { text: `Items tagged ${tag} in Zotero are always summary-only${this.originalSkip ? " unless skipped" : ""}. Remove the tag in Zotero to analyze one in full.` });
     if (this.literatureStatus) el.createEl("p", { text: this.literatureStatus });
     if (this.literature.length) {
       new import_obsidian2.Setting(el).setName("Filter").setDesc("Search by title, author, year or key.").addText((input) => input.setPlaceholder("Filter literature").setValue(this.filter).onChange((value) => {
@@ -1081,9 +1101,14 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     } else {
       el.createEl("p", { text: "No literature to choose from yet. Choose a Zotero collection and reopen this window, or enter parent item keys below." });
     }
-    new import_obsidian2.Setting(el).setName("Other parent item keys").setDesc("One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.").addTextArea((input) => input.setValue(this.otherKeys).setDisabled(this.busy).onChange((value) => {
+    new import_obsidian2.Setting(el).setName("Other summary-only keys").setDesc("One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.").addTextArea((input) => input.setValue(this.otherKeys).setDisabled(this.busy).onChange((value) => {
       this.otherKeys = value;
     }));
+    if (this.originalSkip) {
+      new import_obsidian2.Setting(el).setName("Other skipped keys").setDesc("One Zotero parent item key per line, for items to skip that are not listed above.").addTextArea((input) => input.setValue(this.otherSkip).setDisabled(this.busy).onChange((value) => {
+        this.otherSkip = value;
+      }));
+    }
   }
   buildOcr(el, ocr) {
     el.createEl("h3", { text: "OCR for scanned pages" });
@@ -1140,17 +1165,24 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
   buildLiterature(list) {
     list.empty();
     const query = this.filter.trim().toLocaleLowerCase();
-    const on = (row) => row.tagged === true || this.selected.has(text(row.key));
+    const choice = (row) => this.skipped.has(text(row.key)) ? "skip" : row.tagged === true || this.selected.has(text(row.key)) ? "summary" : "full";
     const matches = this.literature.filter((row) => !query || [row.title, row.byline, row.key].map(text).join(" ").toLocaleLowerCase().includes(query));
-    const shown = [...matches.filter(on), ...matches.filter((row) => !on(row))].slice(0, shownLiterature);
+    const shown = [...matches.filter((row) => choice(row) !== "full"), ...matches.filter((row) => choice(row) === "full")].slice(0, shownLiterature);
     for (const row of shown) {
-      const key = text(row.key);
+      const key = text(row.key), tagged = row.tagged === true;
       const current = row.processed_as === "summary_only" ? "currently summary-only" : row.processed_as === "full" ? "currently analyzed in full" : "not processed yet";
-      const description = [text(row.byline), key, row.tagged === true ? "tagged in Zotero" : "", current].filter(Boolean).join(" \xB7 ");
-      new import_obsidian2.Setting(list).setName(text(row.title) || key).setDesc(description).addToggle((input) => input.setValue(on(row)).setDisabled(this.busy || row.tagged === true).onChange((value) => {
-        if (value) this.selected.add(key);
-        else this.selected.delete(key);
-      }));
+      const description = [text(row.byline), key, tagged ? "tagged in Zotero" : "", current].filter(Boolean).join(" \xB7 ");
+      new import_obsidian2.Setting(list).setName(text(row.title) || key).setDesc(description).addDropdown((input) => {
+        if (!tagged) input.addOption("full", "Analyze in full");
+        input.addOption("summary", tagged ? "Summary only (tagged)" : "Summary only");
+        if (this.originalSkip) input.addOption("skip", "Skip");
+        input.setValue(choice(row)).setDisabled(this.busy || tagged && !this.originalSkip).onChange((value) => {
+          this.selected.delete(key);
+          this.skipped.delete(key);
+          if (value === "summary" && !tagged) this.selected.add(key);
+          if (value === "skip") this.skipped.add(key);
+        });
+      });
     }
     if (!matches.length) list.createEl("p", { text: "No literature matches the filter." });
     else if (matches.length > shown.length) list.createEl("p", { text: `Showing ${shown.length} of ${matches.length} items. Type in the filter to find others.` });
@@ -1158,11 +1190,13 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
   /** Keeps the saved order, so an unchanged selection does not rewrite config.yaml. */
   summaryOnly() {
     if (!this.originalSummary) return void 0;
-    const other = this.otherKeys.split(/[\s,]+/).map((key) => key.trim()).filter(Boolean);
-    const invalid = other.find((key) => !zoteroKey.test(key));
-    if (invalid) throw new Error(`${invalid} is not a Zotero item key. Enter 8-character keys such as ABCD1234, one per line.`);
-    const wanted = /* @__PURE__ */ new Set([...this.selected, ...other]);
+    const wanted = /* @__PURE__ */ new Set([...this.selected, ...keyList(this.otherKeys)]);
     return [.../* @__PURE__ */ new Set([...this.originalSummary.filter((key) => wanted.has(key)), ...wanted])];
+  }
+  skipList() {
+    if (!this.originalSkip) return void 0;
+    const wanted = /* @__PURE__ */ new Set([...this.skipped, ...keyList(this.otherSkip)]);
+    return [.../* @__PURE__ */ new Set([...this.originalSkip.filter((key) => wanted.has(key)), ...wanted])];
   }
   async persist(includeCollection) {
     if (includeCollection) {
@@ -1173,13 +1207,20 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
     }
     await this.run(async () => {
       const summaryOnly = this.summaryOnly();
+      const skip = this.skipList();
       const ocr = this.ocrRequest();
+      const processed = (skip ?? []).filter((key) => !this.originalSkip?.includes(key)).map((key) => this.literature.find((row) => text(row.key) === key)).filter((row) => row !== void 0 && (row.processed_as === "full" || row.processed_as === "summary_only"));
+      if (processed.length && !await new SkipConfirmModal(this.app, processed).ask()) {
+        new import_obsidian2.Notice("Nothing was saved.");
+        return;
+      }
       const request = {
         plan_token: this.report.plan_token,
         ...includeCollection ? { zotero: this.zotero } : {},
         source_roots: this.roots.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
         works: this.works,
         ...summaryOnly ? { summary_only: summaryOnly } : {},
+        ...skip ? { skip } : {},
         ...ocr ? { ocr } : {}
       };
       let result = await this.save(request);
@@ -1195,6 +1236,7 @@ var ProjectSettingsModal = class extends import_obsidian2.Modal {
       this.report = { ...this.report, ...result };
       this.savedWorks = new Set(this.works);
       if (summaryOnly) this.originalSummary = summaryOnly;
+      if (skip) this.originalSkip = skip;
       new import_obsidian2.Notice(includeCollection ? "Research Vault project settings saved." : "Saved. The Zotero collection was not changed.");
       if (includeCollection) this.close();
     });
@@ -1247,7 +1289,38 @@ var SummaryOnlyConfirmModal = class extends import_obsidian2.Modal {
       facts.createEl("li", { text: `${plural(Number(paper.pending_links) || 0, "link review", "link reviews")} awaiting your decision.` });
       facts.createEl("li", { text: concepts.length ? `Concepts found only in this paper: ${names(concepts)}.` : "No concept was found only in this paper." });
     }
-    new import_obsidian2.Setting(el).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText("Switch to summary-only").setWarning().onClick(() => {
+    new import_obsidian2.Setting(el.createDiv({ cls: "research-vault-modal-footer" })).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText("Switch to summary-only").setWarning().onClick(() => {
+      this.finish(true);
+      this.close();
+    }));
+  }
+  onClose() {
+    this.contentEl.empty();
+    this.finish(false);
+  }
+  finish(confirmed) {
+    this.answer?.(confirmed);
+    this.answer = void 0;
+  }
+};
+var SkipConfirmModal = class extends import_obsidian2.Modal {
+  constructor(app, papers) {
+    super(app);
+    this.papers = papers;
+  }
+  ask() {
+    return new Promise((resolve) => {
+      this.answer = resolve;
+      this.open();
+    });
+  }
+  onOpen() {
+    const el = this.contentEl;
+    el.createEl("h2", { text: `Skip ${plural(this.papers.length, "paper that has a note", "papers that have notes")}?` });
+    el.createEl("p", { text: "At the next sync each one is treated as removed from the collection: its note is no longer updated, and a removal review asks you whether to keep, flag or delete it. Nothing is deleted unless you approve that. If you stop skipping a paper before deciding, its removal no longer applies." });
+    const list = el.createEl("ul");
+    for (const paper of this.papers) list.createEl("li", { text: `${text(paper.title)} (${text(paper.key)})` });
+    new import_obsidian2.Setting(el.createDiv({ cls: "research-vault-modal-footer" })).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText("Skip").setWarning().onClick(() => {
       this.finish(true);
       this.close();
     }));
@@ -1862,7 +1935,7 @@ var ConfirmModal = class extends import_obsidian4.Modal {
     this.contentEl.createEl("h2", { text: this.title });
     this.contentEl.createEl("p", { text: this.message });
     this.details?.(this.contentEl);
-    new import_obsidian4.Setting(this.contentEl).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText(this.confirmLabel).setWarning().onClick(() => {
+    new import_obsidian4.Setting(this.contentEl.createDiv({ cls: "research-vault-modal-footer" })).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText(this.confirmLabel).setWarning().onClick(() => {
       this.close();
       this.proceed();
     }));
@@ -1871,26 +1944,77 @@ var ConfirmModal = class extends import_obsidian4.Modal {
     this.contentEl.empty();
   }
 };
-var StartOverModal = class extends import_obsidian4.Modal {
-  constructor(app, proceed) {
+var StartOverModal = class _StartOverModal extends import_obsidian4.Modal {
+  constructor(app, plan, proceed) {
     super(app);
+    this.plan = plan;
     this.proceed = proceed;
+    this.keepCache = false;
+    // One plan per cache choice; null when Python could not prepare it.
+    this.plans = /* @__PURE__ */ new Map();
+    this.closed = false;
   }
   onOpen() {
-    let keepCache = false;
-    const el = this.contentEl;
-    el.createEl("h2", { text: "Start over" });
-    el.createEl("p", { text: "Removes everything synchronization produced: generated notes, reviews, review history and pipeline state. Nothing is deleted yet: the next step shows exactly what would go." });
-    new import_obsidian4.Setting(el).setName("Keep cached agent outputs").setDesc("Unchanged work is reused instead of paid for again. Leave off after a fix that should change every result.").addToggle((toggle) => toggle.setValue(false).onChange((value) => {
-      keepCache = value;
-    }));
-    new import_obsidian4.Setting(el).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText("Preview").setCta().onClick(() => {
-      this.close();
-      this.proceed(keepCache);
-    }));
+    void this.load();
   }
   onClose() {
+    this.closed = true;
     this.contentEl.empty();
+  }
+  async load() {
+    const keepCache = this.keepCache;
+    this.render();
+    if (this.plans.has(keepCache)) return;
+    let plan;
+    try {
+      plan = await this.plan(keepCache);
+    } catch {
+      plan = void 0;
+    }
+    this.plans.set(keepCache, plan ?? null);
+    if (!this.closed) this.render();
+  }
+  render() {
+    keepScroll(this.contentEl, () => this.build());
+  }
+  build() {
+    const el = this.contentEl;
+    el.empty();
+    const keepCache = this.keepCache, plan = this.plans.get(keepCache);
+    el.createEl("h2", { text: "Start over" });
+    el.createEl("p", { text: "Removes everything synchronization produced: generated notes, reviews, review history and pipeline state, after a verified backup. The next Sync rebuilds everything from your sources." });
+    new import_obsidian4.Setting(el).setName("Keep cached agent outputs").setDesc("Unchanged work is reused instead of paid for again. Leave off after a fix that should change every result.").addToggle((toggle) => toggle.setValue(keepCache).setDisabled(plan === void 0).onChange((value) => {
+      this.keepCache = value;
+      void this.load();
+    }));
+    if (plan === void 0) el.createEl("p", { text: "Checking what would be removed\u2026 On a large vault this can take a minute." });
+    else if (plan === null) el.createEl("p", { text: "Could not list what would be removed. See the Research Vault panel for details." });
+    else _StartOverModal.details(el, plan, keepCache);
+    new import_obsidian4.Setting(el.createDiv({ cls: "research-vault-modal-footer" })).addButton((button) => button.setButtonText("Cancel").onClick(() => this.close())).addButton((button) => button.setButtonText("Confirm").setWarning().setDisabled(!plan).onClick(() => {
+      if (!plan) return;
+      this.close();
+      this.proceed(plan, keepCache);
+    }));
+  }
+  static details(el, plan, keepCache) {
+    const list = (value) => Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+    const notes = list(plan.generated_notes), additions = list(plan.notes_with_your_additions), linked = list(plan.personal_notes_with_links);
+    el.createEl("p", { text: `${String(plan.files)} files will be deleted: ${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? "" : ", cache"}). The next Sync ${keepCache ? "reuses cached agent outputs where the input is unchanged" : "runs every agent again"}.` });
+    el.createEl("p", { text: "Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero." });
+    el.createEl("p", { text: "Every file is copied into a backup and checked before anything is deleted. With many files, or a vault on a Windows drive used from WSL, this can take several minutes; the Research Vault panel shows its progress." });
+    if (additions.length) {
+      el.createEl("h3", { text: "Generated notes you edited" });
+      el.createEl("p", { text: "Your additions in these notes are deleted with them; they stay in the backup." });
+      el.createEl("pre", { text: redact(additions.join("\n")), cls: "research-vault-diagnostic" });
+    }
+    if (linked.length) {
+      el.createEl("h3", { text: "Your notes with approved links" });
+      el.createEl("p", { text: "Links that Python added to these notes are left in place and may point to notes that no longer exist." });
+      el.createEl("pre", { text: redact(linked.join("\n")), cls: "research-vault-diagnostic" });
+    }
+    const details = el.createEl("details");
+    details.createEl("summary", { text: "Generated notes to delete" });
+    details.createEl("pre", { text: redact(notes.join("\n")), cls: "research-vault-diagnostic" });
   }
 };
 var ConceptComparisonModal = class extends import_obsidian4.Modal {
@@ -1903,12 +2027,17 @@ var ConceptComparisonModal = class extends import_obsidian4.Modal {
     const selected = /* @__PURE__ */ new Set();
     this.contentEl.createEl("h2", { text: "Compare existing or proposed concepts" });
     this.contentEl.createEl("p", { text: "Choose at least two concepts. This also supports differently named concepts that the name-based candidate search did not find." });
+    const list = this.contentEl.createDiv();
+    const footer = this.contentEl.createDiv({ cls: "research-vault-modal-footer" });
+    const count = footer.createEl("p", { text: "No concepts selected." });
+    const counted = () => count.setText(selected.size ? `${selected.size} ${selected.size === 1 ? "concept" : "concepts"} selected.` : "No concepts selected.");
     for (const member of this.catalog) {
-      const row = this.contentEl.createDiv();
+      const row = list.createDiv();
       row.createEl("p", { text: String(member.path) });
       new import_obsidian4.Setting(row).addToggle((toggle) => toggle.setValue(false).onChange((value) => {
         if (value) selected.add(String(member.path));
         else selected.delete(String(member.path));
+        counted();
       }));
     }
     const enough = () => {
@@ -1916,7 +2045,7 @@ var ConceptComparisonModal = class extends import_obsidian4.Modal {
       new import_obsidian4.Notice("Select at least two concepts.");
       return false;
     };
-    new import_obsidian4.Setting(this.contentEl).addButton((button) => button.setButtonText("Merge").setCta().onClick(() => {
+    new import_obsidian4.Setting(footer).addButton((button) => button.setButtonText("Merge").setCta().onClick(() => {
       if (!enough()) return;
       new ConfirmModal(
         this.app,
@@ -2313,44 +2442,18 @@ var ResearchVaultPlugin = class extends import_obsidian4.Plugin {
       new import_obsidian4.Notice("A Research Vault command is already running.");
       return;
     }
-    new StartOverModal(this.app, (keepCache) => {
-      void this.previewStartOver(keepCache);
+    new StartOverModal(this.app, (keepCache) => this.planStartOver(keepCache), (plan, keepCache) => {
+      new import_obsidian4.Notice("Starting over: backing up, then deleting. This can take several minutes.");
+      void this.execute("reset", false, { planToken: String(plan.plan_token), ...keepCache ? { keepCache } : {} }).then((result) => {
+        if (result && typeof result.backup === "string") new import_obsidian4.Notice(`Research Vault reset. Backup: ${redact(result.backup)}`);
+      });
     }).open();
   }
-  /** Show exactly what a reset removes; delete only that, on confirmation. */
-  async previewStartOver(keepCache) {
+  /** Exactly what a reset would remove; nothing is deleted. */
+  async planStartOver(keepCache) {
     const plan = await this.execute("resetPlan", true, keepCache ? { keepCache } : void 0);
-    if (!plan || this.runner.snapshot.status !== "completed" || this.runner.disposed || typeof plan.plan_token !== "string") return;
-    const list = (value) => Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
-    const notes = list(plan.generated_notes), additions = list(plan.notes_with_your_additions), linked = list(plan.personal_notes_with_links);
-    new ConfirmModal(
-      this.app,
-      "Start over",
-      `${String(plan.files)} files will be deleted after a verified backup. The next Sync rebuilds everything from your sources${keepCache ? ", reusing cached agent outputs where the input is unchanged" : " and runs every agent again"}.`,
-      () => {
-        void this.execute("reset", false, { planToken: String(plan.plan_token), ...keepCache ? { keepCache } : {} }).then((result) => {
-          if (result && typeof result.backup === "string") new import_obsidian4.Notice(`Research Vault reset. Backup: ${redact(result.backup)}`);
-        });
-      },
-      (el) => {
-        el.createEl("p", { text: `${notes.length} generated notes, ${String(plan.review_files)} review files and ${String(plan.pipeline_files)} pipeline files (state, history${keepCache ? "" : ", cache"}).` });
-        el.createEl("p", { text: "Kept: your own notes, config.yaml, works.yaml, agent instructions, manuscript sources and Zotero." });
-        if (additions.length) {
-          el.createEl("h3", { text: "Generated notes you edited" });
-          el.createEl("p", { text: "Your additions in these notes are deleted with them; they stay in the backup." });
-          el.createEl("pre", { text: redact(additions.join("\n")), cls: "research-vault-diagnostic" });
-        }
-        if (linked.length) {
-          el.createEl("h3", { text: "Your notes with approved links" });
-          el.createEl("p", { text: "Links that Python added to these notes are left in place and may point to notes that no longer exist." });
-          el.createEl("pre", { text: redact(linked.join("\n")), cls: "research-vault-diagnostic" });
-        }
-        const details = el.createEl("details");
-        details.createEl("summary", { text: "Generated notes to delete" });
-        details.createEl("pre", { text: redact(notes.join("\n")), cls: "research-vault-diagnostic" });
-      },
-      "Delete and start over"
-    ).open();
+    if (!plan || this.runner.snapshot.status !== "completed" || this.runner.disposed || typeof plan.plan_token !== "string") return void 0;
+    return plan;
   }
   async refreshReview(id) {
     const result = await this.execute("refresh", false, { id });

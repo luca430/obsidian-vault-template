@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
 import uuid
@@ -458,11 +459,12 @@ def relationship_present(text, target, relationship, source, notes, *, allow_unt
     return False
 
 
-def checkpoint(root: Path, changes: dict[str, str | None]) -> str:
+def checkpoint(root: Path, changes: dict[str, str | None], progress=None) -> str:
     """Require a clean tracked Git tree, then make a verified backup of ALL changed files.
 
     Generated research is ignored by default, so a Git commit alone cannot recover it.
     A ZIP plus SHA256 manifest protects ignored notes and review/state files as well.
+    Each file is read once; progress, when given, hears about every few hundred files.
     """
     try:
         repo = subprocess.run(
@@ -492,23 +494,38 @@ def checkpoint(root: Path, changes: dict[str, str | None]) -> str:
     path = inside(root, name)
     path.parent.mkdir(parents=True, exist_ok=True)
     manifest = {"git_head": head, "created_at": now(), "files": {}}
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-        for item in changes:
-            source = inside(root, item)
-            if source.exists():
-                manifest["files"][item] = file_hash(source)
-                archive.writestr(item, source.read_bytes())
-            else:
-                manifest["files"][item] = None
-        archive.writestr("MANIFEST.json", json.dumps(manifest, indent=2))
-    with zipfile.ZipFile(path) as archive:
-        if archive.testzip() is not None:
-            raise VaultError("Recovery backup verification failed; deletion refused")
-        import hashlib
+    total = len(changes)
 
-        for item, expected in manifest["files"].items():
-            if expected is not None and hashlib.sha256(archive.read(item)).hexdigest() != expected:
-                raise VaultError("Recovery backup hash mismatch; deletion refused")
+    def report(stage, done):
+        if progress and (done % 500 == 0 or done == total):
+            progress(stage, reason=f"{done} of {total} files")
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+        for done, item in enumerate(changes, 1):
+            source = inside(root, item)
+            try:
+                data = source.read_bytes()
+            except FileNotFoundError:
+                manifest["files"][item] = None
+            else:
+                manifest["files"][item] = hashlib.sha256(data).hexdigest()
+                archive.writestr(item, data)
+            report("Backing up", done)
+        archive.writestr("MANIFEST.json", json.dumps(manifest, indent=2))
+    # Reading a member checks its CRC; its SHA-256 must match the file as it was read.
+    try:
+        with zipfile.ZipFile(path) as archive:
+            if json.loads(archive.read("MANIFEST.json")) != manifest:
+                raise VaultError("Recovery backup verification failed; deletion refused")
+            for done, (item, expected) in enumerate(manifest["files"].items(), 1):
+                if (
+                    expected is not None
+                    and hashlib.sha256(archive.read(item)).hexdigest() != expected
+                ):
+                    raise VaultError("Recovery backup hash mismatch; deletion refused")
+                report("Verifying the backup", done)
+    except (zipfile.BadZipFile, KeyError, ValueError) as exc:
+        raise VaultError("Recovery backup verification failed; deletion refused") from exc
     return name
 
 

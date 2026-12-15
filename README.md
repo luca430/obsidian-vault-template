@@ -752,11 +752,12 @@ graph. Connect it to your work yourself, by linking to its note from your own no
 
 Select it by its Zotero **parent item** (not attachment) in any of these ways:
 
-- in Obsidian, open **Settings → Research Vault → Project setup**, then switch the
-  item on under **Summary-only literature** and save. The list shows the items of
-  the Zotero collection as read when the window opens (the literature of the last
-  sync when Zotero cannot be reached), with a filter; **Other parent item keys**
-  takes keys not listed. Switching a paper that was already analyzed in full asks
+- in Obsidian, open **Settings → Research Vault → Project setup**, then choose
+  **Summary only** for the item under **Literature processing** and save. The list
+  shows the items of the Zotero collection as read when the window opens (the
+  literature of the last sync when Zotero cannot be reached), with a filter; **Other
+  summary-only keys** takes keys not listed. The save buttons stay visible at the
+  bottom of the window while you scroll. Switching a paper that was already analyzed in full asks
   for confirmation first and lists, per paper, the notes linking to it, the
   approved relationships in its note, link reviews awaiting a decision and the
   concepts found only in it. No link is deleted: the paper leaves the concept
@@ -798,6 +799,25 @@ For a summary-only item:
   the concept index; existing approved links stay, and pending proposals stay
   open for you to decide. A paper that returns to full processing is analyzed and
   reasoned like a new one.
+
+### Skipped items
+
+To leave an item of the collection out entirely, choose **Skip** for it under
+**Literature processing** (or list its parent key under **Other skipped keys**). A
+skipped item is treated as if it were not in the collection: Zotero is not asked for
+its attachments, and it gets no note, no agent request and no place in the concept
+graph. Skip wins over summary-only, including the Zotero tag. In the configuration:
+
+```yaml
+literature:
+  skip: [RSTUVWXY]
+```
+
+Skipping an item that already has a note asks for confirmation first. Nothing is
+deleted: at the next sync its note stops being updated and a removal review
+("Skipped in project setup") asks you to keep, flag or delete it. If you stop
+skipping it before deciding, that removal no longer applies, and the item is
+processed again at the next sync.
 
 The `overview` agent inherits the `literature` agent's provider and settings unless
 it has its own entry under `llm.agents`, and recommends a lighter model, because an
@@ -982,7 +1002,7 @@ plugin name). Commands use the existing Python CLI, without changing its semanti
 | Research: Open Review History | Search approved and rejected review records |
 | Research: Review Readiness | Opens the reviews pane |
 | Research: Project Setup | Choose the Zotero collection and register personal works |
-| Research: Start Over | Delete everything sync produced, after a preview and a verified backup (see [Starting over](#starting-over)) |
+| Research: Start Over | Delete everything sync produced, after you confirm the listed files and a verified backup (see [Starting over](#starting-over)) |
 
 Click the **microscope ribbon icon** or **Settings → Research Vault → Open sidebar**
 to open the Research Vault sidebar. The ribbon can be disabled in settings (reload
@@ -1635,13 +1655,20 @@ history and pipeline state. It keeps your own notes, `config.yaml`, `works.yaml`
 agent instructions, manuscript sources, Zotero and the logs. The next Sync rebuilds
 from your sources.
 
-- **Preview first.** The window lists what goes, including generated notes where you
-  wrote in the user-editable section and your own notes that contain approved links.
-  Those links are left in place and may point to notes that no longer exist.
+- **See what goes, then confirm.** The window lists what goes as soon as it opens,
+  including generated notes where you wrote in the user-editable section and your own
+  notes that contain approved links. Those links are left in place and may point to
+  notes that no longer exist. **Cancel** deletes nothing; **Confirm** deletes exactly
+  the files listed.
 - **Verified backup.** Every removed file goes into a ZIP in `.pipeline/backups/`
   with a SHA-256 manifest, checked before anything is deleted. Like deletions, a
   reset needs the vault to be its own Git repository with no uncommitted tracked
-  changes.
+  changes. If a listed file changes between the list and **Confirm** (its size or
+  modification time), the reset is refused and the window must be opened again.
+- **It can take a while.** Each file is read once for the backup and once more to
+  check it. With thousands of pipeline files, and especially with a vault on a
+  Windows drive used from WSL, this takes several minutes; the panel shows
+  *Backing up*, *Verifying the backup* and *Deleting*, with file counts.
 - **Keep cached agent outputs** reuses earlier results wherever an agent's input and
   settings are unchanged, so only work affected by the fix is paid for again. Leave
   it off when every result should be produced again.

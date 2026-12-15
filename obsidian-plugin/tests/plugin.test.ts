@@ -11,7 +11,7 @@ import { AgentSettingsEditor, AgentSettingsModal, AgentTimeoutModal } from '../s
 import { ACTION_ARGS, Runner, WslPreflightCache, capture, prepare, Spawn } from '../src/execution';
 import { ProjectSettingsModal } from '../src/project-settings';
 import { REVIEW_VIEW, ReviewCenterView, ReviewHost, TabId, agentCalls, keptChoices, suggestedTab, tabCounts } from '../src/review-center';
-import { OutputParser, RecordValue, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
+import { OutputParser, RecordValue, isRecord, outcome, progress, redact, Snapshot, statusDetails } from '../src/protocol';
 import { defaults, defaultPython, loadSettings } from '../src/settings';
 
 class Child extends EventEmitter {
@@ -358,10 +358,10 @@ test('full sync requires confirmation and cancel launches nothing', async () => 
   assert.equal(Modal.opened.length, 1); assert.deepEqual(actions, []);
   const modal = Modal.opened[0];
   assert.ok(modal.contentEl.children.some(child => child.text.includes('substantial LLM')));
-  modal.contentEl.children.find(child => child.text === 'Cancel')!.events.get('click')!();
+  tree(modal.contentEl).find(child => child.text === 'Cancel')!.events.get('click')!();
   assert.deepEqual(actions, []);
   plugin.request('full');
-  Modal.opened[1].contentEl.children.find(child => child.text === 'Continue')!.events.get('click')!();
+  tree(Modal.opened[1].contentEl).find(child => child.text === 'Continue')!.events.get('click')!();
   assert.deepEqual(actions, ['full']); plugin.onunload();
 });
 
@@ -380,7 +380,7 @@ test('apply previews exact Python changes before confirmation and never approves
   assert.deepEqual(ACTION_ARGS.preview, ['apply', '--dry-run']);
   assert.ok(tree(Modal.opened[0].contentEl).some(child => child.text.includes('Literature/SYNTHETIC.md')));
   assert.ok(tree(Modal.opened[0].contentEl).some(child => child.text === 'Includes deletion'));
-  Modal.opened[0].contentEl.children.find(child => child.text === 'Apply selected reviews')!.events.get('click')!();
+  tree(Modal.opened[0].contentEl).find(child => child.text === 'Apply selected reviews')!.events.get('click')!();
   assert.deepEqual(actions, ['preview', 'apply']);
   assert.deepEqual(selections, [{ proposalIds: ['a'.repeat(24)] }, { proposalIds: ['a'.repeat(24)], planToken: 'b'.repeat(64) }]);
   assert.deepEqual(ACTION_ARGS.apply, ['apply']); plugin.onunload();
@@ -964,23 +964,26 @@ test('project setup chooses summary-only literature without rewriting unchanged 
   modal.open();
   const root = modal.contentEl;
   const save = () => tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!();
-  assert.equal(field(root, 'Other parent item keys').value, 'NOTSYNC1');
-  assert.equal(field(root, 'A Long Book').checked, true);
-  assert.equal(field(root, 'A Short Paper').checked, false);
+  assert.equal(field(root, 'Other summary-only keys').value, 'NOTSYNC1');
+  assert.equal(field(root, 'A Long Book').value, 'summary');
+  assert.equal(field(root, 'A Short Paper').value, 'full');
   const tagged = field(root, 'Tagged Review');
-  assert.equal(tagged.checked, true); assert.equal(tagged.disabled, true);
+  assert.equal(tagged.value, 'summary'); assert.equal(tagged.disabled, true);
+  // Without skipping in the report, there is nothing else to choose.
+  assert.deepEqual(Object.keys(tagged.options), ['summary']);
+  assert.deepEqual(Object.keys(field(root, 'A Short Paper').options), ['full', 'summary']);
   assert.ok(tree(root).some(node => node.text === 'Author, 2020 · BOOK0001 · currently summary-only'));
   await save();
   assert.deepEqual(saved?.summary_only, ['NOTSYNC1', 'BOOK0001']);
   // The filter rebuilds only the list; choices made before filtering survive it.
-  const paper = field(root, 'A Short Paper'); paper.checked = true; paper.events.get('change')!();
+  choose(root, 'A Short Paper', 'summary');
   choose(root, 'Filter', 'long');
   assert.ok(!tree(root).some(node => node.text === 'A Short Paper'));
-  const book = field(root, 'A Long Book'); book.checked = false; book.events.get('change')!();
-  choose(root, 'Other parent item keys', 'NOTSYNC1\nNEWKEY01');
+  choose(root, 'A Long Book', 'full');
+  choose(root, 'Other summary-only keys', 'NOTSYNC1\nNEWKEY01');
   await save();
   assert.deepEqual(saved?.summary_only, ['NOTSYNC1', 'PAPER001', 'NEWKEY01']);
-  choose(root, 'Other parent item keys', 'not-a-key');
+  choose(root, 'Other summary-only keys', 'not-a-key');
   saved = undefined; Notice.messages = [];
   await save();
   assert.equal(saved, undefined);
@@ -1004,16 +1007,16 @@ test('project setup lists the Zotero collection once read and keeps choices outs
     { key: 'LATER001', title: 'Not Synced Yet', byline: 'Writer, 2021', tagged: false, processed_as: null },
   ] });
   await loaded; await new Promise(resolve => setImmediate(resolve));
-  assert.equal(field(root, 'Not Synced Yet').checked, true);
+  assert.equal(field(root, 'Not Synced Yet').value, 'summary');
   assert.ok(!tree(root).some(node => node.text === 'Synced Earlier'));
-  assert.equal(field(root, 'Other parent item keys').value, 'GONE0001');
+  assert.equal(field(root, 'Other summary-only keys').value, 'GONE0001');
   assert.ok(tree(root).some(node => node.text === 'Writer, 2021 · LATER001 · not processed yet'));
 
   const offline = new ProjectSettingsModal(plugin.app, report, async () => report, async () => report,
     async () => ({ literature_source: 'sync', literature_error: 'Zotero unavailable', literature: report.literature }));
   offline.open(); await new Promise(resolve => setImmediate(resolve));
   assert.ok(tree(offline.contentEl).some(node => node.text === 'Could not read the Zotero collection (Zotero unavailable). Showing the literature of the last sync.'));
-  assert.equal(field(offline.contentEl, 'Synced Earlier').checked, true);
+  assert.equal(field(offline.contentEl, 'Synced Earlier').value, 'summary');
 });
 
 test('switching analyzed papers to summary-only saves only after confirmation', async () => {
@@ -1031,7 +1034,7 @@ test('switching analyzed papers to summary-only saves only after confirmation', 
   });
   modal.open();
   const root = modal.contentEl;
-  const paper = field(root, 'Analyzed Paper'); paper.checked = true; paper.events.get('change')!();
+  choose(root, 'Analyzed Paper', 'summary');
   const save = () => tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!() as unknown as Promise<void>;
   const confirmation = async (label: string) => {
     Modal.opened = []; Notice.messages = [];
@@ -1051,6 +1054,59 @@ test('switching analyzed papers to summary-only saves only after confirmation', 
   assert.deepEqual(requests.slice(1).map(request => [request.summary_only, request.confirm_summary_only]),
     [[['PAPER001'], undefined], [['PAPER001'], ['PAPER001']]]);
   assert.deepEqual(Notice.messages, ['Saved. The Zotero collection was not changed.']);
+});
+
+test('project setup skips literature, confirming items that already have notes', async () => {
+  const plugin = new Plugin();
+  const requests: Record<string, unknown>[] = [];
+  const report = {
+    plan_token: 'a'.repeat(64), zotero: { library: 'users/0', collection_key: 'REPLACE_ME', include_subcollections: false },
+    source_roots: [], works: [], summary_only: ['BOOK0001'], skip: ['OLDSKIP1'], summary_only_tag: 'research-vault:summary-only',
+    literature: [
+      { key: 'BOOK0001', title: 'A Long Book', byline: '', tagged: false, processed_as: 'summary_only' },
+      { key: 'PAPER001', title: 'Analyzed Paper', byline: '', tagged: false, processed_as: 'full' },
+      { key: 'NEWPAPER', title: 'Unread Paper', byline: '', tagged: false, processed_as: null },
+      { key: 'REVIEW01', title: 'Tagged Review', byline: '', tagged: true, processed_as: null },
+    ],
+  };
+  const modal = new ProjectSettingsModal(plugin.app, report, async () => report,
+    async request => { requests.push(request); return { ...report, plan_token: 'b'.repeat(64) }; });
+  modal.open();
+  const root = modal.contentEl;
+  // The save buttons sit in a footer that stays in view.
+  const footer = tree(root).find(node => node.cls === 'research-vault-modal-footer')!;
+  assert.ok(tree(footer).some(node => node.text === 'Save project settings'));
+  assert.equal(field(root, 'Other skipped keys').value, 'OLDSKIP1');
+  assert.deepEqual(Object.keys(field(root, 'Unread Paper').options), ['full', 'summary', 'skip']);
+  const tagged = field(root, 'Tagged Review');
+  assert.deepEqual(Object.keys(tagged.options), ['summary', 'skip']); assert.equal(tagged.disabled, false);
+  // An item without a note is skipped without asking; summary-only and skip exclude each other.
+  choose(root, 'Unread Paper', 'skip'); choose(root, 'A Long Book', 'skip'); choose(root, 'Tagged Review', 'skip');
+  Modal.opened = []; Notice.messages = [];
+  const save = () => tree(root).find(node => node.text === 'Save without collection')!.events.get('click')!() as unknown as Promise<void>;
+  choose(root, 'A Long Book', 'summary');
+  await save();
+  assert.equal(Modal.opened.length, 0);
+  assert.deepEqual([requests[0].summary_only, requests[0].skip], [['BOOK0001'], ['OLDSKIP1', 'NEWPAPER', 'REVIEW01']]);
+  // Skipping an item that has a note asks first; Cancel saves nothing.
+  choose(root, 'Analyzed Paper', 'skip');
+  const confirmation = async (label: string) => {
+    const pending = save(); await new Promise(resolve => setImmediate(resolve));
+    const dialog = Modal.opened.at(-1)!.contentEl;
+    assert.ok(tree(dialog).some(node => node.text === 'Skip 1 paper that has a note?'));
+    assert.ok(tree(dialog).some(node => node.text === 'Analyzed Paper (PAPER001)'));
+    tree(dialog).find(node => node.text === label)!.events.get('click')!();
+    await pending;
+  };
+  Notice.messages = [];
+  await confirmation('Cancel');
+  assert.equal(requests.length, 1); assert.deepEqual(Notice.messages, ['Nothing was saved.']);
+  await confirmation('Skip');
+  assert.deepEqual(requests[1].skip, ['OLDSKIP1', 'NEWPAPER', 'REVIEW01', 'PAPER001']);
+  // Once saved, the same choice no longer asks.
+  const opened = Modal.opened.length;
+  await save();
+  assert.equal(Modal.opened.length, opened); assert.equal(requests.length, 3);
 });
 
 test('project setup shows OCR status and saves validated OCR settings', async () => {
@@ -1462,26 +1518,64 @@ test('review window actions pass only validated literal arguments', async () => 
   await assert.rejects(run('refresh', { id, merge: true }), /merge/);
 });
 
-test('start over previews first and deletes only with the preview token', async () => {
+test('start over lists what goes at once and deletes only that plan on confirmation', async () => {
   const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
   const actions: { action: string; selection: unknown }[] = [];
   plugin.execute = async (action, _quiet, selection) => {
     actions.push({ action, selection }); plugin.runner.snapshot.status = 'completed';
-    if (action === 'resetPlan') return { plan_token: 'a'.repeat(64), files: 12, generated_notes: ['Literature/a.md'], review_files: 5, pipeline_files: 6,
+    const keep = isRecord(selection) && selection.keepCache === true;
+    if (action === 'resetPlan') return { plan_token: (keep ? 'a' : 'c').repeat(64), files: keep ? 12 : 14, generated_notes: ['Literature/a.md'], review_files: 5, pipeline_files: keep ? 6 : 8,
       notes_with_your_additions: ['Literature/a.md'], personal_notes_with_links: ['My Notes/idea.md'] };
     return { backup: '.pipeline/backups/x.zip' };
   };
-  plugin.openStartOver();
+  plugin.openStartOver(); await settle();
+  assert.equal(Modal.opened.length, 1);
   const options = Modal.opened[0].contentEl;
-  walk(options).find(el => el.events.has('change'))!.checked = true;
-  walk(options).find(el => el.events.has('change'))!.events.get('change')!();
-  click(options, 'Preview'); await settle();
-  assert.deepEqual(actions, [{ action: 'resetPlan', selection: { keepCache: true } }]);
-  const confirm = Modal.opened[1].contentEl;
-  assert.ok(walk(confirm).some(el => el.text === 'Generated notes you edited'));
-  assert.ok(walk(confirm).some(el => el.text === 'My Notes/idea.md'));
-  click(confirm, 'Delete and start over'); await settle();
-  assert.deepEqual(actions[1], { action: 'reset', selection: { planToken: 'a'.repeat(64), keepCache: true } });
+  assert.deepEqual(actions, [{ action: 'resetPlan', selection: undefined }]);
+  assert.ok(!walk(options).some(el => el.text === 'Preview'));
+  assert.ok(walk(options).some(el => el.text.startsWith('14 files will be deleted')));
+  assert.ok(walk(options).some(el => el.text === 'Generated notes you edited'));
+  assert.ok(walk(options).some(el => el.text === 'My Notes/idea.md'));
+  const toggle = () => walk(options).find(el => el.events.has('change'))!;
+  toggle().checked = true; toggle().events.get('change')!(); await settle();
+  assert.deepEqual(actions[1], { action: 'resetPlan', selection: { keepCache: true } });
+  assert.ok(walk(options).some(el => el.text.startsWith('12 files will be deleted')));
+  click(options, 'Cancel');
+  assert.equal(actions.length, 2);
+  plugin.openStartOver(); await settle();
+  const again = Modal.opened[1].contentEl;
+  assert.ok(walk(again).some(el => el.text.includes('this can take several minutes')));
+  Notice.messages = [];
+  click(again, 'Confirm'); await settle();
+  assert.deepEqual(actions.at(-1), { action: 'reset', selection: { planToken: 'c'.repeat(64) } });
+  assert.equal(Notice.messages[0], 'Starting over: backing up, then deleting. This can take several minutes.');
+  // A plan that cannot be prepared cannot be confirmed.
+  plugin.execute = async () => undefined;
+  plugin.openStartOver(); await settle();
+  const failed = Modal.opened[2].contentEl;
+  assert.ok(walk(failed).some(el => el.text === 'Could not list what would be removed. See the Research Vault panel for details.'));
+  assert.equal(walk(failed).find(el => el.text === 'Confirm')!.disabled, true);
+  plugin.onunload();
+});
+
+test('manual concept comparison keeps its actions in a footer below the list', async () => {
+  const plugin = new Plugin(); await plugin.onload(); Modal.opened = []; Notice.messages = [];
+  const merged: unknown[] = [];
+  plugin.suggestConsolidation = async (_id, members, merge) => { merged.push([members, merge]); };
+  plugin.reviewHost().compare([{ path: 'Concepts/A.md' }, { path: 'Concepts/B.md' }, { path: 'Concepts/C.md' }]);
+  const root = Modal.opened[0].contentEl;
+  const footer = root.children.at(-1)!;
+  assert.equal(footer.cls, 'research-vault-modal-footer');
+  assert.ok(walk(footer).some(el => el.text === 'Merge') && walk(footer).some(el => el.text === 'Let the agent compare'));
+  assert.ok(walk(footer).some(el => el.text === 'No concepts selected.'));
+  click(root, 'Merge');
+  assert.deepEqual(Notice.messages, ['Select at least two concepts.']);
+  const toggles = walk(root).filter(el => el.events.has('change'));
+  for (const toggle of toggles.slice(0, 2)) { toggle.checked = true; toggle.events.get('change')!(); }
+  assert.ok(walk(footer).some(el => el.text === '2 concepts selected.'));
+  click(root, 'Merge');
+  click(Modal.opened[1].contentEl, 'Draft merge'); await settle();
+  assert.deepEqual(merged, [[['Concepts/A.md', 'Concepts/B.md'], true]]);
   plugin.onunload();
 });
 

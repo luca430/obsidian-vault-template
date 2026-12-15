@@ -397,6 +397,8 @@ class Pipeline:
             self.zotero.server = state.get("server")
         self.progress("snapshot")
         snapshot = self.zotero.snapshot()  # Incomplete/API/auth failures never advance membership.
+        # Skipped parents count as outside the collection: never processed, removal reviewed.
+        snapshot = {key: item for key, item in snapshot.items() if not self.config.skipped(key)}
         if state.get("server") and self.zotero.server and state["server"] != self.zotero.server:
             raise VaultError("Zotero instance differs from stored state; use a new vault")
         # Summary-only parents get one quick overview and stay outside the concept graph.
@@ -1240,7 +1242,9 @@ class Pipeline:
                     {
                         "item_key": key,
                         "note": path,
-                        "reason": "Absent from a complete successful collection snapshot",
+                        "reason": "Skipped in project setup"
+                        if self.config.skipped(key)
+                        else "Absent from a complete successful collection snapshot",
                         "epoch": paper["removal_epoch"],
                         "impact": impact(path, notes),
                     },

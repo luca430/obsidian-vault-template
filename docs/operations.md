@@ -130,6 +130,7 @@ should use models and effort suitable for their evidence and mathematics.
 | Literature/manuscript extraction and hierarchical scientific consolidation | LLM literature/manuscript roles; scientific claims and uncertainty |
 | Selecting summary-only parents (tag or configured key), the opening-page window and graph exclusion | Deterministic Python |
 | Quick overview of a summary-only parent's opening pages | LLM overview role; never concepts or relationships |
+| Skipping configured parent keys before their attachments are read; removal reviews for skipped parents that have notes | Deterministic Python |
 | Concept extraction and conceptual relationships | LLM concepts/linking roles; semantic evidence assessment |
 | Synthesis and personal-note revision proposals | LLM synthesis/maintenance roles; advisory scientific reasoning |
 | Explicit concept consolidation comparison | LLM consolidation role; semantic equivalence is never inferred from names |
