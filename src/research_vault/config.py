@@ -52,8 +52,8 @@ EFFORTS = {
     "claude": {"low", "medium", "high", "xhigh", "max"},
 }
 PROVIDERS = ("codex", "claude")
-# Per-agent starting points for each provider (see README, "Suggested models and
-# effort per agent"). They apply beneath every explicit setting and can be turned off
+# Per-agent starting points for each provider (see README, "Recommended models and
+# effort"). They apply beneath every explicit setting and can be turned off
 # with llm.recommended_defaults: false. Model names age: update them deliberately.
 # Runtime choices never enter scientific cache contracts, so changing this table
 # does not reprocess completed notes.

@@ -64,7 +64,7 @@ def _without_ocr_run_settings(config):
     return replace(config, data={**config.data, "ocr": ocr})
 
 
-def stage_recipe(config, stage, provider=None, *, legacy=False):
+def stage_recipe(config, stage, provider=None):
     if stage == "extraction":
         from .sources import pdf
 
@@ -86,9 +86,7 @@ def stage_recipe(config, stage, provider=None, *, legacy=False):
                 },
             ]
         )
-    # Legacy receipts predate recommended defaults; computing them with recommendations
-    # would stop old caches from matching.
-    selected, settings = config.runtime(stage, provider, recommended=False if legacy else None)
+    selected, settings = config.runtime(stage, provider)
     return digest(
         {
             "algorithm": VERSIONS[stage],
@@ -96,12 +94,8 @@ def stage_recipe(config, stage, provider=None, *, legacy=False):
             "global_instructions": file_hash(inside(config.root, "AGENTS.md")),
             "role_instructions": file_hash(inside(config.root, f"agents/{stage}.md")),
             "model": {k: settings.get(k) for k in ("model", "executable")},
-            **(
-                {"agent_configuration": settings, "prompt_version": digest(PROMPT_SUFFIX)}
-                if not legacy
-                else {}
-            ),
-            # Legacy receipts are imported only after current schema/provenance validation.
+            "agent_configuration": settings,
+            "prompt_version": digest(PROMPT_SUFFIX),
             **({"provider": selected, "adapter": 1} if selected != "codex" else {}),
             "chunking": {k: config.processing(k) for k in ("chunk_chars", "chunk_context_chars")}
             if stage in {"literature", "manuscript"}

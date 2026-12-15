@@ -44,7 +44,7 @@ from .paths import environment
 from .processing import Processor, size, terms
 from .recipes import content_recipe, document_recipe, reasoning_recipe, stage_recipe
 from .registry import Registry
-from .review_state import candidate_groups, concept_catalog, migrate_matching_dependencies
+from .review_state import candidate_groups, concept_catalog
 from .review_workflow import readiness, select_reviews
 from .reviews import (
     REMOVAL_FLAG,
@@ -58,7 +58,6 @@ from .reviews import (
     proposal,
     proposed_endpoints,
     read_reviews,
-    refresh_pending,
     reviewable_revision,
     revise_proposals,
 )
@@ -518,58 +517,6 @@ class Pipeline:
         recipe = reasoning_recipe(self.config)
         summary_recipe = content_recipe(self.config, "literature")
         manuscript_recipe = content_recipe(self.config, "manuscript")
-        if state.get("recipe_policy") != 2:
-            for r in state["papers"].values():
-                if r.get("status", "successful") == "successful" and r.get(
-                    "summary_recipe"
-                ) == stage_recipe(self.config, "literature", legacy=True):
-                    r["summary_recipe"] = summary_recipe
-            for r in state["works"].values():
-                if r.get("status", "successful") == "successful" and r.get(
-                    "recipe"
-                ) == stage_recipe(self.config, "manuscript", legacy=True):
-                    r["recipe"] = manuscript_recipe
-            for name, r in state.get("concept_registry", {}).get("documents", {}).items():
-                if (
-                    name in notes
-                    and r.get("fingerprint") == digest(scientific_text(notes[name]))
-                    and r.get("recipe") == stage_recipe(self.config, "concepts", legacy=True)
-                ):
-                    r["recipe"] = content_recipe(self.config, "concepts")
-            legacy_graph_recipe = digest(
-                [
-                    stage_recipe(self.config, role, legacy=True)
-                    for role in ("concepts", "linking", "synthesis", "maintenance", "retrieval")
-                ]
-            )
-            if state.get("graph_recipe") == legacy_graph_recipe and not state.get("graph_error"):
-                if state.get("graph_notes") == {
-                    n: digest(scientific_text(t)) for n, t in notes.items()
-                }:
-                    state["graph_digest"] = graph_signature(notes, recipe)
-                state["graph_recipe"] = recipe
-            state["recipe_policy"] = 2
-        if state.get("concept_link_policy") != 1:
-            # Concepts created by approved links used to be recorded as reasoned at
-            # creation, so linking never took them as its focus. Queue each concept
-            # the ledger shows was never a linking focus for that pass alone.
-            linked = {
-                r.get("focus")
-                for r in (state.get("reasoning_operations") or {}).values()
-                if r.get("role") == "linking"
-            }
-            reasoned = state.get("graph_notes") or {}
-            for name, text in notes.items():
-                fingerprint = digest(scientific_text(text))
-                if (
-                    name.startswith("Concepts/")
-                    and name not in linked
-                    and reasoned.get(name) == fingerprint
-                ):
-                    del reasoned[name]
-                    state.setdefault("link_focus", {})[name] = fingerprint
-                    state["graph_digest"] = None  # The graph stage has work again.
-            state["concept_link_policy"] = 1
         processor = Processor(
             self.config,
             self.agent,
@@ -1567,21 +1514,6 @@ class Pipeline:
                                     occurrences[focus_text],
                                 ]
                             )
-                            if not full and operation not in ledger:
-                                # Receipts keyed by the earlier whole-payload contracts.
-                                for previous in (
-                                    digest([content_recipe(self.config, role), role, context]),
-                                    digest(
-                                        [
-                                            stage_recipe(self.config, role, legacy=True),
-                                            role,
-                                            context,
-                                        ]
-                                    ),
-                                ):
-                                    if previous in ledger:
-                                        ledger[operation] = dict(ledger[previous])
-                                        break
                             if not full and operation in ledger:
                                 processor.hits += 1
                                 continue
@@ -1768,9 +1700,6 @@ class Pipeline:
                 graph_notes={n: digest(scientific_text(t)) for n, t in notes.items()},
                 link_focus={},
             )
-        refresh_pending(
-            self.root, {p: v for p, v in state["proposals"].items() if p in reviews}, notes, reviews
-        )
         if "linking" in roles:
             state["graph_error"] = graph_error
             state["graph_deferred"] = bool(graph_deferred)
@@ -2450,7 +2379,6 @@ class Pipeline:
         state = deepcopy(self.state())
         reviews = read_reviews(self.root, state["proposals"])
         notes = read_notes(self.root)
-        migrate_matching_dependencies(state["proposals"], notes)
         return {
             **readiness(self.root, state, notes, reviews, self.config),
             "history": [
@@ -2765,7 +2693,6 @@ class Pipeline:
         self.baseline(state)
         reviews = read_reviews(self.root, state["proposals"])
         notes = read_notes(self.root)
-        migrate_matching_dependencies(state["proposals"], notes)
         report = readiness(self.root, state, notes, reviews, self.config)
         approved = {
             p

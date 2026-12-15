@@ -99,25 +99,12 @@ def note_differences(record: dict, notes: dict[str, str]) -> list[dict]:
                 "note": name,
                 "missing": current is None,
                 "diff": diff,
-                "reason": "No historical snapshot was stored; refresh this legacy proposal for a new review."
+                "reason": "No snapshot of this note was stored; refresh this proposal for a new review."
                 if previous is None
                 else "Referenced scientific content changed.",
             }
         )
     return differences
-
-
-def migrate_matching_dependencies(registry: dict, notes: dict[str, str]) -> None:
-    """A legacy approval gains snapshots only when its original exact hashes still match."""
-    for record in registry.values():
-        if (
-            not record["applied"]
-            and not record.get("superseded_by")
-            and not record.get("resolution")
-            and "expected_notes" not in record
-            and not note_differences(record, notes)
-        ):
-            capture_dependencies(record, notes)
 
 
 def concept_catalog(notes: dict, registry: dict, reviews: dict) -> dict:

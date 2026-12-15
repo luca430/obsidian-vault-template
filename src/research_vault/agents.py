@@ -1,4 +1,4 @@
-"""Shared scientific schemas/validation and the backwards-compatible Codex adapter."""
+"""Shared scientific schemas/validation and the command-line runtime adapters."""
 
 from __future__ import annotations
 

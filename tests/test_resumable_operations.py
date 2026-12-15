@@ -483,42 +483,6 @@ def test_catalog_rejects_unsupported_output_token_cap(vault):
         Config.load(vault[0], data_override=data)
 
 
-def test_legacy_recipe_upgrade_retains_notes_but_detects_changed_instructions(vault):
-    from research_vault.storage import digest
-
-    root, _, _, agent, pipeline = vault
-    add_paper(vault)
-    pipeline.sync()
-    state = pipeline.state()
-    state.pop("recipe_policy")
-    state["papers"]["PAPER001"]["summary_recipe"] = stage_recipe(
-        pipeline.config, "literature", legacy=True
-    )
-    for record in state["concept_registry"]["documents"].values():
-        record["recipe"] = stage_recipe(pipeline.config, "concepts", legacy=True)
-    state["graph_recipe"] = digest(
-        [
-            stage_recipe(pipeline.config, role, legacy=True)
-            for role in ("concepts", "linking", "synthesis", "maintenance", "retrieval")
-        ]
-    )
-    pipeline.save(state)
-    assert pipeline.sync()["inference_operations"] == 0
-    state = pipeline.state()
-    state.pop("recipe_policy")
-    state["papers"]["PAPER001"]["summary_recipe"] = stage_recipe(
-        pipeline.config, "literature", legacy=True
-    )
-    pipeline.save(state)
-    instructions = root / "agents/literature.md"
-    instructions.write_text(instructions.read_text() + "\nNew scientific extraction instruction.\n")
-    previous = len(agent.calls)
-    # The established summary is kept; an explicit request uses the new instructions.
-    assert pipeline.sync()["inference_operations"] == 0
-    assert pipeline.sync(stage="summaries", resummarize=["PAPER001"])["inference_operations"] > 0
-    assert any(role == "literature" for role, _ in agent.calls[previous:])
-
-
 def test_rate_limit_cooldown_resumes_even_with_one_attempt_policy(vault):
     _, _, _, agent, pipeline = vault
     add_paper(vault)

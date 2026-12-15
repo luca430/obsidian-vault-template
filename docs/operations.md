@@ -15,17 +15,16 @@ provider boundaries. Authentication and required safety-flag checks occur before
 work requiring the configured runtimes; failure does not select another provider.
 Optional evaluation is observational and isolated from proposal integration.
 
-Existing Codex stage hashes/cache envelopes remain accepted. New cache envelopes
-include separately hashed metadata with provider, requested model, CLI version,
-instruction versions, validation status, warnings and available usage. Legacy
-entries cannot supply historical CLI versions or usage. Scientific source
+Cache envelopes include separately hashed metadata with provider, requested model,
+CLI version, instruction versions, validation status, warnings and available usage.
+State, caches and reviews written before version 2.0 are not upgraded; such vaults
+start over (see the README). Scientific source
 extraction remains independent of provider, model, and inference instructions.
 Each new inference recipe includes the resolved model (when reported), effort,
 prompt version and effective agent settings. A separate content identity pins
 successful results: changing runtime settings does not regenerate existing
 scientific notes. New inputs, changed scientific instructions/processing recipes,
-or explicit full reprocessing use the new profile. A one-time recipe-policy rebase
-retains successful existing notes and compatible legacy caches.
+or explicit full reprocessing use the new profile.
 
 ### Agent profiles and provider validation
 
@@ -188,8 +187,8 @@ Review Readiness validates active reviews independently and reports all blockers
 dependency diffs and concept candidates. New note snapshots live in private state.
 Link dependencies ignore only recognized generated graph lines, YAML presentation
 and display-only cssclasses; scientific prose, mathematics, identity, provenance,
-aliases and user additions remain dependencies. Legacy matching hashes can gain
-snapshots; stale legacy hashes are never silently rebased. Targeted `review refresh`
+aliases and user additions remain dependencies; a stale review is never silently
+rebased. Targeted `review refresh`
 registers a new pending link/claim version without inference or a collection sync,
 and supersedes the old review without copying its decision. A changed original
 claim source still requires source synchronization.
@@ -369,10 +368,10 @@ would leave approval/history inconsistent with the deleted/active identity.
 
 Install with `pip install -e '.[dev]'`. The package is editable, so updates to src
 are used by the CLI immediately. Role instruction changes, code changes and LLM runtime
-settings invalidate the relevant stage contracts and changed downstream inputs. Note layouts in
-Templates are documentation/manual reference; automatic summaries use the stable
-managed-section renderer in notes.py. Keep marker contracts backward compatible
-or provide a state/note migration. The current state schema is 1.
+settings invalidate the relevant stage contracts and changed downstream inputs. Generated
+notes use the managed-section renderer in notes.py; Templates/ holds only a personal-note
+template. Changing a marker contract needs a state/note migration. New vaults start at
+state schema 1; the first concept consolidation moves them to schema 2.
 
 The installed Python package is not a standalone vault initializer: scripts and
 agent rules must remain in the cloned vault. Create a new project with
@@ -390,7 +389,7 @@ do not force a whole-document rebuild. IDs, user regions,
 review payloads and approval/rejection decisions are preserved. A recovery journal
 always rolls back only its own current batch; it does not erase earlier document
 checkpoints. After a process dies, pending documents and unfinished reasoning resume
-from state and validated caches. See the README migration checklist before updating.
+from state and validated caches. See the README section "Updating, backups and privacy" before updating.
 
 Caches/staging are private source-bearing runtime data, ignored by Git. They grow
 without automatic garbage collection. While no run is active, clearing only caches
@@ -407,7 +406,8 @@ child attached supplies streaming progress and its real exit code without blocki
 Obsidian. Native mode selects the project venv; Windows-to-WSL mode translates the
 vault path with wslpath and runs the Linux venv under wsl.exe in that directory.
 Interactive shell profiles are not loaded. See the README's
-[Obsidian setup](../README.md#running-the-pipeline-from-obsidian) for PATH and updates.
+[installation steps](../README.md#install) for PATH, and
+[updating](../README.md#updating-backups-and-privacy).
 
 The plugin performs no scientific processing or direct note/approval/state writes.
 Apply Reviews first runs Python `apply --dry-run`, displays its paths/impacts for

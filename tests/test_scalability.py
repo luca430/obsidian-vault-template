@@ -382,9 +382,23 @@ def test_old_state_records_migrate_without_removing_decisions(vault):
     assert pipeline.status()["documents"]["papers"]["successful"] == ["PAPER001"]
 
 
-def test_large_personal_note_all_fragments_remain_within_graph_budget(vault):
-    from research_vault.processing import graph_batches
+def graph_batches(config, notes, changed, membership, passages):
+    """Linking requests for these notes alone, from a registry indexed without inference."""
+    from research_vault.registry import Registry
 
+    class IndexOnly:
+        full = False
+
+        def run(self, role, payload, validator):
+            return {"concepts": []}
+
+    registry = Registry()
+    for name, text in notes.items():
+        registry.update(config, name, text, {}, IndexOnly())
+    yield from registry.batches(config, notes, changed, membership, passages, {})
+
+
+def test_large_personal_note_all_fragments_remain_within_graph_budget(vault):
     config = vault[-1].config
     config.data["codex"] = {"max_input_chars": 16000, "output_reserve_chars": 2000}
     config.data["processing"] = {"graph_neighbors": 1, "graph_fragment_chars": 4000}

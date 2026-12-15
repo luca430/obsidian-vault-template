@@ -439,13 +439,6 @@ def counts(reviews: dict[str, dict], registry: dict) -> dict:
     }
 
 
-def refresh_pending(root: Path, registry: dict, notes: dict[str, str], reviews: dict) -> None:
-    """Migrate matching legacy baselines; never erase a stale proposal's differences."""
-    from .review_state import migrate_matching_dependencies
-
-    migrate_matching_dependencies(registry, notes)
-
-
 def relationship_present(text, target, relationship, source, notes, *, allow_untyped=True):
     for ref in references(text, source, notes):
         if ref.target == target:

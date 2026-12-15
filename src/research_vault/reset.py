@@ -19,7 +19,6 @@ from .storage import VaultError, atomic, digest, frontmatter, inside, now, read_
 
 # Pipeline entries that survive a reset: history, backups, the lock and pending requests.
 KEEP = {"logs", "backups", "run.lock", "cancel", ".gitkeep"}
-# The aggregate journal predates per-task receipts; it is dropped with the state.
 REQUEST = re.compile(r"(settings|review)-request-[a-f0-9]{32}\.json")
 SECTIONS = ("managed", "links")
 

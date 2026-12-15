@@ -12,7 +12,6 @@ from pathlib import Path
 from .storage import VaultError, VaultFiles, atomic, inside, now, read_json
 
 STATUSES = {"pending", "running", "completed", "failed", "deferred"}
-JOURNAL = ".pipeline/operations.json"
 RECEIPTS = ".pipeline/operations"
 # The status of every receipt, so status need not open each one. Derived state:
 # rebuilt whenever the receipts change, and never part of a reset plan.
@@ -20,14 +19,6 @@ INDEX = ".pipeline/operation-status.json"
 # An index is written only for a receipt folder unchanged for this long, so a later
 # change always gives the folder a different modification time.
 SETTLED_NS = 5_000_000_000
-
-
-def journal(root) -> dict:
-    """The original aggregate journal; per-task receipts supersede its entries."""
-    data = read_json(inside(root, JOURNAL), {"schema": 1, "operations": {}})
-    if data.get("schema") != 1 or not isinstance(data.get("operations"), dict):
-        raise VaultError("Invalid operation journal; restore it from backup")
-    return data
 
 
 def receipt_ids(files: VaultFiles) -> list[str]:
@@ -98,17 +89,12 @@ def deferred_operations(root) -> list[dict]:
     """The deferred task records, as OperationStore(root).records lists them, opening
     only the receipts of deferred tasks once the index is current."""
     files = VaultFiles(root)
-    records = dict(journal(root)["operations"])
-    statuses = receipt_statuses(root, files)
-    records.update(dict.fromkeys(statuses))  # Receipts supersede journal entries in place.
-    check_statuses({key: r for key, r in records.items() if key not in statuses})
     deferred = []
-    for key, record in records.items():
-        if key in statuses:
-            if statuses[key] != "deferred":
-                continue
-            record = receipt(files, key)
-            check_statuses({key: record})
+    for key, status in receipt_statuses(root, files).items():
+        if status != "deferred":
+            continue
+        record = receipt(files, key)
+        check_statuses({key: record})
         if record["status"] == "deferred":
             deferred.append(record)
     return deferred
@@ -116,10 +102,9 @@ def deferred_operations(root) -> list[dict]:
 
 class OperationStore:
     def __init__(self, root, *, recover_running=False):
-        # Accept the original aggregate journal too. Per-task files supersede its
-        # entries, avoiding quadratic rewrites for large collections.
+        # One receipt file per task avoids quadratic rewrites for large collections.
         self.directory = inside(root, RECEIPTS)
-        self.data = journal(root)
+        self.data = {"schema": 1, "operations": {}}
         # Tasks this process planned or changed: a run reports only its own work.
         self.touched: set[str] = set()
         files = VaultFiles(root)

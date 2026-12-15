@@ -96,22 +96,9 @@ def expected(root):
 def test_deferred_operations_match_the_full_journal(vault):
     root, *_ = vault
     assert deferred_operations(root) == []
-    store, keys = receipts(root)
-    # A legacy journal entry superseded by its receipt, and one without a receipt.
-    (root / ".pipeline/operations.json").write_text(
-        json.dumps(
-            {
-                "schema": 1,
-                "operations": {
-                    keys[2]: {"id": keys[2], "status": "deferred"},
-                    "f" * 64: {"id": "f" * 64, "status": "deferred"},
-                },
-            }
-        )
-    )
+    _, keys = receipts(root)
     assert deferred_operations(root) == expected(root)
-    # Journal entries keep their place; receipts replace them there.
-    assert [r["id"] for r in deferred_operations(root)] == ["f" * 64, keys[1]]
+    assert [r["id"] for r in deferred_operations(root)] == [keys[1]]
 
 
 def test_status_index_is_written_only_for_settled_receipts(vault):

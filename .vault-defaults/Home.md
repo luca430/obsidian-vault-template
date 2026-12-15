@@ -1,7 +1,7 @@
 # Research vault
 
-Open this folder as an Obsidian vault. Follow README.md to configure Zotero,
-Codex and the optional Shell Commands plugin. No external plugin is enabled here.
+Open this folder as an Obsidian vault. Follow README.md to install an agent (Codex
+or Claude Code), connect Zotero and enable the bundled Research Vault plugin.
 
 ## Pipeline status — generated
 

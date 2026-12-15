@@ -10,15 +10,15 @@ import yaml
 from conftest import decide, link
 from test_pipeline import add_paper, proposals
 
-from research_vault.agents import PROMPT_SUFFIX, SCHEMAS, AuthenticationError, Codex
+from research_vault.agents import PROMPT_SUFFIX, AuthenticationError, Codex
 from research_vault.cli import main
 from research_vault.config import ROLES, Config
 from research_vault.execution import launch
 from research_vault.pipeline import Pipeline
 from research_vault.processing import Processor
-from research_vault.recipes import VERSIONS, stage_recipe
+from research_vault.recipes import stage_recipe
 from research_vault.runtimes import ClaudeCode, LLMRunner
-from research_vault.storage import VaultError, digest, file_hash
+from research_vault.storage import VaultError
 
 
 def mock_runtimes(vault, monkeypatch, transform=None, missing=(), unauthenticated=()):
@@ -166,41 +166,6 @@ def test_mixed_provider_roles_and_model_overrides_use_shared_instructions(vault,
     assert pipeline.sync()["complete"] and len(calls) == before
     assert (root / "agents/linking.md").is_file()
     assert not (root / "agents/claude").exists()
-
-
-def legacy_recipe(config, role):
-    settings = config.data.get("codex", {})
-    return digest(
-        {
-            "algorithm": VERSIONS[role],
-            "schema": SCHEMAS[role],
-            "global_instructions": file_hash(config.root / "AGENTS.md"),
-            "role_instructions": file_hash(config.root / f"agents/{role}.md"),
-            "model": {k: settings.get(k) for k in ("model", "executable")},
-            "chunking": {k: config.processing(k) for k in ("chunk_chars", "chunk_context_chars")}
-            if role in {"literature", "manuscript"}
-            else {},
-            "upstream_extraction": stage_recipe(config, "extraction")
-            if role in {"literature", "manuscript"}
-            else None,
-        }
-    )
-
-
-def test_codex_legacy_cache_keys_and_envelopes_remain_compatible(vault):
-    root, _, _, agent, pipeline = vault
-    for role in ROLES:
-        assert stage_recipe(pipeline.config, role) != legacy_recipe(pipeline.config, role)
-    role, payload, result = "linking", {"notes": {}}, {"links": []}
-    key = digest([legacy_recipe(pipeline.config, role), role, payload])
-    path = root / f".pipeline/cache/relationship_proposals/{key}.json"
-    path.parent.mkdir(parents=True)
-    path.write_text(json.dumps({"key": key, "value_hash": digest(result), "value": result}))
-    processor = Processor(pipeline.config, agent, "test", lambda *a, **k: None)
-    assert processor.run(role, payload) == result
-    assert not agent.calls and processor.hits == 1
-    assert processor.operations[0]["legacy_cache"]
-    assert processor.operations[0]["provider"] == "codex"
 
 
 def test_provider_switch_reuses_extraction_and_switch_back_reuses_codex_inference(

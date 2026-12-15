@@ -255,42 +255,6 @@ def test_later_batches_reuse_a_pending_concept_instead_of_a_near_duplicate(vault
         assert "Concepts/mechanism" in (root / name).read_text(encoding="utf-8")
 
 
-def test_concepts_recorded_as_reasoned_but_never_linked_are_linked_once(vault):
-    """Vaults that marked approved concepts as reasoned at creation get one linking
-    pass for each concept never taken as a linking focus, and nothing more."""
-    import json
-
-    root, _, z, agent, pipeline = vault
-    write_notes(root)
-    agent.links = [link(source="My Notes/a.md")]
-    pipeline.sync()
-    state = pipeline.state()
-    pid = next(p for p, r in state["proposals"].items() if r["kind"] == "link")
-    decide(root, state, pid)
-    pipeline.apply()
-
-    # The earlier state: the concept recorded as reasoned, no queue, no policy marker.
-    path = root / ".pipeline/state.json"
-    state = json.loads(path.read_text(encoding="utf-8"))
-    state["graph_notes"].update(state.pop("link_focus"))
-    state.pop("concept_link_policy")
-    path.write_text(json.dumps(state), encoding="utf-8")
-
-    before = len(agent.calls)
-    assert Pipeline(pipeline.config, z, agent).sync()["complete"]
-    assert {(r, p["focus_fragment"]["note"]) for r, p in graph_calls(agent, before)} == {
-        ("linking", "Concepts/mechanism.md")
-    }
-
-    # Once linked, the upgrade finds nothing left to queue.
-    state = json.loads(path.read_text(encoding="utf-8"))
-    state.pop("concept_link_policy")
-    path.write_text(json.dumps(state), encoding="utf-8")
-    before = len(agent.calls)
-    assert Pipeline(pipeline.config, z, agent).sync()["complete"]
-    assert not graph_calls(agent, before)
-
-
 def test_new_concept_links_only_to_existing_notes(vault):
     """A just-approved concept is related to existing notes; links from it to concepts
     that do not exist are discarded, so approving its links creates no new notes."""

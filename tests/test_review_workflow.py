@@ -68,23 +68,6 @@ def test_scientific_change_shows_diff_and_refresh_creates_pending_without_infere
     assert "only condition A" in path.read_text()
 
 
-def test_legacy_stale_review_is_not_silently_rebased(vault):
-    root, _, _, _, pipeline = vault
-    pid, _ = two_links(vault)
-    import json
-
-    state = pipeline.state()
-    del state["proposals"][pid]["expected_notes"]
-    (root / ".pipeline/state.json").write_text(json.dumps(state))
-    source = root / "Literature/Synthetic item — PAPER001.md"
-    source.write_text(source.read_text() + "\nChanged scientific conclusion.\n")
-    report = pipeline.review_status()
-    item = next(i for i in report["items"] if i["id"] == pid)
-    assert item["state"] == "needs-revalidation"
-    assert item["differences"][0]["diff"] is None
-    assert "historical snapshot" in item["differences"][0]["reason"]
-
-
 def test_yaml_presentation_and_display_settings_do_not_invalidate_science():
     original = new_note("paper:1", "literature", "Title", "Equation: $x  + y$.")
     meta, body = frontmatter(original)

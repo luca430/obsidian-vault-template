@@ -370,35 +370,6 @@ class Processor:
             except VaultError:
                 return False
 
-        if not self.full and not self.tasks.records[logical_id].get("cache_path"):
-            namespace = "evaluations" if evaluation else NAMESPACES[role]
-            legacy_key = digest(
-                [stage_recipe(self.config, role, provider, legacy=True), role, payload]
-            )
-            legacy_path = inside(self.config.root, f".pipeline/cache/{namespace}/{legacy_key}.json")
-            try:
-                legacy = read_json(legacy_path)
-                if (
-                    isinstance(legacy, dict)
-                    and legacy.get("key") == legacy_key
-                    and legacy.get("value_hash") == digest(legacy.get("value"))
-                    and (
-                        "metadata" not in legacy
-                        or legacy.get("metadata_hash") == digest(legacy["metadata"])
-                    )
-                    and reusable_result(legacy["value"])
-                ):
-                    self.tasks.plan(
-                        logical_id, **{k: v for k, v in self.task_context.items() if k != "id"}
-                    )
-                    self.tasks.update(
-                        logical_id,
-                        "completed",
-                        cache_path=legacy_path.relative_to(self.config.root).as_posix(),
-                        cache_key=legacy_key,
-                    )
-            except VaultError:
-                pass
         try:
             result = self.cached(
                 "evaluations" if evaluation else NAMESPACES[role],
@@ -408,7 +379,7 @@ class Processor:
                 metadata=lambda: metadata,
             )
             if reused:
-                metadata.update(self.last_cache_metadata or {"legacy_cache": True})
+                metadata.update(self.last_cache_metadata or {})
             validate_output(role, result)
             check(result)
         except (VaultError, OSError, KeyboardInterrupt) as exc:
@@ -653,19 +624,3 @@ def terms(text):
             "title",
         }
     )
-
-
-def graph_batches(config, notes, changed, membership, passages, statuses=None):
-    """Standalone summary retrieval; the pipeline supplies its persistent Registry instead."""
-    from .registry import Registry
-
-    class IndexOnly:
-        full = False
-
-        def run(self, role, payload, validator):
-            return {"concepts": []}
-
-    registry = Registry()
-    for name, text in notes.items():
-        registry.update(config, name, text, {}, IndexOnly())
-    yield from registry.batches(config, notes, changed, membership, passages, statuses or {})
