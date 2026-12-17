@@ -10,7 +10,7 @@ from .storage import digest, file_hash, inside
 
 # These explicit versions cover implementation changes, independently of role instructions.
 VERSIONS = {
-    "extraction": 4,
+    "extraction": 5,
     "literature": 4,
     "overview": 1,
     "manuscript": 4,

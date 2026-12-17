@@ -108,6 +108,31 @@ def coverage_error(pages: list[dict]) -> str | None:
     return "Incomplete PDF coverage; " + "; ".join(missing) if missing else None
 
 
+# A page counts as a scan when a raster image covers most of it while its native text
+# covers little: the text is then an overlay, such as a digitization notice or a
+# download stamp, and the content is in the image. A searchable scan's invisible text
+# layer covers the page, and a digital page with a figure keeps its body text.
+SCAN_IMAGE_SHARE = 0.75
+SCAN_TEXT_SHARE = 0.15
+SCAN_OVERLAY_REASON = (
+    "Native text covers little of a page that is mostly an image (possibly a scan under "
+    "an overlaid notice); the image content is unverified"
+)
+
+
+def scanned_under_overlay(page) -> bool:
+    """Whether a page with native text is mostly an image that this text does not cover."""
+    try:
+        area = page.rect.get_area()
+        images = sum((page.rect & info["bbox"]).get_area() for info in page.get_image_info())
+        text = sum(
+            (page.rect & block[:4]).get_area() for block in page.get_text("blocks") if block[6] == 0
+        )
+    except Exception:
+        return False
+    return area > 0 and images >= SCAN_IMAGE_SHARE * area and text <= SCAN_TEXT_SHARE * area
+
+
 def extract_pdf_page(document, index: int, source: str, settings: dict) -> dict:
     record = {
         "source": source,
@@ -131,12 +156,15 @@ def extract_pdf_page(document, index: int, source: str, settings: dict) -> dict:
             record["extraction_status"] = "text"
     except Exception as exc:
         reasons.append(f"Native text extraction failed: {exc}")
-    if len("".join(record["text"].split())) >= settings["min_text_chars"]:
+    if len("".join(record["text"].split())) < settings["min_text_chars"]:
+        reasons.append(
+            "Insufficient extractable text (possibly blank or image-only; content unverified)"
+        )
+    elif scanned_under_overlay(page):
+        reasons.append(SCAN_OVERLAY_REASON)
+    else:
         record["incomplete"] = False
         return record
-    reasons.append(
-        "Insufficient extractable text (possibly blank or image-only; content unverified)"
-    )
     if settings["enabled"]:
         try:
             recognized = ocr_page(page, settings)

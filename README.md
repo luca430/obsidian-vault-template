@@ -735,8 +735,12 @@ ocr:
   min_text_chars: 10        # fewer non-whitespace characters = page without text
 ```
 
-Only pages without enough native text are rendered and sent to local Tesseract. If
-OCR is unavailable or fails, the document stays partial and keeps its usable text.
+Only pages without enough native text are rendered and sent to local Tesseract. A
+page that is mostly an image whose native text covers little of it, such as a scan
+under an archive's digitization notice or download stamp, also counts as lacking
+text: OCR reads it, and the overlaid text is kept alongside. A searchable scan's text
+layer and a digital page's body text around a figure are used as they are. If OCR is
+unavailable or fails, the document stays partial and keeps its usable text.
 Changing `enabled`, `executable`, `language`, `dpi` or `timeout_seconds` reprocesses
 only documents with pages that lacked text or were read by OCR; changing
 `min_text_chars` reprocesses every document.
@@ -994,7 +998,8 @@ research-vault-template/
 Each Zotero parent item is one job; each registered work is another. The PDFs are
 extracted page by page with PyMuPDF, recording for each page whether its text came
 from the PDF (`text`), from OCR (`ocr`) or could not be read (`unprocessed`). Pages
-with fewer than `ocr.min_text_chars` non-whitespace characters count as lacking text.
+with fewer than `ocr.min_text_chars` non-whitespace characters, or mostly covered by an
+image that their native text barely covers, count as lacking text.
 Main and supplementary attachments are summarized separately and then consolidated.
 
 Long documents are split along section and paragraph boundaries where headings allow,

@@ -132,6 +132,58 @@ def test_threshold_is_configurable_and_native_pages_do_not_invoke_ocr(tmp_path, 
     assert pages[0]["extraction_status"] == "text"
 
 
+NOTICE = "Publisher is collaborating with an archive to digitize and extend access."
+
+
+def scanned_page(document, *, notice=False, searchable=False, figure=False):
+    """A raster page; optionally under a native notice, with an invisible text layer, or
+    as a digital page whose figure leaves room for native body text."""
+    page = document.new_page(width=300, height=200)
+    with pymupdf.open() as raster:
+        original = raster.new_page(width=300, height=200)
+        original.insert_text((10, 50), RECOGNIZED, fontsize=8)
+        image = original.get_pixmap().tobytes("png")
+    page.insert_image(pymupdf.Rect(0, 0, 300, 110) if figure else page.rect, stream=image)
+    if notice:
+        page.insert_text((10, 10), NOTICE, fontsize=6)
+    if searchable:
+        # Invisible recognized text over the whole scan, as searchable scans carry.
+        page.insert_textbox(
+            page.rect + (5, 5, -5, -5), (NATIVE + " ") * 12, fontsize=9, render_mode=3
+        )
+    if figure:
+        page.insert_textbox(pymupdf.Rect(10, 115, 290, 195), (NATIVE + " ") * 8, fontsize=7)
+
+
+def test_scan_under_native_notice_is_recognized_with_ocr(tmp_path, monkeypatch):
+    path = tmp_path / "archive.pdf"
+    with pymupdf.open() as document:
+        scanned_page(document, notice=True)
+        scanned_page(document, searchable=True)
+        scanned_page(document, figure=True)
+        document.save(path)
+    calls = []
+
+    def recognize(page, settings):
+        calls.append(page.number)
+        return RECOGNIZED
+
+    monkeypatch.setattr(sources, "ocr_page", recognize)
+    pages = sources.pdf(path, "PDF00001", {"enabled": True})
+    # Only the overlaid scan needs OCR: the other pages carry their content as text.
+    assert calls == [0]
+    assert [p["extraction_status"] for p in pages] == ["ocr", "text", "text"]
+    assert NOTICE in pages[0]["text"] and RECOGNIZED in pages[0]["text"]
+    assert sources.extraction_complete(pages)
+    # Without OCR, the notice alone does not count as having read the page.
+    monkeypatch.setattr(sources, "ocr_page", lambda *a: pytest.fail("OCR is disabled"))
+    pages = sources.pdf(path, "PDF00001")
+    assert pages[0]["extraction_status"] == "text" and pages[0]["incomplete"]
+    assert sources.SCAN_OVERLAY_REASON in pages[0]["reason"]
+    assert "page 1" in sources.coverage_error(pages)
+    assert not pages[1]["incomplete"] and not pages[2]["incomplete"]
+
+
 def test_tesseract_adapter_streams_png_and_sets_timeout_without_shell(tmp_path, monkeypatch):
     path = make_pdf(tmp_path / "scan.pdf", ["scan"])
     monkeypatch.setattr(sources.shutil, "which", lambda name: "/synthetic path/tesseract")
