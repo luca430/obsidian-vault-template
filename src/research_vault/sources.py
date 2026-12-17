@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .cancellation import run_process
 from .config import OCR_DEFAULTS, Config
+from .macros import definitions
 from .paths import local_path
 from .storage import VaultError, digest, file_hash
 
@@ -275,8 +276,15 @@ def latex(config: Config, path: Path) -> tuple[list[dict], dict[str, str]]:
 
 def manuscript(config: Config, work: dict, pdf_reader=None) -> dict:
     path = config.authorized(work["source_path"])
+    macros: dict[str, dict] = {}
     if work["source_type"] == "latex":
         pages, hashes = latex(config, path)
+        # A chapter registered on its own needs the preamble that defines its commands.
+        if work.get("macros_path"):
+            preamble = config.authorized(work["macros_path"])
+            hashes[str(preamble)] = file_hash(preamble)
+            macros = definitions(preamble.read_text(encoding="utf-8"))
+        macros = definitions("\n".join(p["text"] for p in pages), macros)
     else:
         hashes = {str(path): file_hash(path)}
         pages = (
@@ -294,9 +302,12 @@ def manuscript(config: Config, work: dict, pdf_reader=None) -> dict:
                 "text": bibliography.read_text(encoding="utf-8"),
             }
         )
-    return {
+    document = {
         "metadata": work,
         "pages": pages,
         "files": hashes,
         "fingerprint": digest([work, hashes]),
     }
+    if macros:
+        document["latex_macros"] = macros
+    return document

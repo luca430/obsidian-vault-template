@@ -23,6 +23,7 @@ from .inference_errors import (
     InvalidOutput,
     provider_error,
 )
+from .macros import math_spans
 from .paths import is_wsl
 from .storage import VaultError, atomic, digest, file_hash, inside, now
 
@@ -162,34 +163,11 @@ def fits(config: Config, role: str, payload: dict, provider: str | None = None) 
 
 def _without_math(text: str) -> str:
     """Mask paired math spans for the Markdown-link check, without changing stored prose."""
-    closers = {"$": "$", "$$": "$$", r"\(": r"\)", r"\[": r"\]"}
     parts = []
     cursor = 0
-    opening = None
-    start = 0
-    line_end = len(text)
-    for match in re.finditer(r"\${1,2}|\\[()[\]]", text):
-        # An even number of preceding backslashes leaves the delimiter unescaped.
-        escape_start = match.start()
-        while escape_start > 0 and text[escape_start - 1] == "\\":
-            escape_start -= 1
-        if (match.start() - escape_start) % 2:
-            continue
-        delimiter = match.group()
-        if opening == "$" and match.start() >= line_end:
-            opening = None  # Inline math cannot consume later paragraphs.
-        if opening is not None:
-            if delimiter == closers[opening]:
-                parts.extend((text[cursor:start], " "))
-                cursor = match.end()
-                opening = None
-            continue
-        if delimiter in closers:
-            opening = delimiter
-            start = match.start()
-            line_end = text.find("\n", start)
-            if line_end < 0:
-                line_end = len(text)
+    for start, end, _, _ in math_spans(text):
+        parts.extend((text[cursor:start], " "))
+        cursor = end
     parts.append(text[cursor:])
     return "".join(parts)
 

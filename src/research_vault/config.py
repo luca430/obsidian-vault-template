@@ -554,14 +554,14 @@ class Config:
                 for k in ("id", "title", "document_type", "status", "source_type", "source_path")
             ):
                 raise VaultError("Work fields must be strings")
-            if work.get("bibliography_path") is not None and not isinstance(
-                work["bibliography_path"], str
-            ):
-                raise VaultError("bibliography_path must be a string")
+            for optional in ("bibliography_path", "macros_path"):
+                if work.get(optional) is not None and not isinstance(work[optional], str):
+                    raise VaultError(f"{optional} must be a string")
             if work["source_type"] not in {"pdf", "latex"}:
                 raise VaultError("source_type must be pdf or latex")
             seen.add(work["id"])
             self.authorized(work["source_path"])
-            if work.get("bibliography_path"):
-                self.authorized(work["bibliography_path"])
+            for optional in ("bibliography_path", "macros_path"):
+                if work.get(optional):
+                    self.authorized(work[optional])
         return works

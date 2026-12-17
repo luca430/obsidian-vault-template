@@ -945,7 +945,8 @@ var workFields = [
   ["document_type", "Document type", "For example, manuscript, thesis, or report."],
   ["status", "Status", "For example, draft or submitted."],
   ["source_path", "Source file", "Path to the main LaTeX or PDF file, absolute or relative to the vault."],
-  ["bibliography_path", "Bibliography file", "Optional path to a bibliography, under an authorized source folder."]
+  ["bibliography_path", "Bibliography file", "Optional path to a bibliography, under an authorized source folder."],
+  ["macros_path", "LaTeX macros file", "Optional preamble or macro file defining the commands of a LaTeX chapter registered on its own, so summaries use standard notation."]
 ];
 var shownLiterature = 50;
 var keyList = (value) => {

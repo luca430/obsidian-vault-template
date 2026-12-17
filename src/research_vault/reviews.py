@@ -332,9 +332,8 @@ def claim_proposal(result, warnings, context, registry, notes, changes, revised_
     path = registry[pid]["path"]
     if path in changes:
         heading = "Unverified draft for review" if warnings else "Draft for review"
-        changes[path] += (
-            f"\n## {heading}\n\n{DRAFT_EDIT_HINT}\n\n"
-            + summary_content(result, context["pages"], context["metadata"])
+        changes[path] += f"\n## {heading}\n\n{DRAFT_EDIT_HINT}\n\n" + summary_content(
+            result, context["pages"], context["metadata"]
         )
     return pid
 

@@ -381,9 +381,10 @@ def save_project(config, request):
         else:
             for name in state["works"].get(work["id"], {}).get("files", {}):
                 proposed.authorized(name)
-        bib = work.get("bibliography_path")
-        if bib and bib != previous.get("bibliography_path"):
-            accessible(proposed.authorized(bib), bib)
+        for optional in ("bibliography_path", "macros_path"):
+            value = work.get(optional)
+            if value and value != previous.get(optional):
+                accessible(proposed.authorized(value), value)
     # Papers already analyzed in full lose their detailed summary and leave the concept
     # graph; the user must confirm exactly those papers before anything is written.
     previous = set(config.data.get("literature", {}).get("summary_only", []))

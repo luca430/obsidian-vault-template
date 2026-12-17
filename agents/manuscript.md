@@ -40,3 +40,11 @@ are neighboring source text. Never present reconstructed mathematics as verified
 merely because it appears plausible.
 
 Use inline LaTeX mathematics with `$...$` and display mathematics with `$$...$$` in generated scientific prose. Preserve original evidence excerpts exactly. Do not invent or repair equations that cannot be reliably extracted.
+
+When supplied, `latex_macros` lists the manuscript's own command definitions, read
+from its preamble by Python: each name maps to its parameter count, optional default
+argument, replacement text and, for paired delimiters, the left and right delimiter.
+Use them to understand the notation. Generated prose must render without the
+manuscript's preamble, so write its mathematics with standard LaTeX commands rather
+than these personal ones; Python also expands any listed command that remains inside
+math in the title, summary and claim fields. Evidence quotes stay verbatim, macros included.

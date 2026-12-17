@@ -760,6 +760,13 @@ works:
     source_type: latex
     source_path: ../manuscript/main.tex
     bibliography_path: ../manuscript/references.bib
+  - id: chapter-geometry
+    title: Geometry chapter
+    document_type: chapter
+    status: drafting
+    source_type: latex
+    source_path: ../manuscript/geometry.tex
+    macros_path: ../manuscript/preamble.tex   # Defines the chapter's own commands.
   - id: report-001
     title: Project report
     document_type: report
@@ -774,6 +781,15 @@ followed recursively (relative to the including file, `.tex` added when omitted)
 cycles, macro-generated names and unbraced forms fail explicitly. No TeX engine or
 LaTeX command is ever run, and a bibliography is attribution only. A missing source
 or removed entry leaves the existing note in place with a warning.
+
+Personal commands such as `\R` or `\norm{x}` render in a note only once they are
+defined. Python reads `\newcommand`, `\renewcommand`, `\providecommand`, `\def`,
+`\let`, `\DeclareMathOperator` and `\DeclarePairedDelimiter[X]` definitions from the
+resolved source and, for a chapter registered without its preamble, from the optional
+`macros_path` file. The definitions are supplied to the manuscript agent, and Python
+expands them inside the math of the generated summary and claim statements, so the
+note uses standard LaTeX that Obsidian renders. Evidence quotes keep the source text
+verbatim. Delimited `\def` parameters and `xparse` commands are not expanded.
 
 ### Agents
 

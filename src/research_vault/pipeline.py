@@ -29,6 +29,7 @@ from .inference_errors import (
     OperationDeferred,
     RateLimited,
 )
+from .macros import expand_summary
 from .notes import (
     bibliography,
     diagnostics,
@@ -1256,7 +1257,9 @@ class Pipeline:
                 provider = self.config.runtime("manuscript")[0]
                 if provider in processor.blocked_providers:
                     raise OperationDeferred(processor.blocked_providers[provider])
-                result = processor.summarize("manuscript", source)
+                result = expand_summary(
+                    processor.summarize("manuscript", source), source.get("latex_macros", {})
+                )
                 if any(file_hash(Path(p)) != h for p, h in source["files"].items()):
                     raise VaultError("Manuscript changed while summarizing; retry sync")
                 content = summary_content(result, source["pages"], source["metadata"])
