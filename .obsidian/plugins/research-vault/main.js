@@ -2253,41 +2253,28 @@ var Network = class {
   }
   /** The ground around the cards of each question; that of neighbouring cards joins into one area. */
   drawAreas() {
-    for (const part of this.areas) part.remove();
+    for (const area of this.areas) area.remove();
     this.areas = [];
     if (!this.byQuestion) return;
     const groups2 = /* @__PURE__ */ new Map();
     for (const { path: path3, group } of this.groups()) groups2.set(group, [...groups2.get(group) ?? [], this.place(path3)]);
     const round2 = Math.min(24, CELL.x - CARD.width, CELL.y - CARD.height), edge = { x: (CELL.x - CARD.width - round2) / 2, y: (CELL.y - CARD.height - round2) / 2 };
     for (const [question, places] of groups2) {
-      const color = this.store.color(question || void 0), area = document.createElementNS(SVG2, "path");
+      const area = document.createElementNS(SVG2, "path");
       area.classList.add("research-log-area");
-      area.style.setProperty("--entry-color", color);
+      area.style.setProperty("--entry-color", this.store.color(question || void 0));
       area.setAttribute("stroke-width", String(round2));
       const at = (x, y) => `${Math.round(x)} ${Math.round(y)}`, taken2 = new Set(places.map(({ x, y }) => at(x, y)));
       area.setAttribute("d", places.flatMap(({ x, y }) => {
         const right = taken2.has(at(x + CELL.x, y)), below = taken2.has(at(x, y + CELL.y)), across = right && below && taken2.has(at(x + CELL.x, y + CELL.y));
         const ground = (wide, high) => {
-          const width2 = CARD.width + 2 * edge.x + (wide ? CELL.x : 0), height = CARD.height + 2 * edge.y + (high ? CELL.y : 0);
-          return `M ${x - edge.x} ${y - edge.y} h ${width2} v ${height} h ${-width2} Z`;
+          const width = CARD.width + 2 * edge.x + (wide ? CELL.x : 0), height = CARD.height + 2 * edge.y + (high ? CELL.y : 0);
+          return `M ${x - edge.x} ${y - edge.y} h ${width} v ${height} h ${-width} Z`;
         };
         return across ? [ground(true, true)] : [ground(right, false), ...below ? [ground(false, true)] : []];
       }).join(" "));
       this.ground.appendChild(area);
-      const top = Math.min(...places.map((place) => place.y)), first = places.filter((place) => place.y === top).sort((a, b) => a.x - b.x);
-      let width = CARD.width;
-      for (let next = 1; next < first.length && first[next].x - first[next - 1].x <= CELL.x; next++) width = first[next].x - first[0].x + CARD.width;
-      const title = this.world.createDiv({ cls: "research-log-area-title" }), text3 = this.store.log.entries.get(question)?.title ?? "No central question";
-      title.createEl("span", { text: text3 });
-      title.style.setProperty("--entry-color", color);
-      title.style.width = `${width}px`;
-      title.style.transform = `translate(${first[0].x}px, ${top - 8}px) translateY(-100%)`;
-      if (question) {
-        activate(title, `Central question: ${text3}`, () => this.select(question));
-        title.addEventListener("pointerenter", () => this.highlight({ path: question }));
-        title.addEventListener("pointerleave", () => this.highlight());
-      }
-      this.areas.push(area, title);
+      this.areas.push(area);
     }
   }
   card(entry, matches) {
@@ -2415,8 +2402,7 @@ var Network = class {
   }
   pan() {
     this.stage.addEventListener("pointerdown", (event) => {
-      const on = event.target;
-      if (event.button !== 0 || on.closest?.(".research-log-line") || on.closest?.(".research-log-area-title")) return;
+      if (event.button !== 0 || event.target.closest?.(".research-log-line")) return;
       const start = { x: event.clientX, y: event.clientY }, camera = { ...this.camera() };
       let moved = false;
       this.stage.setPointerCapture(event.pointerId);
@@ -2466,7 +2452,7 @@ var Network = class {
       this.apply();
       return;
     }
-    const x = this.byQuestion ? Math.max(40, (CELL.x - CARD.width) / 2 + 10) : 40, y = this.byQuestion ? Math.max(60, (CELL.y - CARD.height) / 2 + 10) : 40;
+    const x = this.byQuestion ? Math.max(40, (CELL.x - CARD.width) / 2 + 10) : 40, y = this.byQuestion ? Math.max(40, (CELL.y - CARD.height) / 2 + 10) : 40;
     const left = Math.min(...places.map((p) => p.x)) - x, right = Math.max(...places.map((p) => p.x)) + CARD.width + x;
     const top = Math.min(...places.map((p) => p.y)) - y, bottom = Math.max(...places.map((p) => p.y)) + CARD.height + y;
     const zoom = Math.max(zooms.min, Math.min(1, width / (right - left), height / (bottom - top)));

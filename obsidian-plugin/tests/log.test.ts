@@ -260,8 +260,8 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   const linked = JSON.stringify(log.state.places), by = (value: string) => { const input = labelled('Arrange cards'); input.value = value; input.events.get('change')!(); };
   const areas = () => tree(el).filter(node => node.classList.contains('research-log-area')).length;
   assert.equal(areas(), 0); by('question'); assert.deepEqual([areas(), card().length], [2, 6]);
-  assert.ok(texts(el).includes('No central question')); assert.equal(log.state.areas['Concepts/Balance.md'].group, 'Questions/Why.md');
-  labelled('Central question: Why is it balanced?').events.get('click')!(); assert.equal(log.state.selected, 'Questions/Why.md');
+  assert.equal(log.state.areas['Concepts/Balance.md'].group, 'Questions/Why.md');
+  assert.ok(!texts(world).includes('Why is it balanced?'), 'areas have no title'); view.select('Questions/Why.md');
   assert.deepEqual(card().filter(node => node.classList.contains('is-near')).length, 2, 'the cards of the question stand out');
   const why = vault.files.find(file => file.path === 'Questions/Why.md')!, area = JSON.stringify(log.state.areas); why.path = 'Questions/Reason.md'; log.renamed(why as never, 'Questions/Why.md');
   assert.equal(JSON.stringify(log.state.areas), area.replaceAll('Questions/Why.md', 'Questions/Reason.md'));

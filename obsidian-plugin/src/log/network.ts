@@ -14,9 +14,9 @@ const center = (place: Point): Point => ({ x: place.x + CARD.width / 2, y: place
 export class Network {
   private stage: HTMLElement;
   private world: HTMLElement;
-  // The tinted areas of the questions, behind everything, and their titles.
+  // The tinted areas of the questions, behind everything.
   private ground: SVGSVGElement;
-  private areas: (HTMLElement | SVGElement)[] = [];
+  private areas: SVGElement[] = [];
   private svg: SVGSVGElement;
   private cards = new Map<string, HTMLElement>();
   private lines = new Map<string, SVGGElement>();
@@ -92,16 +92,16 @@ export class Network {
 
   /** The ground around the cards of each question; that of neighbouring cards joins into one area. */
   private drawAreas(): void {
-    for (const part of this.areas) part.remove();
+    for (const area of this.areas) area.remove();
     this.areas = [];
     if (!this.byQuestion) return;
     const groups = new Map<string, Point[]>();
     for (const { path, group } of this.groups()) groups.set(group, [...groups.get(group) ?? [], this.place(path)]);
     const round = Math.min(24, CELL.x - CARD.width, CELL.y - CARD.height), edge = { x: (CELL.x - CARD.width - round) / 2, y: (CELL.y - CARD.height - round) / 2 };
     for (const [question, places] of groups) {
-      const color = this.store.color(question || undefined), area = document.createElementNS(SVG, 'path');
+      const area = document.createElementNS(SVG, 'path');
       area.classList.add('research-log-area');
-      area.style.setProperty('--entry-color', color); area.setAttribute('stroke-width', String(round));
+      area.style.setProperty('--entry-color', this.store.color(question || undefined)); area.setAttribute('stroke-width', String(round));
       const at = (x: number, y: number) => `${Math.round(x)} ${Math.round(y)}`, taken = new Set(places.map(({ x, y }) => at(x, y)));
       // Each card has its ground, and one that reaches over to the next cards closes the gaps.
       area.setAttribute('d', places.flatMap(({ x, y }) => {
@@ -113,20 +113,7 @@ export class Network {
         return across ? [ground(true, true)] : [ground(right, false), ...(below ? [ground(false, true)] : [])];
       }).join(' '));
       this.ground.appendChild(area);
-      // The title stands above the first card, as wide as the cards beside it allow.
-      const top = Math.min(...places.map(place => place.y)), first = places.filter(place => place.y === top).sort((a, b) => a.x - b.x);
-      let width = CARD.width;
-      for (let next = 1; next < first.length && first[next].x - first[next - 1].x <= CELL.x; next++) width = first[next].x - first[0].x + CARD.width;
-      const title = this.world.createDiv({ cls: 'research-log-area-title' }), text = this.store.log.entries.get(question)?.title ?? 'No central question';
-      title.createEl('span', { text });
-      title.style.setProperty('--entry-color', color); title.style.width = `${width}px`;
-      title.style.transform = `translate(${first[0].x}px, ${top - 8}px) translateY(-100%)`;
-      if (question) {
-        activate(title, `Central question: ${text}`, () => this.select(question));
-        title.addEventListener('pointerenter', () => this.highlight({ path: question }));
-        title.addEventListener('pointerleave', () => this.highlight());
-      }
-      this.areas.push(area, title);
+      this.areas.push(area);
     }
   }
 
@@ -250,8 +237,7 @@ export class Network {
 
   private pan(): void {
     this.stage.addEventListener('pointerdown', event => {
-      const on = event.target as Element;
-      if (event.button !== 0 || on.closest?.('.research-log-line') || on.closest?.('.research-log-area-title')) return;
+      if (event.button !== 0 || (event.target as Element).closest?.('.research-log-line')) return;
       const start = { x: event.clientX, y: event.clientY }, camera = { ...this.camera() };
       let moved = false;
       this.stage.setPointerCapture(event.pointerId);
@@ -297,8 +283,8 @@ export class Network {
     const places = this.entries.map(entry => this.place(entry.path));
     const { clientWidth: width, clientHeight: height } = this.stage;
     if (!places.length || !width || !height) { this.apply(); return; }
-    // Room for the areas and their titles.
-    const x = this.byQuestion ? Math.max(40, (CELL.x - CARD.width) / 2 + 10) : 40, y = this.byQuestion ? Math.max(60, (CELL.y - CARD.height) / 2 + 10) : 40;
+    // Room for the areas around the cards.
+    const x = this.byQuestion ? Math.max(40, (CELL.x - CARD.width) / 2 + 10) : 40, y = this.byQuestion ? Math.max(40, (CELL.y - CARD.height) / 2 + 10) : 40;
     const left = Math.min(...places.map(p => p.x)) - x, right = Math.max(...places.map(p => p.x)) + CARD.width + x;
     const top = Math.min(...places.map(p => p.y)) - y, bottom = Math.max(...places.map(p => p.y)) + CARD.height + y;
     const zoom = Math.max(zooms.min, Math.min(1, width / (right - left), height / (bottom - top)));
