@@ -85,6 +85,13 @@ def main() -> int:
         raise SystemExit("Python 3.11 or newer is required")
     if not shutil.which("git"):
         raise SystemExit("Git is required on this system")
+    # Debian and Ubuntu package this part of Python separately. Stop before creating
+    # anything rather than leave an unfinished vault.
+    if not args.skip_install and importlib.util.find_spec("ensurepip") is None:
+        raise SystemExit(
+            "This Python cannot create virtual environments. On Debian, Ubuntu or WSL run "
+            "`sudo apt install python3-venv`, then run this command again."
+        )
     target = target_path(args.target).resolve()
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise SystemExit(f"{target} already exists and is not an empty folder")

@@ -30,7 +30,6 @@ RELATION_LABELS = {
     "contradicts": "contradicts",
     "same-idea": "same idea as",
 }
-INVERSE = {"generalizes": "special-case", "special-case": "generalizes"}
 ARROW = " → "
 MANAGED_START, MANAGED_END = "<!-- managed:start -->", "<!-- managed:end -->"
 IDEAS, QUESTIONS = "## Core ideas", "## Open questions"

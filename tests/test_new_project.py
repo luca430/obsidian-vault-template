@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -162,3 +163,14 @@ def test_init_ignores_windows_launchers_seen_from_wsl(tmp_path, monkeypatch):
     root = starter_vault(tmp_path / "vault")
     assert initialize(root)["claude_executable"] is None
     assert Config.load(root, allow_unconfigured=True).data["claude"]["executable"] == "claude"
+
+
+def test_new_project_creates_nothing_when_python_lacks_venv(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("new_project", REPO / "scripts/new_project.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(sys, "argv", ["new_project.py", str(tmp_path / "vault")])
+    with pytest.raises(SystemExit, match="python3-venv"):
+        module.main()
+    assert not (tmp_path / "vault").exists()

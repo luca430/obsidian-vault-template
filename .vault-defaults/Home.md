@@ -17,7 +17,7 @@
 
 ## How to work
 
-Use the buttons of the Research sidebar, or the command palette (**Research: …**).
+Use the buttons of the Research sidebar, or the command palette (**Research Vault: …**).
 
 1. **Project Setup**: choose the Zotero collection, tick the papers to read, and add your
    own manuscripts.

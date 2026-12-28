@@ -120,7 +120,6 @@ def provider_choices(config):
             "label": LABELS[provider],
             "authenticated": authenticated,
             "message": message,
-            "login_command": "codex login" if provider == "codex" else "claude auth login",
             "models": model_choices(config, provider),
             "notice": "Login status does not guarantee access to every model. Model access is checked on actual requests; no inference is used to populate this list.",
         }

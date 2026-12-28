@@ -9,7 +9,6 @@ from .storage import VaultError
 
 class InferenceError(VaultError):
     code = "provider_failure"
-    retryable = False
 
     def __init__(self, message, *, retry_after=None):
         super().__init__(message)
@@ -18,17 +17,14 @@ class InferenceError(VaultError):
 
 class AllowanceExhausted(InferenceError):
     code = "allowance_exhausted"
-    retryable = True
 
 
 class RateLimited(InferenceError):
     code = "rate_limited"
-    retryable = True
 
 
 class InferenceTimeout(InferenceError):
     code = "inference_timeout"
-    retryable = True
 
 
 class ContextExhausted(InferenceError):
@@ -45,12 +41,10 @@ class InvalidModel(InferenceError):
 
 class InvalidOutput(InferenceError):
     code = "invalid_output"
-    retryable = True
 
 
 class OperationDeferred(InferenceError):
     code = "deferred"
-    retryable = True
 
 
 def provider_error(detail, provider, *, code=None):

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "research-vault-template"
 version = "2.0.0"
-description = "Review-driven Obsidian, Zotero and interchangeable LLM research vault"
+description = "An Obsidian research vault: short linked notes from Zotero papers and your own manuscripts, drafted by AI agents and approved by you"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

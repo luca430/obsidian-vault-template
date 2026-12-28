@@ -50,7 +50,6 @@ def test_provider_choices_check_login_without_inference(vault, catalog, monkeypa
     report = inspect_settings(catalog, check_providers=True)
     assert report["providers"]["codex"]["authenticated"] is True
     assert report["providers"]["claude"]["authenticated"] is False
-    assert "claude auth login" == report["providers"]["claude"]["login_command"]
     assert all(command[1:3] in (["login", "status"], ["auth", "status"]) for _, command, _ in calls)
     assert all("input" not in kwargs and not kwargs.get("shell") for _, _, kwargs in calls)
     assert before == {

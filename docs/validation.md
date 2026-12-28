@@ -4,7 +4,7 @@
 
 Run on Linux (WSL2) with synthetic PDFs, a mocked Zotero and mocked agents:
 
-- **Python: 288 tests.** They cover complete updates from documents to notes; that an update
+- **Python: 290 tests.** They cover complete updates from documents to notes; that an update
   writes no note before approval; links that wait for the other note; concepts from three
   works, with own chapters counted once; leads that develop in place; additions to existing
   concepts; edited, renamed and deleted notes; interrupted and resumed runs; allowance and
@@ -20,15 +20,20 @@ The Research Log, Reviews, Project Setup and sidebar were also rendered in a bro
 notes that the Python code had written, in a light and a dark theme, with a stand-in for
 Obsidian.
 
+## Used on a real project
+
+One small project (two papers and two chapters) was set up, updated, reviewed and explored
+in Obsidian on Windows, with Zotero on Windows and Python, Codex and Claude Code in WSL2.
+This was ordinary use by one person, not a systematic test.
+
 ## Not tested here
 
-- The plugin inside a real Obsidian window, including formulas, icons, themes and dragging.
-- Reading papers from a real Zotero library: only listing collections and papers, saving
-  the choice and previewing an update were checked against a running Zotero.
-- Real answers of Codex or Claude for the v2 instructions. The
-  quality of gists, links and concepts can only be judged on your own papers.
-- Real Tesseract recognition, and the plugin starting Python through `wsl.exe`.
-- The CI matrix (Windows; Python 3.11 and 3.13).
+- Obsidian on native Linux or macOS, and the whole tool on native Windows outside the
+  automated tests.
+- Large collections, and how good gists, links and concepts are in general: judge them on
+  your own papers.
+- Real Tesseract recognition.
+- Every appearance setting inside a real Obsidian window.
 
 ## Checklist for a first real project
 

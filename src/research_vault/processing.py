@@ -39,7 +39,6 @@ class Processor:
         self.progress, self.full = progress, full
         self.hits = 0
         self.calls = 0
-        self.completed_operations = 0
         self.operations = []
         self.evaluation_failures = []
         self.last_cache_metadata = None
@@ -353,7 +352,6 @@ class Processor:
             raise
         self.task_context = None
         self.record_operation({**metadata, "cached": reused})
-        self.completed_operations += 1
         comparison = self.config.data.get("llm", {}).get("evaluation", {})
         if not evaluation and comparison.get("enabled") and comparison["provider"] != selected:
             try:

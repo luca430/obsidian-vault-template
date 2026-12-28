@@ -41,9 +41,9 @@ ocr:
 source_roots: []
 
 llm:
-  default_provider: codex # Existing vaults without llm settings continue to use Codex.
+  default_provider: codex # or claude
   # Each agent uses a recommended model/effort for its provider unless you choose one
-  # (README: "Recommended models and effort"). false = CLI defaults.
+  # (README: "Agents and models"). false = CLI defaults.
   recommended_defaults: true
   defaults: {} # Override provider settings; agent settings override these defaults.
   # Agents: literature (reads papers), overview (opening pages only), manuscript (your own
@@ -65,8 +65,8 @@ llm:
   #   codex:
   #     YOUR_MODEL: {reasoning_efforts: [low, medium, high]}
   evaluation:
-    enabled: false # Extra inference/cost; results stay private and never create reviews.
-    provider: claude # Secondary runtime for scheduled jobs; same-provider comparisons are skipped.
+    enabled: false # true: also ask a second provider, at extra cost; its answers only stay in .pipeline/cache.
+    provider: claude # The second provider; skipped for agents that already use it.
 
 codex:
   executable: codex # Native binary or standard npm codex.cmd shim; local absolute paths allowed.
@@ -89,5 +89,5 @@ processing:
   link_candidates: 80 # Ideas of other works offered to the linking agent per document.
   chunk_chars: 60000 # A longer document is read in parts of about this size.
   chunk_context_chars: 600 # Neighbouring text supplied around each part.
-  overview_chars: 60000 # Opening characters read of a summary-only item.
+  overview_chars: 60000 # Opening characters read when only the opening pages are read.
   max_retry_attempts: 3 # Then a failing document waits for "Retry failed work" (sync --retry).

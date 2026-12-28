@@ -120,7 +120,7 @@ def shared_hubs(store, uses, threshold) -> set[str]:
     }
 
 
-def candidate_ideas(store, focus: str, uses: dict, limit: int) -> list[tuple[str, dict]]:
+def candidate_ideas(store, focus: str, limit: int) -> list[tuple[str, dict]]:
     """Ideas of other works most likely to connect, by shared notions and rare words."""
     work = store.documents[focus]["work"]
     others = [
@@ -181,7 +181,7 @@ def link_document(store, processor, focus: str, uses: dict, hubs: set[str]) -> l
     }
     while True:
         candidates = {
-            f"I{n}": pair for n, pair in enumerate(candidate_ideas(store, focus, uses, limit), 1)
+            f"I{n}": pair for n, pair in enumerate(candidate_ideas(store, focus, limit), 1)
         }
         payload = {
             "focus": {

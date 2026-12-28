@@ -28,6 +28,8 @@ def mock_runtimes(vault, monkeypatch, transform=None, missing=(), unauthenticate
             None if name in missing or name not in {"codex", "claude"} else f"/synthetic/bin/{name}"
         ),
     )
+    # A Claude Code installed on this computer must not stand in for a missing one.
+    monkeypatch.setattr("research_vault.runtimes.claude_executable", lambda: None)
 
     def run(command, **kwargs):
         provider = Path(command[0]).stem
@@ -447,3 +449,18 @@ def test_the_optional_comparison_run_never_affects_the_result(vault, monkeypatch
     assert report["complete"] and bool(report["evaluation_failures"]) is broken
     assert list((root / ".pipeline/cache/evaluations").glob("*.json"))
     assert "comparison" not in json.dumps(pipeline.reviews())
+
+
+def test_claude_installed_after_the_vault_is_found_outside_path(vault, monkeypatch):
+    root = vault[0]
+    monkeypatch.setattr("research_vault.agents.shutil.which", lambda name: None)
+    monkeypatch.setattr("research_vault.runtimes.claude_executable", lambda: "/home/x/bin/claude")
+    config = Config.load(root)
+    config.data["claude"] = {"executable": "claude"}
+    assert ClaudeCode(config).available() == "/home/x/bin/claude"
+    # A path the user configured is never replaced, and Codex has no such location.
+    config.data["claude"]["executable"] = "/opt/other/claude"
+    with pytest.raises(VaultError, match="unavailable"):
+        ClaudeCode(config).available()
+    with pytest.raises(VaultError, match="unavailable"):
+        Codex(config).available()

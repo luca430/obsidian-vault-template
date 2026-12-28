@@ -20,6 +20,7 @@ from .agents import (
 from .cancellation import run_process
 from .config import PROVIDERS, ROLES, Config
 from .inference_errors import InvalidModel, InvalidOutput, provider_error
+from .starter import claude_executable
 from .storage import VaultError, atomic, inside
 
 
@@ -63,6 +64,10 @@ class ClaudeCode(CLIAdapter):
         "--disable-slash-commands",
         "--system-prompt-file",
     )
+
+    def default_location(self, executable: str) -> str | None:
+        # The plugin starts Python without the shell profile that adds ~/.local/bin to PATH.
+        return claude_executable() if executable == "claude" else None
 
     # Deliberately unknown option used to ask the CLI's parser about a flag.
     probe_option = "--research-vault-unknown-option-probe"

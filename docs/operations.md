@@ -83,29 +83,19 @@ model IDs and efforts. A run-only provider (`sync --provider`) does not carry a 
 to the other provider. The plugin stages all choices until Save; Python validates them and
 refuses to save over a configuration that changed meanwhile.
 
-Codex translates effort to `-c model_reasoning_effort=...`; Claude uses `--effort`
-and `CLAUDE_CODE_MAX_OUTPUT_TOKENS`. Codex exec has no supported native output-token
-cap in this adapter, so that setting is rejected for Codex; output_reserve_chars
-remains an estimate for request budgeting. Character counts are not token counts.
-Claude's limits are subject to provider/model caps. Timeout applies to each CLI
-request, and retries happen only during eligible subsequent synchronization.
-Claude CLI transport retries and structured-output loops are bounded; automatic
-usage-limit continuation, watchdog retries and fallback models are disabled.
-See the official [Claude CLI reference](https://code.claude.com/docs/en/cli-reference),
-[environment variables](https://code.claude.com/docs/en/env-vars),
-[settings reference](https://code.claude.com/docs/en/settings-reference), and
-[Codex configuration reference](https://developers.openai.com/codex/config-reference/).
+Effort is passed to Codex as `-c model_reasoning_effort=...` and to Claude Code as `--effort`.
+`max_output_tokens` works only for Claude (`CLAUDE_CODE_MAX_OUTPUT_TOKENS`); Codex has no such
+limit, so the setting is refused there. `output_reserve_chars` is an estimate used when
+planning a request, in characters, not tokens. The timeout applies to each request.
 
-Malformed settings and provider-incompatible effort names fail before inference.
-An optional `llm.model_catalog` maps providers to allowed exact model IDs and
-`reasoning_efforts` (plus optional max_output_tokens ceiling); it is a locally
-maintained capability allowlist. Known Codex effort capabilities also use its
-local model metadata. Without a catalog, account access and unknown model support
-are checked by actual provider responses, without speculative validation requests.
-Explicit full Claude model substitutions are rejected. CLI aliases/defaults resolve
-according to the provider; an unreported actual model remains unknown in receipts.
-No replacement model/provider is selected after failure. Host-managed provider
-policies and account entitlements cannot be certified offline.
+Without a catalog, the provider decides on the first request whether the account can use a
+model; nothing is asked only to test it. If Claude Code answers with a different model than
+the full ID that was set, the answer is refused. The CLIs' own retries are limited, and
+continuing after a usage limit and fallback models are switched off: a failed request is
+tried again only by a later update. See the
+[Claude CLI reference](https://code.claude.com/docs/en/cli-reference), its
+[environment variables](https://code.claude.com/docs/en/env-vars) and the
+[Codex configuration reference](https://developers.openai.com/codex/config-reference/).
 
 ## Records of agent requests
 

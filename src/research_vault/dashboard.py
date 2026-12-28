@@ -20,7 +20,7 @@ def next_step(store) -> str:
     if status == "failed":
         return "Read the message in the Research sidebar, fix the cause, then press Update again."
     if store.pending():
-        return "Decide the pending reviews (Research: Open Reviews)."
+        return "Decide the pending reviews (Research Vault: Open Reviews)."
     if status == "incomplete_resumable":
         return "Press Update again; finished work is kept."
     return "Explore the Research Log. Press Update after adding papers or writing notes."

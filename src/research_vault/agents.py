@@ -339,9 +339,13 @@ class CLIAdapter:
         # Availability unknown to a local catalog is checked by the provider on the
         # request. No fallback model or extra validation inference is ever selected.
 
+    def default_location(self, executable: str) -> str | None:
+        """Where the CLI's own installer puts it, when PATH does not include that folder."""
+        return None
+
     def available(self) -> str:
         executable = self.config.data.get(self.provider, {}).get("executable", self.provider)
-        found = shutil.which(executable)
+        found = shutil.which(executable) or self.default_location(executable)
         if not found:
             raise VaultError(
                 f"{self.label} CLI unavailable; install it, log in, and configure {self.provider}.executable"

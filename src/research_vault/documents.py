@@ -124,7 +124,7 @@ def coverage_text(read: list[tuple[str, list[dict]]], missing: int, opening=None
     return " ".join(parts)
 
 
-def load_paper(config, item: dict, key: str, role: str, metadata: dict, processor) -> dict:
+def load_paper(config, item: dict, role: str, metadata: dict, processor) -> dict:
     chars = config.processing("overview_chars") if role == "overview" else None
     extracted, errors = [], []
     for attachment in item["attachments"]:
@@ -216,9 +216,7 @@ def papers(config, snapshot: dict, processor) -> list[Document]:
                 )
                 if readable
                 else None,
-                load=lambda i=item, k=key, r=role, m=metadata: load_paper(
-                    config, i, k, r, m, processor
-                ),
+                load=lambda i=item, r=role, m=metadata: load_paper(config, i, r, m, processor),
                 error=None
                 if readable
                 else "; ".join(a["error"] for a in files)

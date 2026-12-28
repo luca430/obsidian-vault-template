@@ -39,8 +39,8 @@ def load_state(root) -> dict:
     state = read_json(inside(root, STATE), initial_state())
     if not isinstance(state, dict) or state.get("schema") != SCHEMA:
         raise VaultError(
-            "This vault was created by an earlier version. Create a new vault for version 3; "
-            "earlier vaults are not converted."
+            "This vault's stored state has a form this tool cannot read. Restore "
+            ".pipeline/state.json from a backup, or create a new vault."
         )
     required = initial_state()
     if any(
@@ -170,10 +170,6 @@ class Store:
         self.changes[f"{READINGS}/{file_id(identity)}.json"] = json.dumps(
             value, ensure_ascii=False, indent=1
         )
-
-    def forget_reading(self, identity: str) -> None:
-        self._readings.pop(identity, None)
-        self.changes[f"{READINGS}/{file_id(identity)}.json"] = None
 
     def write_review(self, record: dict) -> None:
         self.reviews[record["id"]] = record

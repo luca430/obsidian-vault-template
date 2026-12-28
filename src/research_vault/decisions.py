@@ -248,7 +248,7 @@ def accept_links(store, links: list[dict], kept: set[str]) -> None:
                 store.state["rejected"].append(key)
 
 
-def byline(store, record: dict) -> str:
+def byline(record: dict) -> str:
     if record["kind"] == "manuscript":
         return f"Own work · {plain(record['metadata'].get('document_type', 'manuscript'))}"
     data = record["metadata"]
@@ -299,7 +299,7 @@ def approve_document(store, review: dict, item: dict) -> None:
     topics = [plain(t) for t in text_list(item, "topics", record.get("topics", []))]
     managed = source_managed(
         record["title"],
-        byline(store, record),
+        byline(record),
         reading["gist"],
         [
             bullet(i["text"], i["id"], references(store, identity, i))

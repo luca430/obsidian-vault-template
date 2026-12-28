@@ -5,7 +5,7 @@ from copy import deepcopy
 
 import yaml
 
-from .config import KEY, SUMMARY_ONLY_TAG, Config, load_yaml, tagged_summary_only
+from .config import KEY, Config, load_yaml, tagged_summary_only
 from .documents import bibliographic, short_label
 from .paths import accessible, local_path
 from .recipes import OCR_RUN_SETTINGS
@@ -203,7 +203,6 @@ def inspect_project(
         "works": works,
         **{k: config.data.get("literature", {}).get(k, []) for k in CHOICES},
         "include_new": config.include_new,
-        "summary_only_tag": SUMMARY_ONLY_TAG,
         "literature": literature,
         "literature_source": literature_source,
         "literature_error": literature_error,

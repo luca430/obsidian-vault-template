@@ -1,4 +1,4 @@
-# research-vault-template
+# Research Vault
 
 An Obsidian vault for scientific research, with a plugin and a local Python tool that
 read the papers you choose from Zotero and your own manuscripts, write short notes about
@@ -72,81 +72,35 @@ grows into a full concept, in the same note, once your documents say enough abou
 
 ## Install
 
+In short: install the programs below, log in to an agent, create a vault with one command,
+let Zotero answer local programs, and enable the plugin. The plugin is not in Obsidian's
+community list; it comes inside the vault you create.
+
 ### What you need
 
-- **Obsidian** (desktop; the mobile app cannot run local programs).
-- **Zotero 7** (desktop), with the PDFs of your collection downloaded locally.
-- **Python 3.11 or later** and **Git**.
-- **Node.js LTS**, if you install Codex with npm.
-- **Codex CLI or Claude Code** (or both), with an account that can use it.
-  Inference uses your plan's allowance or is billed to your account.
+- **[Obsidian](https://obsidian.md/download)** 1.8.7 or later (desktop; the mobile app
+  cannot run local programs).
+- **[Zotero 7](https://www.zotero.org/download/)** or later (desktop), with your papers in
+  a collection and their PDFs downloaded.
+- **[Python](https://www.python.org/downloads/) 3.11 or later** and
+  **[Git](https://git-scm.com/downloads)**. Check with `python3 --version` (Windows:
+  `py -3 --version`). On Debian, Ubuntu and WSL also run
+  `sudo apt install git python3-venv`; Ubuntu 22.04 has an older Python, 24.04 does not.
+- **[Node.js LTS](https://nodejs.org)**, only if you use Codex.
+- **Codex or Claude Code** (or both), with an account that can use it. Their work uses
+  your plan's allowance or is billed to your account.
 
 Supported setups: native **Linux**; native **Windows**; and **Windows desktop apps
 with WSL2** (Obsidian and Zotero on Windows, Python and the agents in Linux under
-WSL). macOS should work with the Linux commands but has not been tested.
+WSL). If you do not use WSL already, native Windows is simpler. macOS should work with the
+Linux commands but has not been tested.
 
-### 1. Get the tool and create a vault
+### 1. Install and log in to an agent
 
-Keep **one** checkout of this repository as the tool, and create one vault per
-project from it with `scripts/new_project.py`. Run that script with the Python of the
-system that will run the tool: Windows Python for native Windows, Linux Python for
-Linux and WSL. The script:
-
-- clones the tool into the new vault folder and points the vault's `origin` at the
-  tool, so `git pull` in the vault fetches updates;
-- creates the per-vault files: `Home.md`, Obsidian's settings, `config.yaml` and
-  `works.yaml` (never overwriting existing ones);
-- presets the plugin's execution mode (WSL for a vault on the Windows drive created
-  from WSL, native otherwise);
-- creates `.venv` and installs the Python package into it.
-
-It refuses a folder that exists and is not empty. Options: `--collection KEY` sets
-the Zotero collection now (you can also choose it later in Project Setup),
-`--library groups/ID` selects a group library, `--provider claude` makes Claude Code
-the default agent. `scripts/new_project.py --help` lists all options.
-
-**Linux / macOS**
-
-```bash
-git clone https://github.com/YOUR_ACCOUNT/research-vault-template.git ~/code/research-vault-template
-python3 ~/code/research-vault-template/scripts/new_project.py ~/Vaults/my-project
-```
-
-**Windows (PowerShell)**
-
-```powershell
-git clone https://github.com/YOUR_ACCOUNT/research-vault-template.git $HOME\code\research-vault-template
-py -3 $HOME\code\research-vault-template\scripts\new_project.py $HOME\Obsidian\Vaults\my-project
-```
-
-No virtual-environment activation or execution-policy change is needed.
-
-**Windows with WSL2.** Install WSL2 with
-[Microsoft's guide](https://learn.microsoft.com/windows/wsl/install) and keep Obsidian
-and Zotero installed on Windows. Inside WSL, keep the tool under your Linux home and
-create the vault on the Windows drive, giving its Windows path (the script translates
-it with `wslpath`):
-
-```bash
-git clone https://github.com/YOUR_ACCOUNT/research-vault-template.git ~/code/research-vault-template
-python3 ~/code/research-vault-template/scripts/new_project.py 'C:\Users\YOU\Obsidian\Vaults\my-project'
-```
-
-Open that same folder in Windows Obsidian. File operations on the Windows drive are
-slower than on Linux storage; that is the price of sharing the vault with the
-desktop apps. Use one WSL distribution consistently.
-
-Without the script: `git clone` the tool into the vault folder, create `.venv`, run
-`pip install -e '.[dev]'`, then `scripts/research.py init` with the vault's Python.
-`init` takes the same `--collection`, `--library` and `--provider` options and only
-adds missing files, so it is safe to repeat.
-
-### 2. Install and log in to an agent
-
-Install at least one of the two, **in the same environment as the vault's Python**:
-on WSL, inside the Linux distribution (a Windows installation or login is not seen
-from WSL). Log in once from a terminal; the tool uses that login and never stores
-credentials. Never put credentials in `config.yaml`.
+Install at least one of the two, **in the same environment as Python**: on WSL, inside
+the Linux distribution (a Windows installation or login is not seen from WSL). Log in once
+from a terminal; the tool uses that login and never stores credentials. Never put
+credentials in `config.yaml`.
 
 **Codex (OpenAI)** is the default agent. It needs Node.js.
 
@@ -155,6 +109,8 @@ npm install -g @openai/codex
 codex login            # opens a browser to sign in with your ChatGPT account
 codex login status     # should report that you are logged in
 ```
+
+If npm reports missing permissions on Linux or WSL, use `sudo npm install -g @openai/codex`.
 
 On Windows PowerShell use `npm.cmd install -g @openai/codex`, `codex.cmd login` and
 `codex.cmd login status`. See the
@@ -176,17 +132,80 @@ On Windows PowerShell run `irm https://claude.ai/install.ps1 | iex` (or
 `winget install Anthropic.ClaudeCode`), then the same `claude` commands. The
 [CLI reference](https://code.claude.com/docs/en/cli-reference) describes them.
 
-To make Claude Code the default, create the vault with `--provider claude`, or later
-choose **Default provider: Claude Code** in the plugin's agent settings. You can
+To make Claude Code the default, create the vault with `--provider claude` (next step), or
+later choose **Default provider: Claude Code** in the plugin's agent settings. You can
 also mix: each agent can use either provider ([Agents and models](#agents-and-models)).
 
 **WSL note.** Obsidian starts Linux programs without loading your shell profile
-(`~/.bashrc`), so `node`, `codex` and `claude` must be on the standard PATH of
-non-interactive WSL processes. If they are installed through nvm or another
-profile-based setup, set the full Linux path in `config.yaml`
-(`codex.executable: /home/you/.nvm/versions/node/v22/bin/codex`, likewise
-`claude.executable`). Check with `command -v node codex claude`: they must be Linux
-paths, not Windows `.exe`/`.cmd` files, which the tool rejects under WSL.
+(`~/.bashrc`). Claude Code is found where its installer puts it. `codex` **and** `node`
+must be in a standard folder such as `/usr/bin` or `/usr/local/bin`. If you installed them
+with nvm, link both there:
+
+```bash
+sudo ln -s "$(command -v node)" "$(command -v codex)" /usr/local/bin/
+```
+
+Check with `command -v node codex claude`: these must be Linux paths, not Windows
+`.exe`/`.cmd` files or paths under `/mnt/c`, which do not work under WSL.
+
+### 2. Get the tool and create a vault
+
+Keep **one** checkout of this repository as the tool, and create one vault per
+project from it with `scripts/new_project.py`. Run that script with the Python of the
+system that will run the tool: Windows Python for native Windows, Linux Python for
+Linux and WSL. Run the two commands for your system; the last lines printed are your
+next steps.
+
+**Linux / macOS**
+
+```bash
+git clone https://github.com/luca430/obsidian-vault-template.git ~/code/obsidian-vault-template
+python3 ~/code/obsidian-vault-template/scripts/new_project.py ~/Vaults/my-project
+```
+
+**Windows (PowerShell)**
+
+```powershell
+git clone https://github.com/luca430/obsidian-vault-template.git $HOME\code\obsidian-vault-template
+py -3 $HOME\code\obsidian-vault-template\scripts\new_project.py $HOME\Obsidian\Vaults\my-project
+```
+
+No virtual-environment activation or execution-policy change is needed.
+
+**Windows with WSL2.** Install WSL2 with
+[Microsoft's guide](https://learn.microsoft.com/windows/wsl/install) and keep Obsidian
+and Zotero installed on Windows. Inside WSL, keep the tool under your Linux home and
+create the vault on the Windows drive, giving its Windows path (the script translates
+it with `wslpath`):
+
+```bash
+git clone https://github.com/luca430/obsidian-vault-template.git ~/code/obsidian-vault-template
+python3 ~/code/obsidian-vault-template/scripts/new_project.py 'C:\Users\YOU\Obsidian\Vaults\my-project'
+```
+
+Open that same folder in Windows Obsidian. File operations on the Windows drive are
+slower than on Linux storage; that is the price of sharing the vault with the
+desktop apps. Use one WSL distribution consistently.
+
+**What the script does.** It:
+
+- clones the tool into the new vault folder and points the vault's `origin` at the
+  tool, so `git pull` in the vault fetches updates;
+- creates the per-vault files: `Home.md`, Obsidian's settings, `config.yaml` and
+  `works.yaml` (never overwriting existing ones);
+- presets the plugin's execution mode (WSL for a vault on the Windows drive created
+  from WSL, native otherwise);
+- creates `.venv` and installs the Python package into it.
+
+It refuses a folder that exists and is not empty. Options: `--collection KEY` sets
+the Zotero collection now (you can also choose it later in Project Setup),
+`--library groups/ID` selects a group library, `--provider claude` makes Claude Code
+the default agent. `scripts/new_project.py --help` lists all options.
+
+**Without the script:** `git clone` the tool into the vault folder, create `.venv`, run
+`pip install -e '.[dev]'`, then `scripts/research.py init` with the vault's Python.
+`init` takes the same `--collection`, `--library` and `--provider` options and only
+adds missing files, so it is safe to repeat.
 
 ### 3. Enable Zotero's local API
 
@@ -196,7 +215,8 @@ an update. No API key is needed; the tool only reads.
 
 **WSL only:** WSL must reach Windows Zotero through `localhost`. On Windows 11 22H2
 or later, add this to `%UserProfile%\.wslconfig` (merge with existing settings),
-then run `wsl --shutdown` from PowerShell (this stops all distributions):
+then run `wsl --shutdown` from PowerShell (this stops all distributions). On older Windows
+use the native Windows setup instead:
 
 ```ini
 [wsl2]
@@ -252,6 +272,12 @@ through the steps; the highlighted button is the next one.
    **Also read papers added to the collection later**.
 3. **Your own works** (optional). Give each a title and its main `.tex` or `.pdf` file,
    and list the folders that may be read. Originals are never changed.
+   - **Long works:** for a thesis or a book, add the chapters you want one by one, each
+     with its own file, and do not add the whole work as well. Each chapter gets its own
+     short note, and after a change only that chapter needs reading again.
+   - **LaTeX macros file:** only for a chapter added on its own. It is the `.tex` or `.sty`
+     file with your `\newcommand` definitions, often the preamble; without it, your own
+     commands do not display in the note. Leave it empty if you have none.
 4. **Scanned PDFs (OCR)** (optional). Pages without selectable text are reported as not
    read unless OCR is on. Install Tesseract and its language data in the same environment
    as Python (on WSL: Linux Tesseract). OCR runs locally; its text is marked in the notes,
@@ -276,6 +302,16 @@ it. Start with a handful of papers, and add the rest when you like the result.
 
 It also helps to write three to six **central questions** first (**New question**). Each
 gives its papers and concepts a color, and agents suggest which question a paper belongs to.
+A good question is broad enough for several papers, with a few sentences on what belongs to
+it:
+
+> **How do cities change the local climate?**
+> Measurements and models of temperature, wind and rain in built areas, and what causes the
+> differences from the countryside. Not global climate change itself.
+
+A question added later is suggested only for documents linked after that. For earlier notes,
+add it to their `investigations` property yourself, as a link to the question's note, such as
+`"[[How do cities change the local climate]]"`.
 
 ## Daily use
 
@@ -349,7 +385,8 @@ formulas and the notes that link to it.
   Untick a relationship in the legend to hide its lines. Cards stay where they are.
 
   Two entries share one line. With several links it shows a contradiction first, then
-  another stated relationship; `+1` counts the others.
+  another stated relationship; `+8` means that eight more links join the same two entries.
+  Mentions count too, such as the sources a concept note cites. Click the line to see all.
 - Click a line to read the two statements it connects. A curved line only avoids a card
   that stands in between.
 - Point at a card or a line to highlight what it connects; the rest fades. Click an empty
@@ -523,8 +560,10 @@ defined. Python reads `\newcommand`, `\renewcommand`, `\providecommand`, `\def`,
 `\let`, `\DeclareMathOperator` and `\DeclarePairedDelimiter[X]` definitions from the
 resolved source and, for a chapter registered without its preamble, from the optional
 `macros_path` file. The definitions are supplied to the manuscript agent, and Python
-expands them inside the math of the generated note, so it uses standard LaTeX that Obsidian renders. Evidence quotes keep the source text
-verbatim. Delimited `\def` parameters and `xparse` commands are not expanded.
+expands them inside the math of the generated note, so it uses standard LaTeX that
+Obsidian renders. Files that the macros file itself includes are not followed. Evidence
+quotes keep the source text verbatim. Delimited `\def` parameters and `xparse` commands are
+not expanded.
 
 ### Agents
 
@@ -573,13 +612,15 @@ output; full reports are in `.pipeline/logs/`.
 
 | Symptom | What to do |
 | --- | --- |
+| *This Python cannot create virtual environments* | On Debian, Ubuntu and WSL: `sudo apt install python3-venv`, then create the vault again |
+| The plugin is not listed in Obsidian | Open the vault folder itself, not the folder above it, and reload Obsidian |
 | Zotero closed, connection refused | Open Zotero and wait for it to load. On WSL check mirrored networking ([Install](#3-enable-zoteros-local-api)) |
 | Zotero HTTP 403 | Enable the local API in Zotero's Advanced settings |
 | A paper is listed under *Could not be read* | Download its PDF in Zotero (OneDrive: **Always keep on this device**), then **Update** |
 | Pages without text | Turn on OCR; the note states what was not read |
 | Encrypted PDF | Provide an unencrypted copy |
 | Manuscript or included file not found | Check the file and the folders that may be read in Project Setup |
-| Codex or Claude not found | Restart Obsidian after installing; on WSL see the PATH note in [Install](#2-install-and-log-in-to-an-agent) |
+| Codex or Claude not found | Restart Obsidian after installing; on WSL see the PATH note in [Install](#1-install-and-log-in-to-an-agent) |
 | Login or model error | Run `codex login status` or `claude auth status` in the same environment; choose a model your account can use |
 | Missing agent flags | Update the CLI; the tool never runs an agent with weaker restrictions |
 | Usage allowance exhausted | The update stops and keeps finished work; press **Update** when the allowance is back |
@@ -599,9 +640,6 @@ output; full reports are in `.pipeline/logs/`.
 - *Virtual environment:* a Windows `.venv` cannot be used from WSL, nor the reverse.
   Create it with the Python of the environment the plugin uses.
 
-Do not delete `.pipeline/state.json` or review files to "fix" a run: you would lose
-your approval and rejection history. Fix the cause and run the same operation again;
-
 Do not delete `.pipeline/state.json` to "fix" a run: the tool would forget your decisions
 and what it read. An interrupted write is recovered automatically by the next run.
 
@@ -617,9 +655,6 @@ A vault made with `scripts/new_project.py` is a Git clone of the tool:
    `.venv\Scripts\python.exe -m pip install -e .[dev]`).
 4. `scripts/research.py init` with the vault's Python, to add new starter files.
 5. Reload the plugin and run **Check setup**.
-
-**Vaults made before this version are not converted**: notes, reviews and settings have a
-different form. Create a new vault and copy your own notes and `works.yaml` into it.
 
 **Moving from native Windows to WSL:** create a new Linux `.venv` (never share one
 between Windows and Linux), log in to the agents inside WSL, choose WSL in the plugin
