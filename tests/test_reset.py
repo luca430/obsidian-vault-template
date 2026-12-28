@@ -6,28 +6,29 @@ import os
 import zipfile
 
 import pytest
-from conftest import decide, link
-from test_pipeline import add_paper, git_init, proposals
+from conftest import add_paper, approve, git_init
 
 from research_vault import reset
 from research_vault.cli import main
 from research_vault.storage import VaultError
 
-LITERATURE = "Literature/Synthetic item — PAPER001.md"
+LITERATURE = "Literature/First.md"
+CONCEPT = "Concepts/stochastic work.md"
+LEAD = "Concepts/Unexplored.md"
 PERSONAL = "My Notes/idea.md"
 
 
 def synced(vault):
-    """A vault with a summary, an applied concept, pending reviews and a personal note."""
+    """A vault with paper notes, a concept, a lead and a personal note."""
     root, _, _, agent, pipeline = vault
-    add_paper(vault)
-    (root / PERSONAL).write_text("Synthetic scientific evidence. A personal hypothesis.\n")
-    agent.links = [link()]
+    for n, title in enumerate(("First", "Second", "Third"), 1):
+        add_paper(vault, n, title)
+        agent.ideas[title] = [(f"{title} uses work.", ["stochastic work"], True)]
+    (root / PERSONAL).write_text("A personal hypothesis.\n")
+    (root / LEAD).write_text("---\nkind: concept\nstatus: lead\n---\n# Unexplored\n")
     pipeline.sync()
-    first = next(iter(proposals(pipeline, "link")))
-    decide(root, pipeline.state(), first, "approved")
-    pipeline.apply(proposal_ids=[first])
-    assert (root / "Concepts/mechanism.md").exists()
+    approve(pipeline)
+    assert (root / CONCEPT).exists()
     git_init(root)
     return root, pipeline
 
@@ -37,8 +38,9 @@ def test_preview_changes_nothing_and_lists_what_would_go(vault):
     before = sorted(p for p in root.rglob("*") if p.is_file())
     preview = reset.plan(pipeline)
     assert sorted(p for p in root.rglob("*") if p.is_file()) == before
-    assert set(preview["generated_notes"]) == {LITERATURE, "Concepts/mechanism.md"}
-    assert preview["review_files"] and preview["pipeline_files"]
+    assert {LITERATURE, CONCEPT} < set(preview["generated_notes"])
+    assert LEAD not in preview["generated_notes"]
+    assert preview["pipeline_files"]
     assert preview["notes_with_your_additions"] == []
     kept = reset.plan(pipeline, keep_cache=True)
     assert kept["pipeline_files"] < preview["pipeline_files"]
@@ -52,15 +54,15 @@ def test_reset_removes_sync_output_after_a_verified_backup(vault):
     personal = (root / PERSONAL).read_bytes()
     home = root / "Home.md"
     home.write_text(home.read_text(encoding="utf-8") + "\nMY PROJECT PLAN\n", encoding="utf-8")
-    assert "Papers summarized in depth: 1" in home.read_text(encoding="utf-8")
+    assert "- Papers: 3" in home.read_text(encoding="utf-8")
     preview = reset.plan(pipeline)
     assert preview["notes_with_your_additions"] == [LITERATURE]
     with pytest.raises(VaultError, match="preview the reset again"):
         reset.execute(pipeline, "0" * 64)
     result = reset.execute(pipeline, preview["plan_token"])
     assert result["deleted"] == preview["files"]
-    assert not note.exists() and not (root / "Concepts/mechanism.md").exists()
-    assert not [p for p in (root / "Reviews").rglob("*.md")]
+    assert not note.exists() and not (root / CONCEPT).exists()
+    assert (root / LEAD).exists()
     assert not (root / ".pipeline/state.json").exists()
     assert not (root / ".pipeline/cache").exists()
     # Kept: personal notes, configuration, instructions, logs and the backup itself.
@@ -69,16 +71,15 @@ def test_reset_removes_sync_output_after_a_verified_backup(vault):
     assert (root / ".pipeline/logs/events.jsonl").exists()
     with zipfile.ZipFile(root / result["backup"]) as archive:
         assert "My own remark." in archive.read(LITERATURE).decode("utf-8")
-        assert "Papers summarized in depth: 1" in archive.read("Home.md").decode("utf-8")
+        assert "- Papers: 3" in archive.read("Home.md").decode("utf-8")
     # The dashboard describes the emptied vault; the user's part of Home.md stays.
     text = home.read_text(encoding="utf-8")
-    assert "**Status:** Not started" in text and "Papers summarized in depth: 0" in text
-    assert "Last run: never" in text and "Warnings: 0" in text and "MY PROJECT PLAN" in text
+    assert "**Status:** Not started" in text and "- Papers: 0" in text
+    assert "MY PROJECT PLAN" in text
     # A fresh state: the next sync starts over.
-    state = pipeline.state()
-    assert state["proposals"] == {} and state["papers"] == {}
-    assert pipeline.sync()["works"] == []
-    assert note.exists()
+    assert pipeline.reviews() == {"reviews": []}
+    assert pipeline.status()["status"] == "not_started"
+    assert len(pipeline.sync()["read"]) == 3
 
 
 def test_reset_can_keep_cached_agent_outputs(vault):
@@ -89,6 +90,7 @@ def test_reset_can_keep_cached_agent_outputs(vault):
     assert (root / ".pipeline/cache").exists()
     calls = len(agent.calls)
     pipeline.sync()
+    approve(pipeline)
     assert (root / LITERATURE).exists()
     assert not [r for r, _ in agent.calls[calls:] if r == "literature"]  # Reused, not paid again.
 

@@ -1,54 +1,44 @@
 """Start over: remove what synchronization produced, after a verified backup.
 
-Removes generated notes (literature, manuscript and concept notes), review files,
-review history and pipeline state, and optionally the cache of agent outputs. The
-generated status section of Home.md is cleared (and backed up). It never
-touches personal notes, configuration, works.yaml, agent instructions, manuscript
-sources or Zotero. A preview lists everything first; execution requires the preview's
-token, a clean tracked Git tree and a verified ZIP backup of every removed file.
+Removes the notes the tool generated, and the pipeline's readings, reviews and state, and
+optionally the cache of agent outputs. The generated status section of Home.md is cleared
+(and backed up). It never touches personal notes, leads and central questions, which the
+user wrote, nor settings, agent instructions, manuscript sources or Zotero. A preview
+lists everything first; execution requires the preview's token, a clean tracked Git tree
+and a verified ZIP backup of every removed file.
 """
 
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 
-from .notes import new_note, read_notes
+from .backup import checkpoint
+from .dashboard import render
+from .entries import ADDITIONS, CONNECTIONS, MANAGED_END, MANAGED_START, properties, read_notes
 from .operations import INDEX
-from .reviews import checkpoint
-from .storage import VaultError, atomic, digest, frontmatter, inside, now, read_json
+from .storage import VaultError, atomic, digest, inside, now, read_json, replace_section
+from .store import body, initial_state
 
 # Pipeline entries that survive a reset: history, backups, the lock and pending requests.
 KEEP = {"logs", "backups", "run.lock", "cancel", ".gitkeep"}
 REQUEST = re.compile(r"(settings|review)-request-[a-f0-9]{32}\.json")
-SECTIONS = ("managed", "links")
 
 
-def skeleton(text: str) -> str:
-    """The note without frontmatter and without the content of Python-owned sections."""
-    _, body = frontmatter(text)
-    for section in SECTIONS:
-        body = re.sub(
-            rf"<!-- {section}:start -->.*?<!-- {section}:end -->",
-            f"<!-- {section}:start --><!-- {section}:end -->",
-            body,
-            flags=re.S,
-        )
-    return " ".join(body.split())
-
-
-TEMPLATE = skeleton(new_note("template", "concept", "Template", "Template"))
+def additions(text: str) -> str:
+    """What the user wrote outside the generated section."""
+    outside = re.sub(
+        rf"{re.escape(MANAGED_START)}.*?{re.escape(MANAGED_END)}", "", body(text), flags=re.S
+    )
+    return " ".join(outside.replace(ADDITIONS.strip(), "").split())
 
 
 def generated(text: str) -> bool:
-    try:
-        return frontmatter(text)[0].get("generated") is True
-    except VaultError:
-        return False
+    return properties(text).get("generated") is True
 
 
 def linked(text: str) -> bool:
-    match = re.search(r"<!-- links:start -->(.*?)<!-- links:end -->", text, flags=re.S)
-    return bool(match and match.group(1).strip())
+    return "[[" in text.partition(f"\n{CONNECTIONS}\n")[2]
 
 
 def completed(root, name: str) -> bool:
@@ -88,7 +78,7 @@ def survey(pipeline, keep_cache: bool) -> tuple[dict, list[str]]:
     root = pipeline.root
     pipeline.progress("Listing what a reset removes")
     if inside(root, ".pipeline/transaction.json").exists():
-        raise VaultError("An interrupted transaction exists; run Sync once to recover it first")
+        raise VaultError("An interrupted transaction exists; run Update once to recover it first")
     notes = read_notes(root)
     produced = sorted(n for n, t in notes.items() if generated(t))
     pipeline_files = []
@@ -110,16 +100,14 @@ def survey(pipeline, keep_cache: bool) -> tuple[dict, list[str]]:
             # those, and drop failed or unfinished ones so nothing old is retried.
             found = [f for f in found if not completed(root, f)]
         pipeline_files += found
-    reviews = files_under(root, "Reviews")
-    files = produced + reviews + pipeline_files
+    files = produced + pipeline_files
     return {
         "keep_cache": keep_cache,
         "generated_notes": produced,
-        "review_files": len(reviews),
         "pipeline_files": len(pipeline_files),
         "files": len(files),
         # Edits outside the generated sections: removed too, but recoverable from the backup.
-        "notes_with_your_additions": [n for n in produced if skeleton(notes[n]) != TEMPLATE],
+        "notes_with_your_additions": [n for n in produced if additions(notes[n])],
         # Approved links Python added to your own notes; they are left in place.
         "personal_notes_with_links": sorted(
             n for n, t in notes.items() if not generated(t) and linked(t)
@@ -135,13 +123,12 @@ def fresh_home(pipeline) -> str | None:
 
     None when there is no Home.md or it has no generated status section to rewrite.
     """
-    from .pipeline import initial_state
-
-    if not inside(pipeline.root, "Home.md").is_file():
+    path = inside(pipeline.root, "Home.md")
+    if not path.is_file():
         return None
-    pipeline.last_progress = None
+    empty = SimpleNamespace(state=initial_state(), documents={}, concepts={}, pending=list)
     try:
-        return pipeline.dashboard(initial_state(), {})
+        return replace_section(path.read_text(encoding="utf-8"), "dashboard", render(empty))
     except VaultError:
         return None
 

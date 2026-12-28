@@ -12,20 +12,15 @@ attachments:
   overrides: {} # {ABCDEFGH: main, IJKLMNPQ: supplementary, RSTUVWXY: ignore}
   # Alternatively tag attachments research-vault:main or research-vault:supplementary.
 
-# Every new summary waits in Reviews/Revisions for your approval before it is written
-# into its note, even when all its quotes were found on the cited pages. With false,
-# only summaries with unverifiable quotes wait. An existing summary is never
-# overwritten without approval either way. Default true, also when this line is absent.
-review_summaries: true
-
-# Parent items that get only a quick overview and stay out of concepts and linking
-# (books, long reviews). Zotero parent keys, never filenames. Alternatively tag the
-# parent item research-vault:summary-only in Zotero.
-# Parent items to leave out entirely, as if outside the collection; this wins over
-# summary-only. An item that already has a note gets a removal review instead.
+# Which items of the collection are read. Zotero parent item keys, never filenames;
+# Project Setup in the plugin fills these lists.
 literature:
-  summary_only: [] # [ABCDEFGH, IJKLMNPQ]
-  skip: [] # [RSTUVWXY]
+  include_new: false # true: also read items of the collection that are not listed below.
+  full: [] # [ABCDEFGH] Read completely.
+  # Only the opening pages (books, long reviews). The Zotero tag
+  # research-vault:summary-only on an item does the same.
+  summary_only: [] # [IJKLMNPQ]
+  skip: [] # [RSTUVWXY] Never read, even with include_new.
 
 # Optional local page-level fallback. No sources are uploaded to an OCR service.
 # Install Tesseract and the chosen language data in the same OS as Python (WSL:
@@ -51,13 +46,15 @@ llm:
   # (README: "Recommended models and effort"). false = CLI defaults.
   recommended_defaults: true
   defaults: {} # Override provider settings; agent settings override these defaults.
-  agents: {} # Roles: literature, overview, manuscript, concepts, linking, synthesis, maintenance, consolidation.
-  # consolidation inherits linking's provider/model unless explicitly configured; overview inherits literature.
+  # Agents: literature (reads papers), overview (opening pages only), manuscript (your own
+  # texts), selection (core ideas of a long document), vocabulary (matches concept names),
+  # linking (finds connections), concepts (writes concept notes). overview and selection
+  # follow literature, and vocabulary follows concepts, unless configured.
+  agents: {}
   # Example mixed workflow (instead of agents: {}):
   # agents:
   #   literature: codex
   #   linking: {provider: claude, model: sonnet}
-  #   synthesis: claude
   # Each agent also accepts reasoning_effort, timeout_seconds, max_input_chars,
   # output_reserve_chars, max_output_tokens (Claude only), and retry_policy.
   # Example: literature: {provider: codex, model: YOUR_MODEL, reasoning_effort: high,
@@ -68,7 +65,7 @@ llm:
   #   codex:
   #     YOUR_MODEL: {reasoning_efforts: [low, medium, high]}
   evaluation:
-    enabled: false # Extra inference/cost; results stay private and never create proposals.
+    enabled: false # Extra inference/cost; results stay private and never create reviews.
     provider: claude # Secondary runtime for scheduled jobs; same-provider comparisons are skipped.
 
 codex:
@@ -88,17 +85,9 @@ claude:
   output_reserve_chars: 16000
 
 processing:
-  chunk_chars: 60000 # Target serialized source characters per summary chunk.
-  graph_neighbors: 8 # Candidate notes retrieved for each changed note fragment.
-  graph_fragment_chars: 12000 # All note text is indexed in fragments of at most this size.
-  retrieval_passages: 4 # Maximum original source excerpts added per reasoning request.
-  passage_chars: 2000 # Maximum characters per retrieved excerpt.
-  chunk_context_chars: 600 # Adjacent explanatory text around section/math-aware source chunks.
-  candidate_terms: 32 # Maximum rare query terms used per registry fragment.
-  candidate_pool: 128 # Hard bound on candidate fragments scored per query.
-  startup_max_documents: 5 # --startup caps document work; later runs resume unfinished tasks.
-  startup_max_operations: 20 # Maximum new inference requests per startup, including graph tasks.
-  overview_chars: 60000 # Opening-page characters read for each summary-only item.
-  max_retry_attempts: 3 # Bound unchanged temporary failures; sync --retry overrides.
-  # Persistent source-coverage limitations wait for changed inputs/settings or --retry.
-  # Dry-run estimates never authenticate, invoke inference, or update research state.
+  concept_threshold: 3 # Different works that must use a notion before it gets a note.
+  link_candidates: 80 # Ideas of other works offered to the linking agent per document.
+  chunk_chars: 60000 # A longer document is read in parts of about this size.
+  chunk_context_chars: 600 # Neighbouring text supplied around each part.
+  overview_chars: 60000 # Opening characters read of a summary-only item.
+  max_retry_attempts: 3 # Then a failing document waits for "Retry failed work" (sync --retry).

@@ -7,8 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from conftest import decide, link
-from test_pipeline import add_paper, proposals
+from conftest import LINKING, NO_LINKS, add_paper, approve
 
 from research_vault.agents import PROMPT_SUFFIX, AuthenticationError, Codex
 from research_vault.cli import main
@@ -16,7 +15,6 @@ from research_vault.config import ROLES, Config
 from research_vault.execution import launch
 from research_vault.pipeline import Pipeline
 from research_vault.processing import Processor
-from research_vault.recipes import stage_recipe
 from research_vault.runtimes import ClaudeCode, LLMRunner
 from research_vault.storage import VaultError
 
@@ -89,35 +87,10 @@ def mock_runtimes(vault, monkeypatch, transform=None, missing=(), unauthenticate
     return runner, calls
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
-def test_both_runtimes_preserve_scientific_schemas_and_approval_boundary(
-    vault, monkeypatch, provider
-):
-    root, _, z, agent, old = vault
-    old.config.data["llm"] = {"default_provider": provider}
-    runner, calls = mock_runtimes(vault, monkeypatch)
-    pipeline = Pipeline(old.config, z, runner)
-    add_paper(vault)
-    agent.links = [link()]
-    report = pipeline.sync()
-    assert report["complete"] and report["inference_failures"] == 0
-    assert {r["provider"] for r in report["inference_metadata"]} == {provider}
-    assert all(r["instructions"]["role"] and r["cli_version"] for r in report["inference_metadata"])
-    assert all(r["usage"]["input_tokens"] == 10 for r in report["inference_metadata"])
-    pid = next(iter(proposals(pipeline, "link")))
-    assert not (root / "Concepts/mechanism.md").exists()
-    pipeline.apply()
-    assert not (root / "Concepts/mechanism.md").exists()
-    decide(root, pipeline.state(), pid)
-    pipeline.apply()
-    assert (root / "Concepts/mechanism.md").exists()
-    assert calls and all(not options.get("shell") for _, _, options in calls)
-
-
 def test_claude_runs_without_tools_discovery_hooks_mcp_or_resumable_sessions(vault, monkeypatch):
     runner, calls = mock_runtimes(vault, monkeypatch)
     adapter = runner.adapters["claude"]
-    assert adapter.run("linking", {"notes": {}}) == {"links": []}
+    assert adapter.run("linking", LINKING) == NO_LINKS
     _, command, options = calls[-1]
     for flag in (
         "--safe-mode",
@@ -137,98 +110,10 @@ def test_claude_runs_without_tools_discovery_hooks_mcp_or_resumable_sessions(vau
     assert "--add-dir" not in command and "--dangerously-skip-permissions" not in command
     assert "minLength" not in command[command.index("--json-schema") + 1]
     # With no configured model, the recommended linking model and effort reach the CLI.
-    assert command[command.index("--model") + 1] == "claude-sonnet-5-5"
+    assert command[command.index("--model") + 1] == "claude-sonnet-5-6"
     assert command[command.index("--effort") + 1] == "high"
-    assert adapter.last_metadata["resolved_models"] == ["claude-sonnet-5-5"]
+    assert adapter.last_metadata["resolved_models"] == ["claude-sonnet-5-6"]
     assert adapter.last_metadata["total_cost_usd"] == 0.01
-
-
-def test_mixed_provider_roles_and_model_overrides_use_shared_instructions(vault, monkeypatch):
-    root, _, z, _, previous = vault
-    previous.config.data["codex"] = {"model": "codex-test"}
-    previous.config.data["claude"] = {"model": "claude-default"}
-    previous.config.data["llm"] = {
-        "agents": {
-            "linking": {"provider": "claude", "model": "claude-link-test"},
-            "maintenance": "claude",
-        }
-    }
-    runner, calls = mock_runtimes(vault, monkeypatch)
-    pipeline = Pipeline(previous.config, z, runner)
-    add_paper(vault)
-    report = pipeline.sync()
-    identities = {(r["role"], r["provider"], r["model"]) for r in report["inference_metadata"]}
-    assert ("literature", "codex", "codex-test") in identities
-    assert ("linking", "claude", "claude-link-test") in identities
-    assert ("maintenance", "claude", "claude-default") in identities
-    assert report["complete"]
-    before = len(calls)
-    assert pipeline.sync()["complete"] and len(calls) == before
-    assert (root / "agents/linking.md").is_file()
-    assert not (root / "agents/claude").exists()
-
-
-def test_provider_switch_reuses_extraction_and_switch_back_reuses_codex_inference(
-    vault, monkeypatch
-):
-    _, _, z, agent, old = vault
-    runner, _ = mock_runtimes(vault, monkeypatch)
-    import research_vault.processing as processing
-
-    original = processing.pdf
-    extracted = []
-
-    def extract(*args, **kwargs):
-        extracted.append(args[1])
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(processing, "pdf", extract)
-    add_paper(vault)
-    Pipeline(old.config, z, runner).sync()
-    extraction_recipe = stage_recipe(old.config, "extraction")
-    next_config = old.config.with_provider("claude")
-    second = Pipeline(next_config, z, LLMRunner(next_config)).sync()
-    assert second["complete"] and extracted == ["PDF00001"]
-    assert stage_recipe(next_config, "extraction") == extraction_recipe
-    assert second["inference_operations"] == 0  # Settings affect future tasks, not completed notes.
-    before = len(agent.calls)
-    third = Pipeline(old.config, z, LLMRunner(old.config)).sync()
-    assert third["complete"] and len(agent.calls) == before
-    assert third["inference_operations"] == 0 and extracted == ["PDF00001"]
-
-
-def test_changing_link_provider_does_not_resummarize_sources(vault, monkeypatch):
-    _, _, z, agent, old = vault
-    runner, _ = mock_runtimes(vault, monkeypatch)
-    add_paper(vault)
-    pipeline = Pipeline(old.config, z, runner)
-    pipeline.sync()
-    previous = stage_recipe(old.config, "literature")
-    old.config.data["llm"] = {"agents": {"linking": "claude"}}
-    before = sum(role == "literature" for role, _ in agent.calls)
-    report = pipeline.sync()
-    assert report["papers"] == []
-    assert sum(role == "literature" for role, _ in agent.calls) == before
-    assert stage_recipe(old.config, "literature") == previous
-    assert report["inference_operations"] == 0
-
-
-def test_cli_override_is_run_only_and_overrides_all_role_providers(vault, monkeypatch, capsys):
-    root, _, z, _, old = vault
-    mock_runtimes(vault, monkeypatch)
-    captured = []
-
-    def create(config, progress):
-        captured.append(config)
-        return Pipeline(config, z, progress=progress)
-
-    monkeypatch.setattr("research_vault.cli.Pipeline", create)
-    before = (root / "config.yaml").read_bytes()
-    add_paper(vault)
-    assert main(["--vault", str(root), "sync", "--provider", "claude"]) == 0
-    assert captured[0].provider_override == "claude"
-    assert (root / "config.yaml").read_bytes() == before
-    assert all(v == "claude" for v in json.loads(capsys.readouterr().out)["providers"].values())
 
 
 def test_background_launch_forwards_provider_override(vault, monkeypatch):
@@ -244,63 +129,15 @@ def test_background_launch_forwards_provider_override(vault, monkeypatch):
     assert result["provider_override"] == "claude"
 
 
-@pytest.mark.parametrize("provider", ["codex", "claude"])
-def test_unverifiable_evidence_remains_review_required_for_both_providers(
-    vault, monkeypatch, provider
-):
-    root, _, z, _, old = vault
-    old.config.data["llm"] = {"default_provider": provider}
-
-    def uncertain(_provider, role, result, payload):
-        if role == "literature":
-            result["evidence"][0]["quote"] = "Approximate quotation."
-        return result
-
-    runner, _ = mock_runtimes(vault, monkeypatch, uncertain)
-    add_paper(vault)
-    pipeline = Pipeline(old.config, z, runner)
-    report = pipeline.sync()
-    assert report["complete"] and report["pending_claim_reviews"] == 1
-    assert not (root / "Literature/Synthetic item — PAPER001.md").exists()
-    event = next(r for r in report["inference_metadata"] if r["role"] == "literature")
-    assert event["validation_status"] == "review_required"
-    assert event["warnings"][0]["evidence"]["source"] == "PDF00001"
-    cached = json.loads(
-        next((root / ".pipeline/cache/document_summaries").glob("*.json")).read_text()
-    )
-    assert cached["metadata"]["validation_status"] == "review_required"
-
-
-@pytest.mark.parametrize("provider", ["codex", "claude"])
-def test_provider_cannot_self_approve_or_emit_protected_note_syntax(vault, monkeypatch, provider):
-    _, _, z, _, old = vault
-    old.config.data["llm"] = {"default_provider": provider}
-
-    def malicious(_provider, role, result, payload):
-        if role == "linking":
-            result["status"] = "approved"
-        return result
-
-    runner, _ = mock_runtimes(vault, monkeypatch, malicious)
-    add_paper(vault)
-    pipeline = Pipeline(old.config, z, runner)
-    result = pipeline.sync()
-    assert not result["complete"] and result["inference_failures"] == 1
-    assert not proposals(pipeline, "link")
-    assert any(r["validation_status"] == "failed" for r in result["inference_metadata"])
-
-
 @pytest.mark.parametrize("fallback", [False, True])
 def test_claude_normalizes_structured_object_and_json_text_fallback(vault, monkeypatch, fallback):
     runner, _ = mock_runtimes(vault, monkeypatch)
-    envelope = (
-        {"result": json.dumps({"links": []})} if fallback else {"structured_output": {"links": []}}
-    )
+    envelope = {"result": json.dumps(NO_LINKS)} if fallback else {"structured_output": NO_LINKS}
     monkeypatch.setattr(
         "research_vault.runtimes.subprocess.run",
         lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(envelope), ""),
     )
-    assert runner.adapters["claude"].run("linking", {"notes": {}}) == {"links": []}
+    assert runner.adapters["claude"].run("linking", LINKING) == NO_LINKS
 
 
 @pytest.mark.parametrize(
@@ -309,7 +146,7 @@ def test_claude_normalizes_structured_object_and_json_text_fallback(vault, monke
         {"is_error": True, "result": "Authentication failed"},
         {"is_error": True, "result": "Execution failed"},
         {"result": "No answer"},
-        {"structured_output": {"links": [], "status": "approved"}},
+        {"structured_output": {**NO_LINKS, "status": "approved"}},
         ["invalid envelope"],
     ],
 )
@@ -320,7 +157,7 @@ def test_claude_errors_refusals_and_invalid_outputs_fail_closed(vault, monkeypat
         lambda *a, **k: subprocess.CompletedProcess(a, 0, json.dumps(envelope), ""),
     )
     with pytest.raises(VaultError):
-        runner.adapters["claude"].run("linking", {"notes": {}})
+        runner.adapters["claude"].run("linking", LINKING)
     assert runner.adapters["claude"].last_metadata["validation_status"] == "failed"
 
 
@@ -339,7 +176,7 @@ def test_timeout_reports_provider_and_keeps_failure_metadata(vault, monkeypatch,
     with pytest.raises(
         InferenceTimeout, match=r"linking request timed out after 1 seconds"
     ) as failure:
-        runner.run_provider("linking", {"notes": {}}, provider)
+        runner.run_provider("linking", LINKING, provider)
     assert runner.last_metadata["provider"] == provider
     assert runner.last_metadata["validation_status"] == "failed"
     assert runner.last_metadata["input_chars"] > 0
@@ -455,89 +292,158 @@ def test_invalid_llm_configuration_is_rejected(vault, llm):
         Config.load(root)
 
 
-def test_evaluation_is_opt_in_private_and_cannot_create_secondary_links(vault, monkeypatch):
-    root, _, z, _, old = vault
-
-    def comparison(provider, role, result, payload):
-        if provider == "claude" and role == "linking":
-            return {"links": [link()]}
-        return result
-
-    runner, calls = mock_runtimes(vault, monkeypatch, comparison)
-    add_paper(vault)
-    pipeline = Pipeline(old.config, z, runner)
-    assert pipeline.sync()["complete"]
-    assert not any(provider == "claude" for provider, _, _ in calls)
-    old.config.data["llm"] = {"evaluation": {"enabled": True, "provider": "claude"}}
-    # Evaluation applies to scheduled jobs; --full explicitly reconsiders unchanged documents.
-    result = pipeline.sync(full=True)
-    assert result["complete"] and not result["evaluation_failures"]
-    assert any(r.get("evaluation_only") for r in result["inference_metadata"])
-    assert list((root / ".pipeline/cache/evaluations").glob("*.json"))
-    assert not proposals(pipeline, "link")
-    assert not (root / "Concepts/mechanism.md").exists()
-
-
-def test_optional_evaluation_failure_does_not_fail_primary_science(vault, monkeypatch):
-    _, _, z, _, old = vault
-    old.config.data["llm"] = {"evaluation": {"enabled": True, "provider": "claude"}}
-
-    def broken(provider, role, result, payload):
-        return {"invalid": "comparison"} if provider == "claude" else result
-
-    runner, _ = mock_runtimes(vault, monkeypatch, broken)
-    add_paper(vault)
-    report = Pipeline(old.config, z, runner).sync()
-    assert report["complete"] and report["evaluation_failures"]
-    assert report["inference_failures"] == 0
-
-
-@pytest.mark.parametrize("provider", ["codex", "claude"])
-def test_fabricated_provenance_is_not_cached_as_valid_for_either_runtime(
-    vault, monkeypatch, provider
-):
-    _, _, z, _, old = vault
-    old.config.data["llm"] = {"default_provider": provider}
-
-    def missing(_provider, role, result, payload):
-        if role == "literature":
-            result["evidence"][0]["source"] = "ABSENT01"
-        return result
-
-    runner, _ = mock_runtimes(vault, monkeypatch, missing)
-    add_paper(vault)
-    pipeline = Pipeline(old.config, z, runner)
-    report = pipeline.sync()
-    assert not report["complete"] and report["inference_failures"] == 1
-    assert "PAPER001" in report["failed"]
-    assert not list((vault[0] / ".pipeline/cache/document_summaries").glob("*.json"))
-    assert not proposals(pipeline, "claim")
-    event = next(r for r in report["inference_metadata"] if r["validation_status"] == "failed")
-    assert event["provider"] == provider and event["instructions"]["role"]
-
-
 def test_cache_metadata_is_integrity_checked_and_reused_usage_is_historical(vault, monkeypatch):
     runner, _ = mock_runtimes(vault, monkeypatch)
     config = vault[-1].config
     first = Processor(config, runner, "test", lambda *a, **k: None)
-    first.run("linking", {"notes": {}})
+    first.run("linking", LINKING)
     second = Processor(config, runner, "test", lambda *a, **k: None)
-    second.run("linking", {"notes": {}})
+    second.run("linking", LINKING)
     assert second.calls == 0 and second.operations[0]["cached"]
     assert second.operations[0]["usage"] == first.operations[0]["usage"]
-    path = next((vault[0] / ".pipeline/cache/relationship_proposals").glob("*.json"))
+    path = next((vault[0] / ".pipeline/cache/links").glob("*.json"))
     cached = json.loads(path.read_text())
     cached["metadata"]["provider"] = "claude"
     path.write_text(json.dumps(cached))
     previous_calls = second.calls
-    second.run("linking", {"notes": {}})
+    second.run("linking", LINKING)
     assert second.calls == previous_calls + 1  # Only the corrupt receipt is recomputed.
 
 
-def test_optional_evaluation_with_legacy_injected_runner_reports_limitation(vault):
-    _, _, z, agent, pipeline = vault
-    pipeline.config.data["llm"] = {"evaluation": {"enabled": True, "provider": "claude"}}
-    add_paper(vault)
-    report = Pipeline(pipeline.config, z, agent).sync()
-    assert report["complete"] and report["evaluation_failures"]
-    assert "secondary provider execution" in report["evaluation_failures"][0]["error"]
+def runs(pipeline):
+    """What each agent request used, as recorded for the last update."""
+    return pipeline.processor.operations
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_both_runtimes_produce_reviews_and_never_write_a_note_themselves(
+    vault, monkeypatch, provider
+):
+    root, _, z, _, old = vault
+    old.config.data["llm"] = {"default_provider": provider}
+    runner, calls = mock_runtimes(vault, monkeypatch)
+    pipeline = Pipeline(old.config, z, runner)
+    add_paper(vault, 1, "First")
+    report = pipeline.sync()
+    assert report["complete"]
+    assert {r["provider"] for r in runs(pipeline)} == {provider}
+    assert all(r["instructions"]["role"] and r["cli_version"] for r in runs(pipeline))
+    assert all(r["usage"]["input_tokens"] == 10 for r in runs(pipeline))
+    assert not (root / "Literature/First.md").exists()
+    approve(pipeline)
+    assert (root / "Literature/First.md").exists()
+    assert calls and all(not options.get("shell") for _, _, options in calls)
+
+
+def test_each_agent_uses_its_own_provider_and_model(vault, monkeypatch):
+    _, _, z, _, old = vault
+    old.config.data["codex"] = {"model": "codex-test"}
+    old.config.data["claude"] = {"model": "claude-default"}
+    old.config.data["llm"] = {
+        "agents": {
+            "linking": {"provider": "claude", "model": "claude-link-test"},
+            "vocabulary": "claude",
+        }
+    }
+    runner, calls = mock_runtimes(vault, monkeypatch)
+    pipeline = Pipeline(old.config, z, runner)
+    add_paper(vault, 1, "First")
+    pipeline.sync()
+    assert {(r["role"], r["provider"], r["model"]) for r in runs(pipeline)} == {
+        ("literature", "codex", "codex-test"),
+        ("linking", "claude", "claude-link-test"),
+        ("vocabulary", "claude", "claude-default"),
+    }
+    # Nothing is new: neither the agents nor their logins are asked again.
+    before = len(calls)
+    assert pipeline.sync()["complete"] and len(calls) == before
+
+
+def test_changing_the_provider_never_reads_a_document_again(vault, monkeypatch):
+    _, _, z, agent, old = vault
+    mock_runtimes(vault, monkeypatch)
+    add_paper(vault, 1, "First")
+    Pipeline(old.config, z, LLMRunner(old.config)).sync()
+    before = len(agent.calls)
+    config = old.config.with_provider("claude")
+    assert Pipeline(config, z, LLMRunner(config)).sync()["complete"]
+    assert len(agent.calls) == before
+
+
+def test_cli_provider_applies_to_this_run_only(vault, monkeypatch, capsys):
+    root, _, z, _, _ = vault
+    mock_runtimes(vault, monkeypatch)
+    created = []
+
+    def create(config, progress):
+        created.append(Pipeline(config, z, progress=progress))
+        return created[-1]
+
+    monkeypatch.setattr("research_vault.cli.Pipeline", create)
+    before = (root / "config.yaml").read_bytes()
+    add_paper(vault, 1, "First")
+    assert main(["--vault", str(root), "sync", "--provider", "claude"]) == 0
+    assert json.loads(capsys.readouterr().out)["complete"]
+    assert {r["provider"] for r in runs(created[0])} == {"claude"}
+    assert (root / "config.yaml").read_bytes() == before
+
+
+def test_a_quote_not_found_on_its_page_is_marked_for_the_reviewer(vault, monkeypatch):
+    _, _, z, _, old = vault
+
+    def uncertain(_provider, role, result, payload):
+        if role == "literature":
+            result["ideas"][0]["evidence"][0]["quote"] = "Approximate quotation."
+        return result
+
+    runner, _ = mock_runtimes(vault, monkeypatch, uncertain)
+    add_paper(vault, 1, "First")
+    pipeline = Pipeline(old.config, z, runner)
+    assert pipeline.sync()["complete"]
+    [review] = pipeline.reviews()["reviews"]
+    assert review["ideas"][0]["unverified"]
+    event = next(r for r in runs(pipeline) if r["role"] == "literature")
+    assert event["validation_status"] == "review_required"
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude"])
+def test_invented_sources_and_self_approval_are_refused(vault, monkeypatch, provider):
+    _, _, z, _, old = vault
+    old.config.data["llm"] = {"default_provider": provider}
+
+    def malicious(_provider, role, result, payload):
+        if role == "literature" and payload["metadata"]["title"] == "First":
+            result["ideas"][0]["evidence"][0]["source"] = "ABSENT01"
+        if role == "linking":
+            result["status"] = "approved"
+        return result
+
+    runner, _ = mock_runtimes(vault, monkeypatch, malicious)
+    add_paper(vault, 1, "First")
+    add_paper(vault, 2, "Second")
+    pipeline = Pipeline(old.config, z, runner)
+    report = pipeline.sync()
+    assert not report["complete"]
+    [problem] = report["problems"]
+    assert problem["label"] == "Author1 2000" and "absent" in problem["error"]
+    [review] = pipeline.reviews()["reviews"]
+    assert review["title"] == "Second" and review["links"] == []
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_the_optional_comparison_run_never_affects_the_result(vault, monkeypatch, broken):
+    root, _, z, _, old = vault
+    old.config.data["llm"] = {"evaluation": {"enabled": True, "provider": "claude"}}
+
+    def second(provider, role, result, payload):
+        if provider == "claude" and role == "literature":
+            return {"invalid": True} if broken else {**result, "gist": "From the comparison."}
+        return result
+
+    runner, _ = mock_runtimes(vault, monkeypatch, second)
+    add_paper(vault, 1, "First")
+    pipeline = Pipeline(old.config, z, runner)
+    report = pipeline.sync()
+    assert report["complete"] and bool(report["evaluation_failures"]) is broken
+    assert list((root / ".pipeline/cache/evaluations").glob("*.json"))
+    assert "comparison" not in json.dumps(pipeline.reviews())

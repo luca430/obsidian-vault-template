@@ -11,50 +11,28 @@ from .storage import digest, file_hash, inside
 # These explicit versions cover implementation changes, independently of role instructions.
 VERSIONS = {
     "extraction": 5,
-    "literature": 4,
-    "overview": 1,
-    "manuscript": 4,
-    "concepts": 2,
-    "linking": 3,
-    "synthesis": 3,
-    "maintenance": 3,
-    "retrieval": 3,
-    "consolidation": 1,
-    "editing": 1,
+    "literature": 5,
+    "overview": 2,
+    "manuscript": 5,
+    "selection": 1,
+    "vocabulary": 1,
+    "linking": 4,
+    "concepts": 3,
 }
 NAMESPACES = {
-    "literature": "document_summaries",
-    "overview": "document_summaries",
-    "manuscript": "document_summaries",
-    "concepts": "concept_extraction",
-    "linking": "relationship_proposals",
-    "synthesis": "high_level_synthesis",
-    "maintenance": "maintenance",
-    "consolidation": "concept_consolidation",
-    "editing": "revision_edits",
+    "literature": "readings",
+    "overview": "readings",
+    "manuscript": "readings",
+    "selection": "selections",
+    "vocabulary": "vocabulary",
+    "linking": "links",
+    "concepts": "concepts",
 }
 
 
-# OCR run settings change only pages lacking native text. Summaries depend on them only
-# through documents that had such pages (see document_recipe); the threshold deciding
-# which pages lack text can affect any document and stays in every summary recipe.
+# OCR run settings change only pages lacking native text, so they stay out of the reading
+# recipe; the threshold deciding which pages lack text can affect any document.
 OCR_RUN_SETTINGS = ("enabled", "executable", "language", "dpi", "timeout_seconds")
-
-
-def needs_ocr(page_processing) -> bool:
-    """Whether recorded page coverage shows a page that was OCR'd or lacked native text."""
-    return any(
-        isinstance(page, dict)
-        and (page.get("extraction_status") == "ocr" or page.get("incomplete"))
-        for page in page_processing or []
-    )
-
-
-def document_recipe(config, recipe, page_processing):
-    """A document's summary recipe, including OCR run settings only when its pages need OCR."""
-    if not needs_ocr(page_processing):
-        return recipe
-    return digest([recipe, {k: config.ocr[k] for k in OCR_RUN_SETTINGS}])
 
 
 def _without_ocr_run_settings(config):
@@ -69,23 +47,6 @@ def stage_recipe(config, stage, provider=None):
         from .sources import pdf
 
         return digest([VERSIONS[stage], getsource(pdf), version("PyMuPDF"), config.ocr])
-    if stage == "retrieval":
-        return digest(
-            [
-                VERSIONS[stage],
-                {
-                    k: config.processing(k)
-                    for k in (
-                        "graph_neighbors",
-                        "graph_fragment_chars",
-                        "retrieval_passages",
-                        "passage_chars",
-                        "candidate_terms",
-                        "candidate_pool",
-                    )
-                },
-            ]
-        )
     selected, settings = config.runtime(stage, provider)
     return digest(
         {
@@ -109,18 +70,9 @@ def stage_recipe(config, stage, provider=None):
     )
 
 
-def reasoning_recipe(config):
-    return digest(
-        [
-            content_recipe(config, role)
-            for role in ("concepts", "linking", "synthesis", "maintenance", "retrieval")
-        ]
-    )
-
-
 def content_recipe(config, stage):
     """Scientific invalidation excludes run-time choices; inference receipts retain them."""
-    if stage in {"extraction", "retrieval"}:
+    if stage == "extraction":
         return stage_recipe(config, stage)
     from dataclasses import replace
 

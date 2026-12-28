@@ -175,8 +175,8 @@ class Zotero:
         members, memberships = self.members()
         result = {}
         for key, item in sorted(members.items()):
-            # Skipped parents are not read at all; sync treats them as outside the collection.
-            if self.config.skipped(key):
+            # Items the user did not choose are not read at all.
+            if self.config.reading_role(key, item) is None:
                 continue
             children = self.listing(f"items/{key}/children")
             attachments, annotations = [], []

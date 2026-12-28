@@ -15,7 +15,5 @@ recursive-include obsidian-plugin/src *.ts
 recursive-include obsidian-plugin/tests *.ts
 include .github/workflows/tests.yml
 include Literature/.gitkeep Concepts/.gitkeep
-include My?Work/.gitkeep My?Notes/.gitkeep
-include Reviews/Links/.gitkeep Reviews/Removals/.gitkeep Reviews/Revisions/.gitkeep
-include Reviews/Concepts/.gitkeep
+include My?Work/.gitkeep My?Notes/.gitkeep Questions/.gitkeep
 include .pipeline/.gitkeep

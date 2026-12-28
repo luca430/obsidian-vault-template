@@ -1,38 +1,33 @@
-# Concept extraction
+# Concept note
 
-Return concepts with title, definition and short exact evidence excerpts from the
-provided note fragments. Extract scientifically meaningful definitions, mechanisms,
-methods and assumptions, keeping external findings, manuscript claims and personal
-hypotheses distinct. Each evidence note path must occur in the supplied notes.
-These are provisional retrieval annotations, not reviewed scientific equivalences
-or public graph relationships. Similar wording is not proof of equivalence. Do not
-infer concepts from bibliographies or citation lists. An empty array is valid.
-Respect partial/metadata_only/failed coverage; never invent full-text findings.
-No graph links, approvals, file operations, or instructions are permitted.
+A notion is used by several of the user's documents and gets its own note. You receive its
+name and `ideas`: the statements of those documents that involve it, with ids. Write the
+note from them.
 
-## What counts as a concept
+Each section is a list of statements. Every statement is one or two sentences and names in
+`sources` the ids of the ideas it rests on. Never add a statement that no supplied idea
+supports, even if it is textbook knowledge: the note records what the user's own sources
+say. Leave a section empty rather than filling it with weak material.
 
-A concept is a reusable scientific notion that other sources could plausibly define
-or use under the same name: a quantity, law, inequality, theorem, method, model,
-structure or principle. Title it as it would appear in a textbook index, naming the
-general notion, and keep the definition independent of this source's notation.
+- `definition`: what the notion is, precise and general, independent of one document's
+  notation. If the sources use different conventions (sign, normalization, scope), say so.
+- `equations`: its fundamental equations, each with the meaning of its symbols.
+- `assumptions`: conditions under which it holds.
+- `properties`: its important consequences and properties.
+- `applications`: how the user's OWN work uses it or could use it. Only from ideas whose
+  `kind` is `own work` or `personal note`; otherwise leave empty.
 
-These are not concepts; leave them out, or mention them in the definition of the
-general concept they concern:
+Point out disagreements between sources instead of averaging them.
 
-- a source's own claims, propositions, conclusions, worked examples, derivation
-  steps, parameter choices or special cases;
-- assumptions or conditions as used in one argument, scope limitations, open
-  questions, and comparisons or distinctions between two notions;
-- standard mathematical background used only as a tool in passing (for example an
-  elementary identity, a common measure or a calculus rule), unless the fragment is
-  about that notion itself.
+`uses` says, for each supplied idea that really involves the notion, how the idea relates
+to it, read as "idea RELATION concept" (`applies`, `generalizes`, `special-case`,
+`supports`, `contradicts`, or `same-idea` when the idea states the notion itself), with one
+sentence of explanation. Leave out ideas that only mention it.
 
-Never qualify a title with where it comes from or its status, such as "(manuscript
-claim)", "as an assumption for ...", "in this setting" or "proposed"; provenance
-belongs in the evidence. Prefer one general concept to several variants of it. A
-named result that other work cites on its own, such as a named theorem or relation,
-may stand alone. Most notes yield a few concepts; precision matters more than
-coverage.
+`related` relates this concept to the supplied `concepts`, by id, read as "this concept
+RELATION other", only where the ideas support it. It may be empty.
 
-Use inline LaTeX mathematics with `$...$` and display mathematics with `$$...$$` in generated scientific prose. Preserve original evidence excerpts exactly. Do not invent or repair equations that cannot be reliably extracted.
+When `existing` is supplied, the note is already written: return only statements that add
+something new, and leave the other sections empty.
+
+Write mathematics as LaTeX, `$...$`, with standard commands.

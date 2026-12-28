@@ -19,14 +19,8 @@ My Work/*
 !My Work/.gitkeep
 My Notes/*
 !My Notes/.gitkeep
-Reviews/Links/*
-!Reviews/Links/.gitkeep
-Reviews/Removals/*
-!Reviews/Removals/.gitkeep
-Reviews/Revisions/*
-!Reviews/Revisions/.gitkeep
-Reviews/Concepts/*
-!Reviews/Concepts/.gitkeep
+Questions/*
+!Questions/.gitkeep
 # Per-vault files the pipeline or Obsidian rewrite; pristine copies live in
 # .vault-defaults/ and are installed where missing (scripts/research.py init).
 /Home.md

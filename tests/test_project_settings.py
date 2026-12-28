@@ -193,3 +193,52 @@ def test_project_setup_can_restore_the_original_bound_collection(vault, catalog)
     updated = save_project(cfg, request)
     assert updated["collection_locked"]
     assert not updated["collection_needs_repair"]
+
+
+def test_papers_are_chosen_from_a_collection_before_it_is_saved(tmp_path, catalog, monkeypatch):
+    asked = []
+
+    def members(client):
+        asked.append((client.config.zotero["collection_key"], client.config.zotero["library"]))
+        item = {
+            "title": "Stochastic Energetics",
+            "date": "1998",
+            "creators": [{"creatorType": "author", "lastName": "Sekimoto"}],
+        }
+        return {"PAPER001": {"key": "PAPER001", "data": item}}, {}
+
+    monkeypatch.setattr(Zotero, "members", members)
+    config = Config.load(tmp_path, allow_unconfigured=True)
+    report = inspect_project(
+        config, "users/0", list_collections=False, list_literature=True, collection="CHILD001"
+    )
+    assert asked == [("CHILD001", "users/0")] and report["literature_source"] == "zotero"
+    assert report["literature"] == [
+        {
+            "key": "PAPER001",
+            "title": "Stochastic Energetics",
+            "byline": "Sekimoto 1998",
+            "tagged": False,
+            "read_as": None,
+        }
+    ]
+    request = {
+        "plan_token": report["plan_token"],
+        "zotero": {
+            "library": "users/0",
+            "collection_key": "CHILD001",
+            "include_subcollections": False,
+        },
+        "source_roots": [],
+        "works": [],
+        "full": ["PAPER001"],
+        "summary_only": [],
+        "include_new": False,
+    }
+    saved = save_project(config, request)
+    assert saved["full"] == ["PAPER001"] and saved["include_new"] is False
+    config = Config.load(tmp_path)
+    assert config.reading_role("PAPER001", {}) == "literature"
+    assert config.reading_role("PAPER002", {}) is None
+    with pytest.raises(VaultError, match="literature.full"):
+        save_project(config, {**request, "plan_token": saved["plan_token"], "full": ["not a key"]})

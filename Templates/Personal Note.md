@@ -9,4 +9,4 @@ kind: personal-note
 
 ## Evidence and uncertainty
 
-Write freely. Agents may read this note, and propose changes for your review.
+Write freely. Agents read this note and propose links for your review; nobody edits your text.

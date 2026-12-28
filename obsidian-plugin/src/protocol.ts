@@ -79,31 +79,33 @@ export class OutputParser {
 export type PipelineStatus = 'idle' | 'running' | 'completed' | 'incomplete' | 'failed';
 export function outcome(code: number | null, result?: RecordValue): PipelineStatus {
   if (result?.status === 'failed') return 'failed';
-  if ((code === 0 || code === 2) && result?.technical_complete === true && result?.status === 'completed_with_limitations') return 'completed';
   if (code === 2) return 'incomplete';
   if (code !== 0) return 'failed';
   if (Array.isArray(result?.blocking_errors) && result.blocking_errors.length) return 'failed';
-  if (result?.complete === false) return 'incomplete';
-  return 'completed';
+  return result?.complete === false ? 'incomplete' : 'completed';
 }
+
+/** A document the user should know about: one that failed, or whose source changed. */
+export interface DocumentNotice { id: string; label: string; title: string; error?: string; note?: string }
 
 export interface Snapshot {
   status: PipelineStatus;
+  action?: string;
   stage: string;
-  syncStatus?: string;
-  agentUsage?: RecordValue;
-  taskCounts?: RecordValue;
+  // What Python reports about the vault as a whole; needs_setup before Project Setup.
+  vaultStatus?: string;
+  nextStep?: string;
+  counts?: Record<string, number>;
+  problems: DocumentNotice[];
+  sourceChanged: DocumentNotice[];
+  // Papers and works that were read or tried, which can be read again.
+  documents: DocumentNotice[];
+  usage?: RecordValue;
   resumeInstructions?: string;
-  timeoutAgents?: string[];
   backgroundStatus?: string;
+  lastSuccess?: string;
   processed?: number;
   remaining?: number;
-  skipped?: number;
-  failed?: number;
-  cacheHits?: number;
-  pending?: RecordValue;
-  lastSuccess?: string;
-  sourceChanged?: { key: string; title: string }[];
   logs: string[];
   diagnostics: string[];
 }
@@ -111,39 +113,29 @@ export interface Snapshot {
 export function progress(snapshot: Snapshot, value: RecordValue): void {
   if (typeof value.stage !== 'string') return;
   snapshot.stage = value.stage + (typeof value.reason === 'string' ? `: ${value.reason}` : '');
-  for (const key of ['processed', 'remaining', 'skipped', 'failed'] as const) {
+  for (const key of ['processed', 'remaining'] as const) {
     if (typeof value[key] === 'number') snapshot[key] = value[key];
   }
-  if (typeof value.cache_hits === 'number') snapshot.cacheHits = value.cache_hits;
-  if (value.stage === 'cache' && typeof value.reused === 'number') snapshot.cacheHits = value.reused;
 }
+
+const optional = (value: unknown): string | undefined => typeof value === 'string' && value ? value : undefined;
+const notices = (value: unknown): DocumentNotice[] => Array.isArray(value)
+  ? value.filter(isRecord).map(row => ({
+    id: String(row.id ?? ''), label: String(row.label ?? row.id ?? ''), title: String(row.title ?? ''),
+    error: optional(row.error), note: optional(row.note),
+  })).filter(row => row.id) : [];
 
 export function statusDetails(snapshot: Snapshot, value: RecordValue): void {
-  if (Array.isArray(value.source_changed)) {
-    snapshot.sourceChanged = value.source_changed.filter(isRecord)
-      .map(item => ({ key: String(item.key ?? ''), title: String(item.title ?? item.key ?? '') }))
-      .filter(item => item.key);
-  }
-  if (isRecord(value.usage_by_agent)) snapshot.agentUsage = value.usage_by_agent;
-  if (isRecord(value.task_status)) snapshot.taskCounts = value.task_status;
-  snapshot.resumeInstructions = typeof value.resume_instructions === 'string' ? value.resume_instructions : undefined;
-  if (isRecord(value.last_report)) updateTimeoutAgents(snapshot, value.last_report);
-  else updateTimeoutAgents(snapshot, value);
-  if (typeof value.status === 'string') snapshot.syncStatus = value.status;
-  if (isRecord(value.pending)) snapshot.pending = value.pending;
-  if ('last_success' in value) snapshot.lastSuccess = typeof value.last_success === 'string' ? value.last_success : undefined;
-  if (isRecord(value.progress)) progress(snapshot, value.progress);
+  snapshot.vaultStatus = optional(value.status);
+  snapshot.nextStep = optional(value.next_step);
+  snapshot.counts = isRecord(value.counts)
+    ? Object.fromEntries(Object.entries(value.counts).filter((row): row is [string, number] => typeof row[1] === 'number')) : undefined;
+  snapshot.problems = notices(value.problems);
+  snapshot.sourceChanged = notices(value.source_changed);
+  snapshot.documents = notices(value.documents).filter(row => /^(zotero|work):/.test(row.id));
+  if (isRecord(value.usage_by_agent)) snapshot.usage = value.usage_by_agent;
+  snapshot.resumeInstructions = optional(value.resume_instructions);
+  snapshot.lastSuccess = optional(value.last_success);
   const background = Array.isArray(value.background_runs) ? value.background_runs[0] : undefined;
-  snapshot.backgroundStatus = isRecord(background) && typeof background.status === 'string'
-    ? background.status : undefined;
-  if (isRecord(value.last_report) && typeof value.last_report.cache_hits === 'number') {
-    snapshot.cacheHits = value.last_report.cache_hits;
-  }
-}
-
-export function updateTimeoutAgents(snapshot: Snapshot, report: RecordValue): void {
-  if (!Array.isArray(report.inference_metadata)) return;
-  snapshot.timeoutAgents = [...new Set(report.inference_metadata.filter(isRecord)
-    .filter(row => row.error_type === 'inference_timeout' && !row.evaluation_only && !row.cached)
-    .map(row => row.role).filter((role): role is string => typeof role === 'string'))];
+  snapshot.backgroundStatus = isRecord(background) ? optional(background.status) : undefined;
 }

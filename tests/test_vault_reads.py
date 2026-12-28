@@ -9,7 +9,7 @@ import pytest
 from test_reset import synced
 
 from research_vault import operations, reset
-from research_vault.notes import read_notes
+from research_vault.entries import read_notes
 from research_vault.operations import INDEX, OperationStore, deferred_operations
 from research_vault.storage import VaultError, VaultFiles, read_json
 

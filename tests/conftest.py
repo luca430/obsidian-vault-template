@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
 from copy import deepcopy
 from pathlib import Path
 
@@ -24,6 +25,16 @@ def write_pdf(
     document.save(path)
     document.close()
     return path
+
+
+# The smallest request the linking agent accepts, and the fake agent's answer to it.
+LINKING = {
+    "focus": {"title": "", "kind": "literature", "ideas": []},
+    "candidates": [],
+    "concepts": [],
+    "central_questions": [],
+}
+NO_LINKS = {"links": [], "central_questions": [], "topics": ["Synthetic topic"]}
 
 
 class FakeZotero:
@@ -63,58 +74,99 @@ class FakeZotero:
 
 
 class FakeAgent:
+    """Answers like an agent, from what a test declares for each document title."""
+
     def __init__(self):
         self.calls = []
-        self.links = []
+        self.ideas = {}  # title -> [(text, [concept names], core)]
+        self.links = []  # (words of the source idea, words of the target, relation)
+        self.synonyms = {}  # new name -> preferred name
+        self.questions, self.topics = [], ["Synthetic topic"]
         self.fail_role = None
+        self.error = VaultError("Synthetic agent failure")
         self.callback = None
 
-    def available(self):
-        return "mock-codex"
+    def roles(self, since=0):
+        return [role for role, _ in self.calls[since:]]
 
     def run(self, role, payload):
         self.calls.append((role, deepcopy(payload)))
         if self.callback:
             self.callback(role, payload)
         if self.fail_role == role:
-            raise VaultError("Synthetic agent failure")
-        if role in {"literature", "overview", "manuscript"}:
-            result = {
-                "title": "Synthetic summary",
-                "summary": "## Objectives\nSynthetic scientific evidence.\n\nText extraction only; figures were not interpreted.",
-                "evidence": [
-                    {
-                        "source": page["source"],
-                        "locator": page["locator"],
-                        "quote": page["text"].strip(),
-                    }
-                    for page in payload["pages"]
-                ],
-            }
-            result["claims"] = [
+            raise self.error
+        return getattr(self, role)(payload)
+
+    def literature(self, payload):
+        title = payload["metadata"]["title"]
+        page = payload["pages"][0]
+        quote = page["text"].strip().splitlines()[-1]
+        evidence = [{"source": page["source"], "locator": page["locator"], "quote": quote}]
+        declared = self.ideas.get(title, [(f"{title} states a result.", ["shared notion"], True)])
+        return {
+            "title": title,
+            "gist": f"Gist of {title}.",
+            "ideas": [
+                {"text": text, "concepts": concepts, "core": core, "evidence": evidence}
+                for text, concepts, core in declared
+            ],
+            "questions": ["What remains open?"],
+        }
+
+    overview = manuscript = literature
+
+    def selection(self, payload):
+        return {
+            "title": payload["titles"][0],
+            "gist": "Gist of the whole.",
+            "core": [payload["ideas"][0]["id"]],
+            "questions": [q["id"] for q in payload["questions"][:1]],
+        }
+
+    def vocabulary(self, payload):
+        known = {k["name"]: k["id"] for k in payload["known"]}
+        rows = []
+        for new in payload["new"]:
+            name = self.synonyms.get(new["name"], new["name"])
+            rows.append({"name": new["name"], "concept": known.get(name, name)})
+        return {"assignments": rows}
+
+    def linking(self, payload):
+        targets = [(c["id"], c["text"]) for c in payload["candidates"]] + [
+            (c["id"], c["name"]) for c in payload["concepts"]
+        ]
+        return {
+            "links": [
                 {
-                    "statement": "Synthetic scientific evidence.",
-                    "evidence": result["evidence"],
-                    "uncertainty": "Synthetic claim; scientific validity not assessed.",
+                    "source": idea["id"],
+                    "target": target,
+                    "relation": relation,
+                    "explanation": f"Because {relation}.",
                 }
-            ]
-            return result
-        if role == "concepts":
-            return {"concepts": []}
-        if role == "linking":
-            return {
-                "links": [
-                    deepcopy(link)
-                    for link in self.links
-                    if all(
-                        e["note"] in payload["notes"]
-                        and " ".join(e["quote"].split())
-                        in " ".join(payload["notes"][e["note"]].split())
-                        for e in link["evidence"]
-                    )
-                ]
-            }
-        return {"revisions": []}
+                for source_words, target_words, relation in self.links
+                for idea in payload["focus"]["ideas"]
+                if source_words in idea["text"]
+                for target, text in targets
+                if target_words in text
+            ],
+            "central_questions": [
+                q["id"] for q in payload["central_questions"] if q["title"] in self.questions
+            ],
+            "topics": self.topics,
+        }
+
+    def concepts(self, payload):
+        ids = [i["id"] for i in payload["ideas"]]
+        own = [i["id"] for i in payload["ideas"] if i["kind"] != "literature"]
+        return {
+            "definition": [{"text": f"{payload['name']} is defined here.", "sources": ids}],
+            "equations": [{"text": "It obeys $a = b$.", "sources": ids[:1]}],
+            "assumptions": [],
+            "properties": [],
+            "applications": [{"text": "Used in the project.", "sources": own}] if own else [],
+            "uses": [{"idea": i, "relation": "applies", "explanation": "Uses it."} for i in ids],
+            "related": [],
+        }
 
 
 @pytest.fixture
@@ -124,16 +176,8 @@ def vault(tmp_path):
     shutil.copy(REPO / "AGENTS.md", root / "AGENTS.md")
     shutil.copy(REPO / ".vault-defaults/Home.md", root / "Home.md")
     shutil.copytree(REPO / "agents", root / "agents")
-    for folder in [
-        "Literature",
-        "Concepts",
-        "My Work",
-        "My Notes",
-        "Reviews/Links",
-        "Reviews/Removals",
-        "Reviews/Revisions",
-    ]:
-        (root / folder).mkdir(parents=True)
+    for folder in ("Literature", "Concepts", "My Work", "My Notes", "Questions"):
+        (root / folder).mkdir()
     source = tmp_path / "sources"
     source.mkdir()
     (root / "config.yaml").write_text(
@@ -141,55 +185,50 @@ def vault(tmp_path):
             {
                 "zotero": {"collection_key": "COLLECT1"},
                 "source_roots": [str(source)],
-                # Most tests exercise direct writes; review-by-default has its own tests.
-                "review_summaries": False,
+                "literature": {"include_new": True},
             }
         )
     )
     z, agent = FakeZotero(), FakeAgent()
-    config = Config.load(root)
-    return root, source, z, agent, Pipeline(config, z, agent)
+    return root, source, z, agent, Pipeline(Config.load(root), z, agent)
 
 
-def decide(root, state, pid, status="approved", decision=None):
-    path = root / state["proposals"][pid]["path"]
-    from research_vault.storage import frontmatter, markdown
-
-    meta, body = frontmatter(path.read_text(encoding="utf-8"))
-    meta["status"] = status
-    if decision:
-        meta["decision"] = decision
-    path.write_text(markdown(meta, body), encoding="utf-8", newline="\n")
+def configure(root, **sections):
+    data = yaml.safe_load((root / "config.yaml").read_text())
+    data.update(sections)
+    (root / "config.yaml").write_text(yaml.safe_dump(data))
+    return Config.load(root)
 
 
-def approve_summaries(root, pipeline):
-    """Approve every pending summary draft and apply it; return how many were applied."""
-    state = pipeline.state()
-    pending = [
-        pid
-        for pid, record in state["proposals"].items()
-        if record["kind"] == "claim"
-        and not record["applied"]
-        and not record.get("superseded_by")
-        and not record.get("resolution")
-        and not record.get("archived_at")
-    ]
-    for pid in pending:
-        decide(root, state, pid)
-    if pending:
-        pipeline.apply()
-    return len(pending)
+def add_paper(vault, number, title, year=2000, text=None, author=None):
+    """A Zotero item PAPER00n with one PDF."""
+    _, source, z, _, _ = vault
+    path = write_pdf(source / f"p{number}.pdf", text or f"Evidence of {title}.")
+    z.paper(
+        f"PAPER{number:03}",
+        [(f"PDF{number:05}", path, "main")],
+        title=title,
+        date=str(year),
+        creators=[{"creatorType": "author", "lastName": author or f"Author{number}"}],
+    )
+    return path
 
 
-def link(source="Literature/Synthetic item — PAPER001.md", target="Concepts/mechanism.md"):
-    return {
-        "source": source,
-        "target": target,
-        "relationship": "mechanism",
-        "justification": "Both describe the same mechanism under the stated assumptions.",
-        "evidence": [{"note": source, "quote": "Synthetic scientific evidence."}],
-        "target_concept": {
-            "title": "Mechanism",
-            "body": "A scoped scientific mechanism grounded in source evidence.",
-        },
-    }
+def approve(pipeline, **choice):
+    """Approve every pending review, as the review window does; return their ids."""
+    ids = [r["id"] for r in pipeline.reviews()["reviews"]]
+    if ids:
+        pipeline.decide({"decisions": [{"id": i, "decision": "approved", **choice} for i in ids]})
+    return ids
+
+
+def git_init(root):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+    git("init", "-q")
+    (root / ".gitignore").write_text(
+        "Literature/\nConcepts/\nMy Work/\nMy Notes/\n.pipeline/\nHome.md\n"
+    )
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "start")

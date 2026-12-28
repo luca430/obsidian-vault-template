@@ -4,45 +4,90 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { randomBytes } from 'node:crypto';
 import { ResearchSettings, defaultPython } from './settings';
-import { OutputParser, RecordValue, Snapshot, isRecord, outcome, progress, redact, updateTimeoutAgents } from './protocol';
+import { OutputParser, RecordValue, Snapshot, isRecord, outcome, progress, redact } from './protocol';
 
 export const ACTION_ARGS = {
-  summarize: ['sync', '--stage', 'summaries'], links: ['sync', '--stage', 'links'],
-  tidy: ['sync', '--stage', 'tidy'], run: ['sync'],
-  startup: ['sync', '--stage', 'summaries', '--startup'], apply: ['apply'], preview: ['apply', '--dry-run'],
+  update: ['sync'], preview: ['sync', '--dry-run'],
+  reviews: ['review', 'list'], decide: ['review', 'decide'],
   status: ['status'], doctor: ['doctor'],
-  readiness: ['review', 'status'], refresh: ['review', 'refresh'], consolidate: ['concepts', 'suggest'],
-  batch: ['review', 'batch'],
   resetPlan: ['reset'], reset: ['reset', '--execute'],
-  history: ['review', 'history'],
   agentSettings: ['settings', 'show'], saveAgentSettings: ['settings', 'save'],
   projectSettings: ['settings', 'project'], saveProjectSettings: ['settings', 'save-project'],
 } as const;
 export type Action = keyof typeof ACTION_ARGS;
-/** The operations that run agents; each resumes its own unfinished work. */
-export const OPERATIONS = ['summarize', 'links', 'tidy'] as const;
-export type Operation = typeof OPERATIONS[number];
-const STAGES: Record<Operation, string> = { summarize: 'summaries', links: 'links', tidy: 'tidy' };
-export const RUNS: readonly string[] = [...OPERATIONS, 'run', 'startup'];
-export interface SyncOptions {
-  operation: Operation;
-  // Redo every document or note under the current settings, not only what is new.
-  full: boolean;
-  dryRun: boolean;
-  retry: boolean;
-  background: boolean;
-  provider: '' | 'codex' | 'claude';
+export interface UpdateOptions {
+  retry?: boolean;
+  background?: boolean;
+  // Documents read again, as zotero:KEY or work:ID; each new note is a draft for review.
+  reread?: string[];
 }
-export interface ReviewSelection {
-  proposalIds?: string[]; planToken?: string; id?: string; memberPaths?: string[];
-  merge?: boolean; reviewRequestId?: string; keepCache?: boolean;
-  controlId?: string; settingsRequestId?: string; library?: string; localSetup?: boolean; literature?: boolean; syncOptions?: SyncOptions;
-  // Zotero parent keys or work IDs whose summary is drafted again, for review.
-  resummarize?: string[];
+/** A collection the user is looking at, before it is saved. */
+export interface CollectionChoice { library: string; collection: string; subcollections: boolean }
+export interface Selection {
+  planToken?: string; keepCache?: boolean; controlId?: string;
+  settingsRequestId?: string; reviewRequestId?: string;
+  library?: string; localSetup?: boolean; literature?: true | CollectionChoice;
+  update?: UpdateOptions;
 }
 export interface Command { executable: string; args: string[]; options: SpawnOptions }
 export type Spawn = (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 export const nodeSpawn: Spawn = (command, args, options) => spawn(command, args, options);
+
+const LIBRARY = /^(users|groups)\/\d+$/;
+const REQUEST = /^[a-f0-9]{32}$/;
+const DOCUMENT = /^(zotero|work):[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+
+/** The CLI arguments of an operation; every value is checked, none is ever a shell text. */
+export function actionArgs(action: Action, selection: Selection = {}): string[] {
+  const args: string[] = [...ACTION_ARGS[action]];
+  const only = (value: unknown, ...actions: Action[]): boolean => {
+    if (value === undefined || value === false) return false;
+    if (!actions.includes(action)) throw new Error(`Invalid options for ${action}.`);
+    return true;
+  };
+  if (action === 'saveAgentSettings' || action === 'saveProjectSettings') {
+    if (!REQUEST.test(selection.settingsRequestId ?? '')) throw new Error('Invalid settings request.');
+    args.push('--request-id', selection.settingsRequestId!);
+  } else only(selection.settingsRequestId, 'saveAgentSettings');
+  if (action === 'decide') {
+    if (!REQUEST.test(selection.reviewRequestId ?? '')) throw new Error('Invalid review request.');
+    args.push('--request-id', selection.reviewRequestId!);
+  } else only(selection.reviewRequestId, 'decide');
+  if (only(selection.library, 'projectSettings')) {
+    if (!LIBRARY.test(selection.library!)) throw new Error('Enter a Zotero library such as users/0 or groups/123.');
+    args.push('--library', selection.library!);
+  }
+  if (only(selection.localSetup, 'projectSettings')) args.push('--no-collections');
+  if (only(selection.literature, 'projectSettings')) {
+    args.push('--literature');
+    if (selection.literature !== true) {
+      const { library, collection, subcollections } = selection.literature!;
+      if (!LIBRARY.test(library) || !/^[A-Z0-9]{8}$/.test(collection)) throw new Error('Choose a Zotero collection.');
+      args.push('--library', library, '--collection', collection);
+      if (subcollections) args.push('--subcollections');
+    }
+  }
+  if (only(selection.update, 'update', 'preview')) {
+    const update = selection.update!;
+    if (update.background && (action === 'preview' || selection.controlId)) throw new Error('A background update cannot be a preview or be interrupted from Obsidian.');
+    if (update.retry) args.push('--retry');
+    if (update.background) args.push('--background');
+    for (const id of update.reread ?? []) {
+      if (!DOCUMENT.test(id)) throw new Error('Choose the documents to read again.');
+      args.push('--reread', id);
+    }
+  }
+  if (only(selection.controlId, 'update')) {
+    if (!REQUEST.test(selection.controlId!)) throw new Error('Invalid update control identifier.');
+    args.push('--control-id', selection.controlId!);
+  }
+  if (action === 'reset') {
+    if (!/^[a-f0-9]{64}$/.test(selection.planToken ?? '')) throw new Error('Invalid preview token.');
+    args.push('--plan-token', selection.planToken!);
+  } else only(selection.planToken, 'reset');
+  if (only(selection.keepCache, 'reset', 'resetPlan')) args.push('--keep-cache');
+  return args;
+}
 
 function validText(value: string, label: string): void {
   if (/[\u0000-\u001f]/.test(value)) throw new Error(`${label} contains control characters.`);
@@ -103,7 +148,7 @@ export async function prepare(
     if (!(await fs.stat(file)).isFile()) throw new Error('not a regular file');
     await fs.access(file, executable && platform !== 'win32' ? constants.X_OK : constants.R_OK);
   },
-  selection?: ReviewSelection,
+  selection?: Selection,
   preflight?: WslPreflightCache,
 ): Promise<Command> {
   validText(vault, 'Vault'); validText(settings.distribution, 'Distribution');
@@ -136,69 +181,9 @@ export async function prepare(
   const venvLayout = /^(bin|scripts)$/i.test(api.basename(bin));
   const venvConfig = api.join(api.dirname(bin), 'pyvenv.cfg');
   let isVenv = false;
-  const args = ['-u', script, '--vault', root, ...ACTION_ARGS[action]];
-  if (action === 'saveAgentSettings' || action === 'saveProjectSettings') {
-    if (!selection?.settingsRequestId || !/^[a-f0-9]{32}$/.test(selection.settingsRequestId)) throw new Error('Invalid agent settings or project settings request.');
-    args.push('--request-id', selection.settingsRequestId);
-  }
-  if (selection?.library !== undefined) {
-    if (action !== 'projectSettings' || !/^(users|groups)\/\d+$/.test(selection.library)) throw new Error('Enter a Zotero library such as users/0 or groups/123.');
-    args.push('--library', selection.library);
-  }
-  if (action === 'projectSettings' && selection?.localSetup) args.push('--no-collections');
-  if (selection?.literature !== undefined) {
-    if (action !== 'projectSettings' || selection.literature !== true) throw new Error('Invalid literature request.');
-    args.push('--literature');
-  }
-  if (action === 'batch' || selection?.reviewRequestId !== undefined) {
-    if (action !== 'batch' || !selection?.reviewRequestId || !/^[a-f0-9]{32}$/.test(selection.reviewRequestId)) throw new Error('Invalid review request.');
-    args.push('--request-id', selection.reviewRequestId);
-  }
-  const sync = selection?.syncOptions;
-  if (sync) {
-    if (action !== 'run' || !OPERATIONS.includes(sync.operation) || !['', 'codex', 'claude'].includes(sync.provider)) throw new Error('Invalid run options.');
-    if (sync.background && (sync.dryRun || selection?.controlId)) throw new Error('Background runs cannot be dry runs or interrupted from Obsidian.');
-    args.push('--stage', STAGES[sync.operation]);
-    if (sync.full) args.push('--full');
-    if (sync.dryRun) args.push('--dry-run');
-    if (sync.retry) args.push('--retry');
-    if (sync.background) args.push('--background');
-    if (sync.provider) args.push('--provider', sync.provider);
-  }
-  if (action === 'run' && !sync) throw new Error('Choose an operation to run.');
-  if (selection?.resummarize !== undefined) {
-    if (action !== 'summarize' || !selection.resummarize.length || selection.resummarize.some(id => !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(id))) throw new Error('Choose documents to re-summarize.');
-    for (const id of selection.resummarize) args.push('--resummarize', id);
-  }
-  if (selection?.controlId) {
-    if (!RUNS.includes(action) || !/^[a-f0-9]{32}$/.test(selection.controlId)) throw new Error('Invalid sync control identifier.');
-    args.push('--control-id', selection.controlId);
-  }
-  if (action === 'consolidate' && selection?.memberPaths) {
-    if (selection.id || selection.memberPaths.length < 2 || selection.memberPaths.some(p => !/^Concepts\/[^\\\u0000-\u001f]+\.md$/.test(p) || p.split('/').includes('..'))) throw new Error('Select distinct concept paths.');
-    for (const member of selection.memberPaths) args.push('--member', member);
-  } else if (['refresh', 'consolidate'].includes(action) || (action === 'history' && selection?.id)) {
-    if (!selection?.id || !/^[a-f0-9]{24}$/.test(selection.id)) throw new Error('Select a valid review or candidate ID.');
-    args.push(selection.id);
-  }
-  if (selection?.merge) {
-    if (action !== 'consolidate') throw new Error('Only a concept consolidation can request a merge.');
-    args.push('--merge');
-  }
-  if (selection?.proposalIds) {
-    if (!['apply', 'preview'].includes(action) || !selection.proposalIds.length || selection.proposalIds.some(id => !/^[a-f0-9]{24}$/.test(id))) throw new Error('Select valid approved proposal IDs.');
-    for (const id of selection.proposalIds) args.push('--proposal', id);
-  }
-  if (selection?.planToken || action === 'reset') {
-    if (!['apply', 'reset'].includes(action) || !/^[a-f0-9]{64}$/.test(selection?.planToken ?? '')) throw new Error('Invalid preview token.');
-    args.push('--plan-token', selection!.planToken!);
-  }
-  if (selection?.keepCache) {
-    if (action !== 'reset' && action !== 'resetPlan') throw new Error('Only a reset can keep the cache.');
-    args.push('--keep-cache');
-  }
+  const args = ['-u', script, '--vault', root, ...actionArgs(action, selection)];
   const required: [string, boolean][] = [[python, true], [script, false]];
-  if (!['status', 'projectSettings', 'saveProjectSettings', 'agentSettings', 'saveAgentSettings'].includes(action)) {
+  if (!['status', 'reviews', 'projectSettings', 'saveProjectSettings', 'agentSettings', 'saveAgentSettings'].includes(action)) {
     required.push([api.join(root, 'config.yaml'), false]);
   }
   if (settings.mode === 'native') {
@@ -254,7 +239,7 @@ export async function prepare(
 // and terminal runs. This guard additionally covers async preflight within this app.
 const activeVaults = new Set<string>();
 export class Runner {
-  snapshot: Snapshot = { status: 'idle', stage: 'Ready', logs: [], diagnostics: [] };
+  snapshot: Snapshot = { status: 'idle', stage: 'Ready', problems: [], sourceChanged: [], documents: [], logs: [], diagnostics: [] };
   readonly preflight = new WslPreflightCache();
   busy = false;
   disposed = false;
@@ -273,7 +258,7 @@ export class Runner {
           if (info.isSymbolicLink() || !info.isDirectory()) throw new Error('Cancellation directory must be a local directory, without symlinks.');
         }
         await fs.writeFile(path.join(control.vault, '.pipeline', 'cancel', control.id), 'interrupt\n', { flag: 'wx' });
-        this.snapshot.stage = 'Stopping synchronization at a safe boundary';
+        this.snapshot.stage = 'Stopping after the current step';
         this.changed();
       })();
       await this.interrupting;
@@ -286,28 +271,26 @@ export class Runner {
     if (this.snapshot.logs.length > max) this.snapshot.logs.splice(0, this.snapshot.logs.length - max);
   }
 
-  async run(vault: string, settings: ResearchSettings, platform: string, action: Action, selection?: ReviewSelection): Promise<RecordValue | undefined> {
+  async run(vault: string, settings: ResearchSettings, platform: string, action: Action, selection?: Selection): Promise<RecordValue | undefined> {
     settings = { ...settings };
     const key = platform === 'win32' ? path.win32.normalize(vault).toLowerCase() : path.posix.normalize(vault);
     if (this.disposed) throw new Error('Research Vault is unloaded.');
     if (this.busy || activeVaults.has(key)) throw new Error('A Research Vault command is already running in this vault.');
     activeVaults.add(key); this.busy = true;
-    if (RUNS.includes(action) && !selection?.syncOptions?.background) {
+    if (action === 'update' && !selection?.update?.background) {
       this.control = { vault, id: randomBytes(16).toString('hex'), interrupted: false };
       selection = { ...selection, controlId: this.control.id };
     }
     this.snapshot = {
-      ...this.snapshot, status: 'running', stage: `Starting ${action}`,
-      processed: undefined, remaining: undefined, skipped: undefined, failed: undefined,
-      cacheHits: undefined, diagnostics: [],
-      syncStatus: undefined,
+      ...this.snapshot, status: 'running', action, stage: 'Starting',
+      processed: undefined, remaining: undefined, diagnostics: [],
     };
     this.log(`Starting ${action}`, settings.maxLogLines); this.changed();
     let result: RecordValue | undefined;
     try {
       const command = await prepare(vault, settings, platform, action, this.launch, undefined, selection, this.preflight);
       if (this.disposed) throw new Error('Plugin unloaded before the command started.');
-      if (this.control?.interrupted) throw new Error('Synchronization interrupted before launch.');
+      if (this.control?.interrupted) throw new Error('Update interrupted before launch.');
       const code = await new Promise<number | null>((resolve, reject) => {
         const child = this.launch(command.executable, command.args, command.options);
         const consume = (value: RecordValue, stdout: boolean) => {
@@ -340,21 +323,18 @@ export class Runner {
         await prepare(vault, settings, platform, action, this.launch, undefined, selection, this.preflight);
       }
       this.snapshot.status = this.control?.interrupted ? 'failed' : outcome(code, result);
-      if (typeof result?.status === 'string') this.snapshot.syncStatus = result.status;
       if (result) {
-        if (isRecord(result.usage_by_agent)) this.snapshot.agentUsage = result.usage_by_agent;
-        if (isRecord(result.task_status)) this.snapshot.taskCounts = result.task_status;
+        if (isRecord(result.usage_by_agent)) this.snapshot.usage = result.usage_by_agent;
         if ('resume_instructions' in result) {
           this.snapshot.resumeInstructions = typeof result.resume_instructions === 'string' ? result.resume_instructions : undefined;
         }
-        updateTimeoutAgents(this.snapshot, result);
       }
-      this.snapshot.stage = selection?.syncOptions?.background && code === 0
-        ? 'Background sync launched' : `${action}: ${this.snapshot.status}`;
-      if (selection?.syncOptions?.background && typeof result?.status === 'string') this.snapshot.backgroundStatus = result.status;
-      if (!result) this.log('No final JSON report was available; inspect logs and run Research: Status.', settings.maxLogLines);
+      const background = action === 'update' && !!selection?.update?.background;
+      this.snapshot.stage = background && code === 0 ? 'Update running in the background' : `Finished: ${this.snapshot.status}`;
+      if (background && typeof result?.status === 'string') this.snapshot.backgroundStatus = result.status;
+      if (!result) this.log('No final JSON report was available; see the lines above.', settings.maxLogLines);
       if (result) {
-        for (const field of ['warnings', 'blocking_errors', 'document_errors', 'graph_error', 'reasoning_error', 'provider_interruptions', 'resume_instructions', 'usage_by_agent', 'task_status', 'failed', 'skipped', 'partial'] as const) {
+        for (const field of ['warnings', 'blocking_errors', 'problems', 'unreadable', 'evaluation_failures', 'message'] as const) {
           const detail = result[field];
           if (detail && (!Array.isArray(detail) || detail.length) && (!isRecord(detail) || Object.keys(detail).length)) {
             this.snapshot.diagnostics.push(redact(`${field}: ${JSON.stringify(detail)}`).slice(0, 16000));
@@ -367,7 +347,7 @@ export class Runner {
       return result;
     } catch (error) {
       this.preflight.clear();
-      this.snapshot.status = 'failed'; this.snapshot.stage = 'Launch or execution failed';
+      this.snapshot.status = 'failed'; this.snapshot.stage = 'The command could not run';
       this.log(String(error), settings.maxLogLines);
       this.snapshot.diagnostics.push(redact(String(error)).slice(0, 4000));
       throw error;

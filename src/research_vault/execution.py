@@ -12,7 +12,7 @@ import uuid
 from .storage import VaultError, atomic, inside, lock, now, read_json
 
 
-def launch(config, full=False, startup=False, retry=False, stage="all"):
+def launch(config, retry=False, reread=()):
     # Detect an existing writer before spawning. The child also takes the same OS lock;
     # simultaneous launch requests can never execute synchronization concurrently.
     with lock(config.root):
@@ -23,10 +23,8 @@ def launch(config, full=False, startup=False, retry=False, stage="all"):
         "status": "launching",
         "started_at": now(),
         "log": f".pipeline/runs/{run_id}.log",
-        "full": full,
-        "startup": startup,
         "retry": retry,
-        "stage": stage,
+        "reread": list(reread),
         "provider_override": config.provider_override,
     }
     record_path = inside(config.root, f".pipeline/runs/{run_id}.json")
@@ -41,14 +39,10 @@ def launch(config, full=False, startup=False, retry=False, stage="all"):
         "--run-id",
         run_id,
     ]
-    if full:
-        command.append("--full")
-    if startup:
-        command.append("--startup")
     if retry:
         command.append("--retry")
-    if stage != "all":
-        command.extend(["--stage", stage])
+    for identity in reread:
+        command.extend(["--reread", identity])
     if config.provider_override:
         command.extend(["--provider", config.provider_override])
     options = (
@@ -69,13 +63,13 @@ def launch(config, full=False, startup=False, retry=False, stage="all"):
             )
     except OSError as exc:
         finish(config.root, run_id, {"error": str(exc)}, 1)
-        raise VaultError(f"Cannot launch synchronization: {exc}") from exc
+        raise VaultError(f"Cannot launch the update: {exc}") from exc
     # The child owns the record after spawn; never overwrite a fast child's final report.
     return {
         **record,
         "pid": process.pid,
         "report": str(record_path.relative_to(config.root)),
-        "message": "Synchronization launched. Use status or Home.md for progress and the final report.",
+        "message": "Update launched. Use status for progress and the final report.",
     }
 
 

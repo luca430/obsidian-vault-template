@@ -39,7 +39,7 @@ def inspect_settings(config, *, check_providers=False):
             for r in ROLES
         },
         "efforts": {p: sorted(v) for p, v in EFFORTS.items()},
-        "notice": "Changes apply to future tasks and explicit reprocessing. Completed scientific notes are retained. Model access is verified by provider responses; configured catalogs can enforce availability before requests.",
+        "notice": "Changes apply to documents read from now on; notes already written stay as they are. Model access is verified by provider responses; configured catalogs can enforce availability before requests.",
     }
     if _read_config_text(path) != text:
         raise VaultError("Configuration changed while loading agent settings. Try again.")

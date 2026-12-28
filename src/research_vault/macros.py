@@ -287,20 +287,13 @@ def expand_math(text: str, macros: dict[str, dict]) -> str:
     return "".join(parts)
 
 
-def expand_summary(result: dict, macros: dict[str, dict]) -> dict:
+def expand_reading(result: dict, macros: dict[str, dict]) -> dict:
     """Generated prose in standard LaTeX; evidence quotes remain verbatim source text."""
     if not macros:
         return result
     return {
-        **result,
         "title": expand_math(result["title"], macros),
-        "summary": expand_math(result["summary"], macros),
-        "claims": [
-            {
-                **claim,
-                "statement": expand_math(claim["statement"], macros),
-                "uncertainty": expand_math(claim["uncertainty"], macros),
-            }
-            for claim in result.get("claims", [])
-        ],
+        "gist": expand_math(result["gist"], macros),
+        "ideas": [{**i, "text": expand_math(i["text"], macros)} for i in result["ideas"]],
+        "questions": [expand_math(q, macros) for q in result["questions"]],
     }

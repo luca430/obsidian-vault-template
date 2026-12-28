@@ -52,28 +52,16 @@ def ocr_vault(vault):
     return root, sources, z, agent, pipeline
 
 
-def called(agent):
-    return sorted({payload.get("item_key") for _, payload in agent.calls} - {None})
-
-
-def test_changing_ocr_reprocesses_only_documents_with_pages_lacking_text(ocr_vault):
+def test_changing_ocr_rereads_only_documents_with_pages_lacking_text(ocr_vault):
     root, _, z, agent, pipeline = ocr_vault
-    before = pipeline.state()["papers"]
-    agent.calls.clear()
+    documents = {d["id"]: d for d in pipeline.status()["documents"]}
+    assert documents["zotero:SCAN0001"]["coverage"] == "page 2 could not be read completely."
     pipeline = Pipeline(set_ocr(root, enabled=True, executable="missing-tesseract"), z, agent)
+    plan = pipeline.sync(dry_run=True)
+    assert [d["id"] for d in plan["to_read"]] == ["zotero:SCAN0001"]
     pipeline.sync()
-    after = pipeline.state()["papers"]
-    assert "PAPER001" not in called(agent)
-    assert after["PAPER001"]["summary_recipe"] == before["PAPER001"]["summary_recipe"]
-    assert after["SCAN0001"]["summary_recipe"] != before["SCAN0001"]["summary_recipe"]
-    pages = after["SCAN0001"]["attachment_processing"]["PDF00002"]["page_processing"]
-    assert "OCR" in pages[1]["reason"] and "OCR disabled" not in pages[1]["reason"]
-
-    # Recorded coverage keeps the recipe stable: an unchanged sync selects nothing.
-    agent.calls.clear()
-    pipeline.sync()
-    assert agent.calls == []
-    assert pipeline.state()["papers"]["SCAN0001"]["fingerprint"] == after["SCAN0001"]["fingerprint"]
+    # The new settings did not help; the document is not read a third time.
+    assert pipeline.sync(dry_run=True)["to_read"] == []
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the synthetic executable is a POSIX shell script")
@@ -85,7 +73,7 @@ def test_project_setup_reports_and_saves_ocr_settings(ocr_vault, tmp_path):
     report = inspect_project(Config.load(root), list_collections=False)
     assert report["ocr"]["enabled"] is False
     assert report["ocr_documents"] == [
-        {"key": "SCAN0001", "title": "Synthetic item", "missing_pages": 1, "ocr_pages": 0}
+        {"key": "zotero:SCAN0001", "title": "Synthetic item", "missing_pages": 1, "ocr_pages": 0}
     ]
     request = {k: report[k] for k in ("plan_token", "source_roots", "works", "ocr")}
 

@@ -94,7 +94,7 @@ def provider_error(detail, provider, *, code=None):
     # diagnostic here; complete transport output remains in private staging only.
     messages = {
         AllowanceExhausted: "provider usage allowance exhausted; remaining requests are deferred",
-        RateLimited: "temporary rate limit; retry during the next eligible synchronization",
+        RateLimited: "temporary rate limit; try again with a later update",
         ContextExhausted: "context window exhausted; adjust the input/chunk budget before retrying",
         AuthenticationError: "authentication failed; log in to the configured provider before resuming",
         InvalidModel: "requested model or reasoning effort is unavailable or invalid; correct the agent settings",

@@ -1,360 +1,368 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
-import { keepScroll } from './dom';
+import { keepScroll, section } from './dom';
+import { CollectionChoice } from './execution';
 import { RecordValue, isRecord, redact } from './protocol';
 
 const text = (value: unknown): string => typeof value === 'string' ? value : '';
+const list = (value: unknown): string[] => Array.isArray(value) ? value.map(text).filter(Boolean) : [];
+const records = (value: unknown): RecordValue[] => Array.isArray(value) ? value.filter(isRecord) : [];
 const zoteroKey = /^[A-Z0-9]{8}$/;
-const workFields = [
-  ['id', 'Work ID', 'A stable identifier such as draft-2026. Changing an ID registers a different work.'],
-  ['title', 'Title', 'Name shown in the personal works registry.'],
-  ['document_type', 'Document type', 'For example, manuscript, thesis, or report.'],
-  ['status', 'Status', 'For example, draft or submitted.'],
-  ['source_path', 'Source file', 'Path to the main LaTeX or PDF file, absolute or relative to the vault.'],
-  ['bibliography_path', 'Bibliography file', 'Optional path to a bibliography, under an authorized source folder.'],
-  ['macros_path', 'LaTeX macros file', 'Optional preamble or macro file defining the commands of a LaTeX chapter registered on its own, so summaries use standard notation.'],
-] as const;
-// Long collections stay usable: items not analyzed in full come first, the filter finds the rest.
-const shownLiterature = 50;
-type Choice = 'full' | 'summary' | 'skip';
-const keyList = (value: string): string[] => {
-  const keys = value.split(/[\s,]+/).map(key => key.trim()).filter(Boolean);
-  const invalid = keys.find(key => !zoteroKey.test(key));
-  if (invalid) throw new Error(`${invalid} is not a Zotero item key. Enter 8-character keys such as ABCD1234, one per line.`);
-  return keys;
-};
+const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
+// How a chosen paper is read. A paper that is not chosen is absent from the map.
+export type Reading = 'full' | 'opening';
+const pageSize = 100;
+type Shown = 'all' | 'chosen' | 'other';
+
+/** The lists Python stores, from what is ticked. Keys outside the visible list are kept. */
+export function paperLists(
+  papers: RecordValue[], chosen: Map<string, Reading>, includeNew: boolean,
+  saved: { full: string[]; summary_only: string[]; skip: string[] },
+): { full: string[]; summary_only: string[]; skip: string[] } {
+  const known = new Set(papers.map(row => text(row.key)));
+  const result = {
+    full: saved.full.filter(key => !known.has(key)),
+    summary_only: saved.summary_only.filter(key => !known.has(key)),
+    skip: saved.skip.filter(key => !known.has(key)),
+  };
+  for (const row of papers) {
+    const key = text(row.key), reading = chosen.get(key);
+    if (reading === 'full') result.full.push(key);
+    else if (reading === 'opening') result.summary_only.push(key);
+    // Otherwise it would be read anyway: every paper is, or its Zotero tag asks for it.
+    else if (includeNew || row.tagged === true) result.skip.push(key);
+  }
+  return result;
+}
+
+/** A short, stable name for a newly registered work. */
+export function workId(title: string, taken: string[]): string {
+  const base = title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '') || 'work';
+  let id = base;
+  for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
+  return id;
+}
 
 export class ProjectSettingsModal extends Modal {
   private zotero: RecordValue;
-  private works: RecordValue[];
-  private roots: string;
   private library: string;
   private catalog: RecordValue;
+  private works: RecordValue[];
+  private savedWorks: Set<RecordValue>;
+  private roots: string;
+  private ocr: RecordValue;
+  private papers: RecordValue[] = [];
+  // Papers whose saved choice was already taken over; later edits of them are the user's.
+  private seen = new Set<string>();
+  private chosen = new Map<string, Reading>();
+  private includeNew: boolean;
+  private papersMessage = '';
+  private filter = '';
+  private shown: Shown = 'all';
+  private limit = pageSize;
+  private expanded = new Set<string>();
+  private refreshRows: () => void = () => {};
   private busy = false;
   private closed = false;
-  private savedWorks: Set<RecordValue>;
-  // Works whose section the user collapsed; the others open, as new works should.
-  private collapsed = new WeakSet<RecordValue>();
-  // Summary-only choices: undefined when the report predates them, so a save leaves them alone.
-  private originalSummary?: string[];
-  private selected = new Set<string>();
-  private otherKeys = '';
-  // Skipped items; undefined when the report predates skipping, so a save leaves them alone.
-  private originalSkip?: string[];
-  private skipped = new Set<string>();
-  private otherSkip = '';
-  private literature: RecordValue[];
-  private filter = '';
-  private literatureStatus = '';
-  // OCR settings as edited; undefined when the report predates them, so a save leaves them alone.
-  private ocr?: RecordValue;
-  // Whether every new summary waits for approval; undefined in older reports.
-  private reviewSummaries?: boolean;
 
   constructor(
     app: App, private report: RecordValue,
     private browse: (library: string) => Promise<RecordValue | undefined>,
+    private readPapers: (collection: CollectionChoice) => Promise<RecordValue | undefined>,
     private save: (request: RecordValue) => Promise<RecordValue | undefined>,
-    private loadLiterature?: () => Promise<RecordValue | undefined>,
+    private saved?: () => void,
   ) {
     super(app);
     this.zotero = isRecord(report.zotero) ? { ...report.zotero } : {};
-    this.library = text(this.zotero.library);
+    this.library = text(this.zotero.library) || 'users/0';
     this.catalog = report;
-    this.works = Array.isArray(report.works) ? report.works.filter(isRecord).map(work => ({ ...work })) : [];
+    this.works = records(report.works).map(work => ({ ...work }));
     this.savedWorks = new Set(this.works);
-    this.roots = Array.isArray(report.source_roots) ? report.source_roots.map(text).join('\n') : '';
-    this.literature = Array.isArray(report.literature) ? report.literature.filter(isRecord) : [];
-    if (typeof report.review_summaries === 'boolean') this.reviewSummaries = report.review_summaries;
-    if (isRecord(report.ocr)) this.ocr = { ...report.ocr, dpi: String(report.ocr.dpi ?? ''), timeout_seconds: String(report.ocr.timeout_seconds ?? '') };
-    if (Array.isArray(report.summary_only)) {
-      this.originalSummary = report.summary_only.map(text).filter(Boolean);
-      const known = new Set(this.literature.map(row => text(row.key)));
-      this.selected = new Set(this.originalSummary.filter(key => known.has(key)));
-      this.otherKeys = this.originalSummary.filter(key => !known.has(key)).join('\n');
-      if (Array.isArray(report.skip)) {
-        this.originalSkip = report.skip.map(text).filter(Boolean);
-        this.skipped = new Set(this.originalSkip.filter(key => known.has(key)));
-        this.otherSkip = this.originalSkip.filter(key => !known.has(key)).join('\n');
-      }
-    }
+    this.roots = list(report.source_roots).join('\n');
+    this.includeNew = report.include_new === true;
+    const ocr = isRecord(report.ocr) ? report.ocr : {};
+    this.ocr = { ...ocr, dpi: String(ocr.dpi ?? ''), timeout_seconds: String(ocr.timeout_seconds ?? '') };
+    this.usePapers(report);
   }
 
   onOpen(): void {
     this.render();
-    // Opening never waits for Zotero; the collection's items replace the synced list once read.
-    if (this.loadLiterature && this.originalSummary && zoteroKey.test(text(this.zotero.collection_key))) {
-      const load = this.loadLiterature;
-      this.literatureStatus = 'Reading the items of the Zotero collection…';
-      void this.run(async () => {
-        const report = await load();
-        this.literatureStatus = '';
-        if (report) this.useLiterature(report);
-      });
-    }
-  }
-
-  /** Shows a newly read list; choices for items outside it move to the key list, so none is lost. */
-  private useLiterature(report: RecordValue): void {
-    if (!Array.isArray(report.literature)) return;
-    this.literature = report.literature.filter(isRecord);
-    const known = new Set(this.literature.map(row => text(row.key)));
-    const regroup = (chosen: Set<string>, otherText: string): string => {
-      const other = otherText.split(/[\s,]+/).filter(Boolean);
-      for (const key of [...chosen]) if (!known.has(key)) { chosen.delete(key); other.push(key); }
-      for (const key of other) if (known.has(key)) chosen.add(key);
-      return [...new Set(other.filter(key => !known.has(key)))].join('\n');
-    };
-    this.otherKeys = regroup(this.selected, this.otherKeys);
-    this.otherSkip = regroup(this.skipped, this.otherSkip);
-    // Skipping wins over summary-only, as it does in Python.
-    for (const key of this.skipped) this.selected.delete(key);
-    this.literatureStatus = report.literature_source === 'sync' && typeof report.literature_error === 'string'
-      ? `Could not read the Zotero collection (${redact(report.literature_error)}). Showing the literature of the last sync.` : '';
+    // The window opens at once; Zotero is asked while the rest can already be read.
+    if (this.report.collection_locked !== true) void this.loadCollections(true);
+    else void this.loadPapers();
   }
   onClose(): void { this.closed = true; this.contentEl.empty(); }
+
+  private collection(): string {
+    const key = text(this.zotero.collection_key);
+    return zoteroKey.test(key) ? key : '';
+  }
+
+  private async loadCollections(thenPapers: boolean): Promise<void> {
+    await this.run(async () => {
+      const report = await this.browse(this.library);
+      if (report) this.catalog = report;
+    });
+    if (thenPapers && !this.closed) await this.loadPapers();
+  }
+
+  private async loadPapers(): Promise<void> {
+    const collection = this.collection();
+    if (!collection) return;
+    this.papersMessage = 'Reading the papers of this collection from Zotero…';
+    await this.run(async () => {
+      try {
+        const report = await this.readPapers({
+          library: text(this.zotero.library), collection, subcollections: this.zotero.include_subcollections === true,
+        });
+        this.papersMessage = '';
+        if (report) this.usePapers(report);
+        else this.papersMessage = 'The papers could not be read. See the Research sidebar, then press Reload papers.';
+      } catch (error) { this.papersMessage = ''; throw error; }
+    });
+  }
+
+  private usePapers(report: RecordValue): void {
+    this.papers = records(report.literature);
+    const full = new Set(list(this.report.full)), opening = new Set(list(this.report.summary_only)), skip = new Set(list(this.report.skip));
+    for (const row of this.papers) {
+      const key = text(row.key);
+      if (this.seen.has(key)) continue;
+      this.seen.add(key);
+      // The same precedence as in Python.
+      if (skip.has(key)) continue;
+      if (opening.has(key) || (row.tagged === true && !full.has(key))) this.chosen.set(key, 'opening');
+      else if (full.has(key) || this.includeNew) this.chosen.set(key, 'full');
+    }
+    if (typeof report.literature_error === 'string') {
+      this.papersMessage = `Zotero could not be read (${redact(report.literature_error)}). Showing only papers already read.`;
+    }
+  }
 
   private render(): void { keepScroll(this.contentEl, () => this.build()); }
 
   private build(): void {
     const el = this.contentEl; el.empty();
+    el.createEl('h2', { text: 'Project setup' });
+    this.buildCollection(el);
+    this.buildPapers(el);
+    this.buildWorks(el);
+    this.buildOcr(section(el, 'Scanned PDFs (OCR)', this.expanded));
+    // Always in view, so choices in a long list are saved without scrolling.
+    const footer = el.createDiv({ cls: 'research-vault-modal-footer' });
+    new Setting(footer).setDesc(this.busy ? 'Working…' : '')
+      .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
+      .addButton(button => button.setButtonText('Save').setCta().setDisabled(this.busy).onClick(() => { void this.persist(); }));
+  }
+
+  private buildCollection(el: HTMLElement): void {
     const locked = this.report.collection_locked === true;
-    el.createEl('h2', { text: 'Research Vault project setup' });
-    el.createEl('h3', { text: 'Zotero collection' });
+    el.createEl('h3', { text: '1. Zotero collection' });
+    if (locked) el.createEl('p', { text: 'This vault belongs to its collection. Use a new vault for another project.', cls: 'setting-item-description' });
     if (this.report.collection_needs_repair === true) {
-      el.createEl('p', { text: 'The current configuration differs from this vault’s saved collection. Select its original library, collection, and subcollection setting to restore access.' });
+      el.createEl('p', { text: 'The configuration no longer matches the collection this vault was built from. Choose the original library, collection and subcollection setting.' });
     }
-    new Setting(el).setName('Library').setDesc(locked
-      ? 'This initialized vault is tied to its Zotero library and collection. Use a separate vault for a different collection.'
-      : 'Open Zotero with its local API enabled. Use users/0 for My Library, or groups/<id> for a group library.')
-      .addText(input => input.setValue(this.library).setDisabled(locked || this.busy).onChange(value => { this.library = value.trim(); }))
-      .addButton(button => button.setButtonText('Load collections').setDisabled(this.busy).onClick(async () => {
-        await this.run(async () => {
-          const report = await this.browse(this.library);
-          if (report) this.catalog = report;
-        });
-      }));
-    const choices = Array.isArray(this.catalog.collections) ? this.catalog.collections.filter(isRecord) : [];
-    const key = text(this.zotero.collection_key);
-    const selected = zoteroKey.test(key) ? key : '';
-    const sameLibrary = this.catalog.collection_library === this.zotero.library;
-    new Setting(el).setName('Collection').setDesc('Collections are shown with their parent folders and Zotero keys.')
+    const choices = records(this.catalog.collections);
+    const sameLibrary = text(this.catalog.collection_library) === text(this.zotero.library);
+    const selected = sameLibrary ? this.collection() : '';
+    new Setting(el).setName('Collection').setDesc('Zotero must be open, with “Allow other applications to communicate with Zotero” enabled in its advanced settings.')
       .addDropdown(input => {
         input.addOption('', 'Choose a collection');
-        if (sameLibrary && selected && !choices.some(row => row.key === selected)) input.addOption(selected, selected);
-        for (const row of choices) input.addOption(text(row.key), `${text(row.name)} (${text(row.key)})`);
-        input.setValue(sameLibrary ? selected : '').setDisabled(locked || this.busy || !choices.length).onChange(value => {
+        if (selected && !choices.some(row => row.key === selected)) input.addOption(selected, selected);
+        for (const row of choices) input.addOption(text(row.key), text(row.name));
+        input.setValue(selected).setDisabled(locked || this.busy || !choices.length).onChange(value => {
           this.zotero.collection_key = value;
           this.zotero.library = this.catalog.collection_library;
-          this.library = text(this.zotero.library);
+          this.papers = []; this.limit = pageSize;
+          if (value) void this.loadPapers(); else this.render();
         });
-      });
-    if (typeof this.catalog.collection_error === 'string') el.createEl('p', { text: redact(this.catalog.collection_error) });
-    new Setting(el).setName('Include subcollections')
-      .addToggle(input => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy)
-        .onChange(value => { this.zotero.include_subcollections = value; }));
-    if (this.reviewSummaries !== undefined) {
-      el.createEl('h3', { text: 'Summaries' });
-      new Setting(el).setName('Review every summary')
-        .setDesc('Each new summary waits in Reviews → Summaries and enters its note, and from there concepts and links, only when you approve and apply it. When off, only summaries with quotes that could not be found on their cited pages wait. A summary already in a note is never replaced without your approval.')
-        .addToggle(input => input.setValue(this.reviewSummaries === true).setDisabled(this.busy).onChange(value => { this.reviewSummaries = value; }));
+      })
+      .addButton(button => button.setButtonText('Reload').setDisabled(locked || this.busy).onClick(() => { void this.loadCollections(false); }));
+    if (typeof this.catalog.collection_error === 'string') {
+      el.createEl('p', { text: `Zotero could not be reached: ${redact(this.catalog.collection_error)}`, cls: 'research-vault-warning' });
     }
-    if (this.originalSummary) this.buildProcessing(el);
-    if (this.ocr) this.buildOcr(el, this.ocr);
-    el.createEl('h3', { text: 'Personal works' });
-    new Setting(el).setName('Authorized source folders').setDesc('One folder per line. Add the folders that contain originals, LaTeX includes, and bibliographies.')
-      .addTextArea(input => input.setValue(this.roots).setDisabled(this.busy).onChange(value => { this.roots = value; }));
-    for (const [index, work] of this.works.entries()) {
-      const group = el.createEl('details');
-      group.open = !this.collapsed.has(work);
-      group.addEventListener('toggle', () => { if (group.open) this.collapsed.delete(work); else this.collapsed.add(work); });
-      group.createEl('summary', { text: text(work.title) || `Work ${index + 1}` });
-      for (const [field, label, description] of workFields) {
-        new Setting(group).setName(label).setDesc(description).addText(input => input
-          .setValue(text(work[field])).setDisabled(this.busy || (field === 'id' && this.savedWorks.has(work)))
-          .onChange(value => { work[field] = value.trim(); }));
+    new Setting(el).setName('Include subcollections').addToggle(input => input
+      .setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy)
+      .onChange(value => { this.zotero.include_subcollections = value; void this.loadPapers(); }));
+    if (!locked) {
+      const group = section(el, 'Group library', this.expanded);
+      new Setting(group).setName('Library').setDesc('users/0 is My Library; a group library is groups/<id>. Press Load after changing it.')
+        .addText(input => input.setValue(this.library).setDisabled(this.busy).onChange(value => { this.library = value.trim(); }))
+        .addButton(button => button.setButtonText('Load').setDisabled(this.busy).onClick(() => { void this.loadCollections(false); }));
+    }
+  }
+
+  private buildPapers(el: HTMLElement): void {
+    el.createEl('h3', { text: '2. Papers to read' });
+    el.createEl('p', { text: 'Tick the papers this project needs. “Only opening pages” suits books and long reviews: a short overview at low cost, with few links. Unticking a paper that already has a note keeps the note.', cls: 'setting-item-description' });
+    if (this.papersMessage) el.createEl('p', { text: this.papersMessage });
+    if (!this.collection()) { el.createEl('p', { text: 'Choose a collection first.' }); return; }
+    const tools = new Setting(el.createDiv());
+    const count = el.createEl('p');
+    const rows = el.createDiv();
+    const refresh = this.refreshRows = () => { keepScroll(rows, () => this.buildRows(rows)); count.setText(this.summary()); };
+    tools.addText(input => input.setPlaceholder('Search title, author or year').setValue(this.filter).onChange(value => {
+      this.filter = value; this.limit = pageSize; refresh();
+    })).addDropdown(input => input.addOption('all', 'All').addOption('chosen', 'Ticked').addOption('other', 'Not ticked')
+      .setValue(this.shown).onChange(value => { this.shown = value as Shown; this.limit = pageSize; refresh(); }))
+      .addButton(button => button.setButtonText('Tick all found').setDisabled(this.busy).onClick(() => {
+        for (const row of this.matches()) if (!this.chosen.has(text(row.key))) this.chosen.set(text(row.key), row.tagged === true ? 'opening' : 'full');
+        refresh();
+      })).addButton(button => button.setButtonText('Untick all found').setDisabled(this.busy).onClick(() => {
+        for (const row of this.matches()) this.chosen.delete(text(row.key));
+        refresh();
+      })).addButton(button => button.setButtonText('Reload papers').setDisabled(this.busy).onClick(() => { void this.loadPapers(); }));
+    refresh();
+    new Setting(el).setName('Also read papers added to the collection later')
+      .setDesc('Off: a paper added in Zotero waits here until you tick it. On: the next Update reads it, except the ones you untick now.')
+      .addToggle(input => input.setValue(this.includeNew).setDisabled(this.busy).onChange(value => { this.includeNew = value; }));
+  }
+
+  private summary(): string {
+    const here = this.papers.filter(row => this.chosen.has(text(row.key)));
+    const unread = here.filter(row => !row.read_as).length;
+    return `${here.length} of ${plural(this.papers.length, 'paper')} ticked${unread ? `; the next Update reads ${unread}` : ''}.`;
+  }
+
+  private matches(): RecordValue[] {
+    const words = this.filter.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    return this.papers.filter(row => {
+      const ticked = this.chosen.has(text(row.key));
+      if (this.shown !== 'all' && ticked !== (this.shown === 'chosen')) return false;
+      const all = [row.title, row.byline, row.key].map(text).join(' ').toLocaleLowerCase();
+      return words.every(word => all.includes(word));
+    });
+  }
+
+  /** Rebuilds only the rows, so typing in the search field keeps its focus. */
+  private buildRows(el: HTMLElement): void {
+    el.empty();
+    const matches = this.matches();
+    for (const row of matches.slice(0, this.limit)) {
+      const key = text(row.key), reading = this.chosen.get(key);
+      const state = row.read_as === 'full' ? 'read' : row.read_as === 'summary_only' ? 'opening pages read' : '';
+      const setting = new Setting(el).setName(text(row.title) || key)
+        .setDesc([text(row.byline), state, row.tagged === true ? 'tagged for opening pages in Zotero' : ''].filter(Boolean).join(' · '));
+      if (reading) {
+        setting.addDropdown(input => input.addOption('full', 'Read completely').addOption('opening', 'Only opening pages')
+          .setValue(reading).setDisabled(this.busy).onChange(value => { this.chosen.set(key, value as Reading); }));
       }
-      new Setting(group).setName('Source format').addDropdown(input => input.addOption('latex', 'LaTeX').addOption('pdf', 'PDF')
-        .setValue(text(work.source_type)).setDisabled(this.busy).onChange(value => { work.source_type = value; }));
-      new Setting(group).setName('Remove registration').setDesc('Stops future sync of this work and keeps existing notes and files.')
-        .addButton(button => button.setButtonText('Remove work').setDisabled(this.busy).onClick(() => {
-          this.works.splice(index, 1); this.render();
+      setting.addToggle(input => input.setValue(!!reading).setDisabled(this.busy).onChange(value => {
+        if (value) this.chosen.set(key, row.tagged === true ? 'opening' : 'full'); else this.chosen.delete(key);
+        this.refreshRows();
+      }));
+    }
+    if (!matches.length) el.createEl('p', { text: this.papers.length ? 'No paper matches.' : 'No papers to show yet.' });
+    if (matches.length > this.limit) {
+      new Setting(el).setName(`${matches.length - this.limit} more`).addButton(button => button.setButtonText('Show more').onClick(() => {
+        this.limit += pageSize; this.refreshRows();
+      }));
+    }
+  }
+
+  private buildWorks(el: HTMLElement): void {
+    el.createEl('h3', { text: '3. Your own works (optional)' });
+    el.createEl('p', { text: 'Theses, drafts and papers of yours, as LaTeX or PDF. They are read like papers but count together as one work, and are never changed.', cls: 'setting-item-description' });
+    if (this.works.length) {
+      new Setting(el).setName('Folders that may be read').setDesc('One per line. Every file below, and what it includes, must be inside one of them.')
+        .addTextArea(input => input.setValue(this.roots).setDisabled(this.busy).onChange(value => { this.roots = value; }));
+    }
+    for (const [index, work] of this.works.entries()) {
+      const group = section(el, text(work.title) || `New work ${index + 1}`, this.expanded, `work ${index}`);
+      const field = (key: string, name: string, description = '') => new Setting(group).setName(name).setDesc(description)
+        .addText(input => input.setValue(text(work[key])).setDisabled(this.busy).onChange(value => {
+          if (value.trim() || key !== 'macros_path') work[key] = value.trim(); else delete work[key];
+        }));
+      field('title', 'Title');
+      field('source_path', 'File', 'The main .tex file, or a .pdf; an absolute path or one relative to the vault.');
+      field('document_type', 'Kind', 'For example thesis, manuscript or report.');
+      field('status', 'State', 'For example draft or submitted.');
+      field('macros_path', 'LaTeX macros file', 'Only for a chapter registered on its own: the file that defines its commands.');
+      new Setting(group).setName('Remove').setDesc('It is no longer read. Its note and your file stay.')
+        .addButton(button => button.setButtonText('Remove').setDisabled(this.busy).onClick(() => {
+          this.works.splice(index, 1); this.expanded.delete(`work ${index}`); this.render();
         }));
     }
-    new Setting(el).addButton(button => button.setButtonText('Add work').setDisabled(this.busy).onClick(() => {
+    new Setting(el).addButton(button => button.setButtonText('Add a work').setDisabled(this.busy).onClick(() => {
       this.works.push({ id: '', title: '', document_type: 'manuscript', status: 'draft', source_type: 'latex', source_path: '' });
-      this.render();
+      this.expanded.add(`work ${this.works.length - 1}`); this.render();
     }));
-    // Always in view, so choices in a long literature list are saved without scrolling.
-    new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
-      .addButton(button => button.setButtonText('Save without collection').setDisabled(this.busy).onClick(() => this.persist(false)))
-      .addButton(button => button.setButtonText('Save project settings').setCta().setDisabled(this.busy).onClick(() => this.persist(true)));
   }
 
-  private buildProcessing(el: HTMLElement): void {
-    el.createEl('h3', { text: 'Literature processing' });
-    el.createEl('p', { text: 'Summary only is for books and long reviews: the item gets one quick overview of its opening pages, and no concept extraction or proposed links. Link it by hand from your own notes. The save buttons at the bottom save these choices. They apply at the next Summarize, which drafts a new summary only for the items you switched; each draft replaces the old summary only when you approve it.' });
-    if (this.originalSkip) el.createEl('p', { text: 'Skip leaves an item out, as if it were not in the collection: it is not read and gets no note. An item that already has a note gets a removal review at the next Summarize; nothing is deleted unless you approve that.' });
-    const tag = text(this.report.summary_only_tag);
-    if (tag) el.createEl('p', { text: `Items tagged ${tag} in Zotero are always summary-only${this.originalSkip ? ' unless skipped' : ''}. Remove the tag in Zotero to analyze one in full.` });
-    if (this.literatureStatus) el.createEl('p', { text: this.literatureStatus });
-    if (this.literature.length) {
-      new Setting(el).setName('Filter').setDesc('Search by title, author, year or key.')
-        .addText(input => input.setPlaceholder('Filter literature').setValue(this.filter).onChange(value => {
-          this.filter = value; this.buildLiterature(list);
-        }));
-      const list = el.createDiv();
-      this.buildLiterature(list);
-    } else {
-      el.createEl('p', { text: 'No literature to choose from yet. Choose a Zotero collection and reopen this window, or enter parent item keys below.' });
-    }
-    new Setting(el).setName('Other summary-only keys').setDesc('One Zotero parent item key per line, for items not listed above, such as ones not synchronized yet.')
-      .addTextArea(input => input.setValue(this.otherKeys).setDisabled(this.busy).onChange(value => { this.otherKeys = value; }));
-    if (this.originalSkip) {
-      new Setting(el).setName('Other skipped keys').setDesc('One Zotero parent item key per line, for items to skip that are not listed above.')
-        .addTextArea(input => input.setValue(this.otherSkip).setDisabled(this.busy).onChange(value => { this.otherSkip = value; }));
-    }
-  }
-
-  private buildOcr(el: HTMLElement, ocr: RecordValue): void {
-    el.createEl('h3', { text: 'OCR for scanned pages' });
-    el.createEl('p', { text: 'Reads pages without extractable text, such as scanned books, with Tesseract on this computer. Nothing is uploaded. Recognized text is marked unverified in the notes, and figures are not interpreted. Summaries already in notes are not redone automatically: use Re-summarize… on the items listed below to read them again with OCR.' });
+  private buildOcr(el: HTMLElement): void {
+    const ocr = this.ocr;
+    el.createEl('p', { text: 'Reads pages without selectable text with Tesseract on this computer; nothing is uploaded. Recognized text is marked as such in the notes, and figures are not interpreted.' });
     const check = isRecord(this.report.ocr_check) ? this.report.ocr_check : {};
-    const languages = Array.isArray(check.languages) ? check.languages.map(text) : [];
+    const languages = list(check.languages);
     el.createEl('p', { text: typeof check.error === 'string'
-      ? `Tesseract cannot be used: ${redact(check.error)}. Install it, or enter its path below.`
-      : `Tesseract found at ${text(check.executable)}. Installed languages: ${languages.join(', ') || 'none'}.` });
-    const documents = Array.isArray(this.report.ocr_documents) ? this.report.ocr_documents.filter(isRecord) : [];
+      ? `Tesseract cannot be used: ${redact(check.error)}`
+      : `Tesseract found at ${text(check.executable)}. Languages: ${languages.join(', ') || 'none'}.` });
+    const documents = records(this.report.ocr_documents);
     if (documents.length) {
-      el.createEl('p', { text: 'Items whose last processing had pages without text, or OCR-read pages:' });
-      const list = el.createEl('ul');
+      el.createEl('p', { text: 'Documents with such pages:' });
+      const rows = el.createEl('ul');
       for (const row of documents) {
         const missing = Number(row.missing_pages) || 0, recognized = Number(row.ocr_pages) || 0;
-        const counts = [missing ? `${missing} ${missing === 1 ? 'page' : 'pages'} without text` : '', recognized ? `${recognized} read by OCR` : ''].filter(Boolean).join(', ');
-        list.createEl('li', { text: `${text(row.title)} (${text(row.key)}): ${counts}` });
+        rows.createEl('li', { text: `${text(row.title)}: ${[missing ? `${plural(missing, 'page')} not read` : '', recognized ? `${recognized} read by OCR` : ''].filter(Boolean).join(', ')}` });
       }
-    } else {
-      el.createEl('p', { text: 'No processed item has pages without text.' });
     }
-    new Setting(el).setName('Use OCR').setDesc('OCR runs only on pages without enough native text. A long scanned book can take many minutes on its first sync; the result is cached.')
+    new Setting(el).setName('Use OCR').setDesc('A long scanned book can take many minutes the first time.')
       .addToggle(input => input.setValue(ocr.enabled === true).setDisabled(this.busy).onChange(value => { ocr.enabled = value; }));
-    new Setting(el).setName('Languages').setDesc(`Tesseract language codes; join several with +, such as eng+ita.${languages.length ? ` Installed: ${languages.join(', ')}.` : ''}`)
-      .addText(input => input.setValue(text(ocr.language)).setDisabled(this.busy).onChange(value => { ocr.language = value.trim(); }));
-    new Setting(el).setName('Tesseract executable').setDesc('A command on PATH or a path to the executable, without arguments.')
-      .addText(input => input.setValue(text(ocr.executable)).setDisabled(this.busy).onChange(value => { ocr.executable = value.trim(); }));
-    new Setting(el).setName('Resolution (DPI)').setDesc('Up to 600. Higher can read small print better and takes longer.')
-      .addText(input => input.setValue(text(ocr.dpi)).setDisabled(this.busy).onChange(value => { ocr.dpi = value.trim(); }));
-    new Setting(el).setName('Time limit per page (seconds)')
-      .addText(input => input.setValue(text(ocr.timeout_seconds)).setDisabled(this.busy).onChange(value => { ocr.timeout_seconds = value.trim(); }));
+    for (const [key, name, description] of [
+      ['language', 'Languages', 'Tesseract codes joined with +, such as eng+ita.'],
+      ['executable', 'Tesseract', 'A command or the path of the executable, without arguments.'],
+      ['dpi', 'Resolution (DPI)', 'Up to 600; higher reads small print better and takes longer.'],
+      ['timeout_seconds', 'Time limit per page (seconds)', ''],
+    ] as const) {
+      new Setting(el).setName(name).setDesc(description).addText(input => input.setValue(text(ocr[key])).setDisabled(this.busy)
+        .onChange(value => { ocr[key] = value.trim(); }));
+    }
   }
 
-  private ocrRequest(): RecordValue | undefined {
-    if (!this.ocr) return undefined;
-    const number = (value: unknown, label: string, max?: number): number => {
-      const parsed = Number(value);
-      if (!Number.isInteger(parsed) || parsed <= 0 || (max !== undefined && parsed > max)) {
-        throw new Error(`${label} must be a whole number above 0${max !== undefined ? ` and at most ${max}` : ''}.`);
-      }
-      return parsed;
+  private request(): RecordValue {
+    const whole = (value: unknown, label: string, max = Infinity): number => {
+      const number = Number(value);
+      if (!Number.isInteger(number) || number <= 0 || number > max) throw new Error(`${label} must be a whole number above 0${max < Infinity ? ` and at most ${max}` : ''}.`);
+      return number;
     };
+    const works = this.works.map(work => ({ ...work }));
+    for (const [index, work] of works.entries()) {
+      if (!text(work.title) || !text(work.source_path)) throw new Error(`Give work ${index + 1} a title and a file, or remove it.`);
+      if (/\.pdf$/i.test(text(work.source_path))) work.source_type = 'pdf';
+      else if (/\.tex$/i.test(text(work.source_path))) work.source_type = 'latex';
+      else throw new Error(`${text(work.title)}: choose a .tex or .pdf file.`);
+      if (!this.savedWorks.has(this.works[index])) {
+        work.id = workId(text(work.title), works.filter(other => other !== work).map(other => text(other.id)));
+      }
+    }
+    const before = isRecord(this.report.zotero) ? this.report.zotero : {};
+    const moved = ['library', 'collection_key', 'include_subcollections'].some(key => this.zotero[key] !== before[key]);
+    // Choices of another collection's papers have no meaning in this one.
+    const elsewhere = this.zotero.collection_key !== before.collection_key;
+    const saved = elsewhere ? { full: [], summary_only: [], skip: [] }
+      : { full: list(this.report.full), summary_only: list(this.report.summary_only), skip: list(this.report.skip) };
     return {
-      enabled: this.ocr.enabled === true,
-      executable: text(this.ocr.executable),
-      language: text(this.ocr.language),
-      dpi: number(this.ocr.dpi, 'Resolution', 600),
-      timeout_seconds: number(this.ocr.timeout_seconds, 'Time limit per page'),
+      plan_token: this.report.plan_token,
+      // Unchanged, it is left out: other settings can be saved while Zotero is closed.
+      ...(moved && this.collection() ? { zotero: this.zotero } : {}),
+      source_roots: this.roots.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
+      works,
+      ...paperLists(this.papers, this.chosen, this.includeNew, saved),
+      include_new: this.includeNew,
+      ocr: {
+        enabled: this.ocr.enabled === true, executable: text(this.ocr.executable), language: text(this.ocr.language),
+        dpi: whole(this.ocr.dpi, 'Resolution', 600), timeout_seconds: whole(this.ocr.timeout_seconds, 'Time limit per page'),
+      },
     };
   }
 
-  /** Rebuilds only the list, so typing in the filter keeps its focus. */
-  private buildLiterature(list: HTMLElement): void {
-    list.empty();
-    const query = this.filter.trim().toLocaleLowerCase();
-    const choice = (row: RecordValue): Choice => this.skipped.has(text(row.key)) ? 'skip'
-      : row.tagged === true || this.selected.has(text(row.key)) ? 'summary' : 'full';
-    const matches = this.literature.filter(row => !query
-      || [row.title, row.byline, row.key].map(text).join(' ').toLocaleLowerCase().includes(query));
-    const shown = [...matches.filter(row => choice(row) !== 'full'), ...matches.filter(row => choice(row) === 'full')].slice(0, shownLiterature);
-    for (const row of shown) {
-      const key = text(row.key), tagged = row.tagged === true;
-      const current = row.processed_as === 'summary_only' ? 'currently summary-only'
-        : row.processed_as === 'full' ? 'currently analyzed in full' : 'not processed yet';
-      const description = [text(row.byline), key, tagged ? 'tagged in Zotero' : '', current].filter(Boolean).join(' · ');
-      new Setting(list).setName(text(row.title) || key).setDesc(description)
-        .addDropdown(input => {
-          if (!tagged) input.addOption('full', 'Analyze in full');
-          input.addOption('summary', tagged ? 'Summary only (tagged)' : 'Summary only');
-          if (this.originalSkip) input.addOption('skip', 'Skip');
-          input.setValue(choice(row)).setDisabled(this.busy || (tagged && !this.originalSkip)).onChange(value => {
-            this.selected.delete(key); this.skipped.delete(key);
-            if (value === 'summary' && !tagged) this.selected.add(key);
-            if (value === 'skip') this.skipped.add(key);
-          });
-        });
-    }
-    if (!matches.length) list.createEl('p', { text: 'No literature matches the filter.' });
-    else if (matches.length > shown.length) list.createEl('p', { text: `Showing ${shown.length} of ${matches.length} items. Type in the filter to find others.` });
-  }
-
-  /** Keeps the saved order, so an unchanged selection does not rewrite config.yaml. */
-  private summaryOnly(): string[] | undefined {
-    if (!this.originalSummary) return undefined;
-    const wanted = new Set([...this.selected, ...keyList(this.otherKeys)]);
-    return [...new Set([...this.originalSummary.filter(key => wanted.has(key)), ...wanted])];
-  }
-
-  private skipList(): string[] | undefined {
-    if (!this.originalSkip) return undefined;
-    const wanted = new Set([...this.skipped, ...keyList(this.otherSkip)]);
-    return [...new Set([...this.originalSkip.filter(key => wanted.has(key)), ...wanted])];
-  }
-
-  private async persist(includeCollection: boolean): Promise<void> {
-    if (includeCollection) {
-      if (this.library !== this.zotero.library || !zoteroKey.test(text(this.zotero.collection_key))) {
-        new Notice('Choose a Zotero collection, or use Save without collection to save the other settings.');
-        return;
-      }
-    }
-    await this.run(async () => {
-      const summaryOnly = this.summaryOnly();
-      const skip = this.skipList();
-      const ocr = this.ocrRequest();
-      // Newly skipped items that already have a note get a removal review; confirm that first.
-      const processed = (skip ?? []).filter(key => !this.originalSkip?.includes(key))
-        .map(key => this.literature.find(row => text(row.key) === key))
-        .filter((row): row is RecordValue => row !== undefined && (row.processed_as === 'full' || row.processed_as === 'summary_only'));
-      if (processed.length && !await new SkipConfirmModal(this.app, processed).ask()) {
-        new Notice('Nothing was saved.');
-        return;
-      }
-      const request: RecordValue = {
-        plan_token: this.report.plan_token,
-        ...(includeCollection ? { zotero: this.zotero } : {}),
-        source_roots: this.roots.split(/\r?\n/).map(line => line.trim()).filter(Boolean),
-        works: this.works,
-        ...(summaryOnly ? { summary_only: summaryOnly } : {}),
-        ...(skip ? { skip } : {}),
-        ...(ocr ? { ocr } : {}),
-        ...(this.reviewSummaries !== undefined ? { review_summaries: this.reviewSummaries } : {}),
-      };
-      let result = await this.save(request);
-      // Python writes nothing until analyzed papers switching to summary-only are confirmed.
-      if (result && Array.isArray(result.confirm_summary_only)) {
-        const papers = result.confirm_summary_only.filter(isRecord);
-        if (!await new SummaryOnlyConfirmModal(this.app, papers).ask()) {
-          new Notice('Nothing was saved.');
-          return;
-        }
-        result = await this.save({ ...request, confirm_summary_only: papers.map(paper => text(paper.key)) });
-      }
-      if (!result || result.saved === false) return;
-      this.report = { ...this.report, ...result };
-      this.savedWorks = new Set(this.works);
-      if (summaryOnly) this.originalSummary = summaryOnly;
-      if (skip) this.originalSkip = skip;
-      new Notice(includeCollection ? 'Research Vault project settings saved.' : 'Saved. The Zotero collection was not changed.');
-      if (includeCollection) this.close();
-    });
+  private async persist(): Promise<void> {
+    let done = false;
+    await this.run(async () => { done = !!await this.save(this.request()); });
+    if (!done) return;
+    const count = this.papers.filter(row => this.chosen.has(text(row.key))).length;
+    new Notice(this.collection() ? `Project saved: ${plural(count, 'paper')} chosen.` : 'Saved. Choose a Zotero collection to start reading papers.');
+    this.close(); this.saved?.();
   }
 
   private async run(operation: () => Promise<void>): Promise<void> {
@@ -364,76 +372,4 @@ export class ProjectSettingsModal extends Modal {
     catch (error) { new Notice(redact(String(error)).slice(0, 500)); }
     finally { this.busy = false; if (!this.closed) this.render(); }
   }
-}
-
-const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
-
-/** Lists exactly what switching analyzed papers changes, and resolves true only on confirmation. */
-export class SummaryOnlyConfirmModal extends Modal {
-  private answer?: (confirmed: boolean) => void;
-  constructor(app: App, private papers: RecordValue[]) { super(app); }
-
-  ask(): Promise<boolean> {
-    return new Promise(resolve => { this.answer = resolve; this.open(); });
-  }
-
-  onOpen(): void {
-    const el = this.contentEl;
-    el.createEl('h2', { text: `Switch ${plural(this.papers.length, 'analyzed paper', 'analyzed papers')} to summary-only?` });
-    el.createEl('p', { text: 'These papers were already analyzed in full. At the next Summarize, each one gets a short overview of its opening pages as a draft for your review. Once you approve and apply it, the paper:' });
-    const effects = el.createEl('ul');
-    for (const effect of [
-      'has the overview in place of its detailed summary, including any edits you made to it;',
-      'leaves the concept graph: it gets no new link proposals, and its existing links are no longer re-checked;',
-      'stops contributing concepts to the index used to match new literature. Concept notes already in the vault stay.',
-    ]) effects.createEl('li', { text: effect });
-    el.createEl('p', { text: 'No link is deleted. Links from your notes, approved relationships in its note and reviews awaiting your decision stay as they are. Switching back later analyzes the paper in full again.' });
-    for (const paper of this.papers) {
-      el.createEl('h3', { text: `${text(paper.title)} (${text(paper.key)})` });
-      const incoming = Array.isArray(paper.incoming) ? paper.incoming.map(text) : [];
-      const concepts = Array.isArray(paper.concepts) ? paper.concepts.map(text).filter(Boolean) : [];
-      const names = (items: string[]) => items.slice(0, 5).join(', ') + (items.length > 5 ? `, and ${items.length - 5} more` : '');
-      const facts = el.createEl('ul');
-      facts.createEl('li', { text: incoming.length ? `${plural(incoming.length, 'note links', 'notes link')} to it: ${names(incoming)}` : 'No other note links to it.' });
-      facts.createEl('li', { text: `${plural(Number(paper.approved_links) || 0, 'approved relationship', 'approved relationships')} in its note.` });
-      facts.createEl('li', { text: `${plural(Number(paper.pending_links) || 0, 'link review', 'link reviews')} awaiting your decision.` });
-      facts.createEl('li', { text: concepts.length ? `Concepts found only in this paper: ${names(concepts)}.` : 'No concept was found only in this paper.' });
-    }
-    new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
-      .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
-      .addButton(button => button.setButtonText('Switch to summary-only').setWarning().onClick(() => {
-        this.finish(true); this.close();
-      }));
-  }
-
-  onClose(): void { this.contentEl.empty(); this.finish(false); }
-
-  private finish(confirmed: boolean): void { this.answer?.(confirmed); this.answer = undefined; }
-}
-
-/** Lists the papers with notes that skipping takes out of the vault's sync; true only on confirmation. */
-export class SkipConfirmModal extends Modal {
-  private answer?: (confirmed: boolean) => void;
-  constructor(app: App, private papers: RecordValue[]) { super(app); }
-
-  ask(): Promise<boolean> {
-    return new Promise(resolve => { this.answer = resolve; this.open(); });
-  }
-
-  onOpen(): void {
-    const el = this.contentEl;
-    el.createEl('h2', { text: `Skip ${plural(this.papers.length, 'paper that has a note', 'papers that have notes')}?` });
-    el.createEl('p', { text: 'At the next Summarize each one is treated as removed from the collection: its note is no longer updated, and a removal review asks you whether to keep, flag or delete it. Nothing is deleted unless you approve that. If you stop skipping a paper before deciding, its removal no longer applies.' });
-    const list = el.createEl('ul');
-    for (const paper of this.papers) list.createEl('li', { text: `${text(paper.title)} (${text(paper.key)})` });
-    new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
-      .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
-      .addButton(button => button.setButtonText('Skip').setWarning().onClick(() => {
-        this.finish(true); this.close();
-      }));
-  }
-
-  onClose(): void { this.contentEl.empty(); this.finish(false); }
-
-  private finish(confirmed: boolean): void { this.answer?.(confirmed); this.answer = undefined; }
 }

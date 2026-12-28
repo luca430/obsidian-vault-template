@@ -87,8 +87,8 @@ def test_claude_aliases_do_not_claim_account_model_availability(catalog):
     # Recommended full IDs are offered without claiming account access.
     recommended = [m for m in models if m not in aliases]
     assert {m["id"] for m in recommended} == {
-        "claude-opus-5-5",
-        "claude-sonnet-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-haiku-5-5",
     }
     assert all("verified on requests" in m["source"] for m in recommended)

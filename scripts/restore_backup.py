@@ -24,11 +24,10 @@ def restore(root: Path, backup: Path) -> None:
             for name, expected in manifest["files"].items():
                 inside(root, name)
                 if (
-                    not name.startswith(("Literature/", "Concepts/", "My Work/", "Reviews/"))
+                    not name.startswith(("Literature/", "Concepts/", "My Work/"))
                     and name not in {"Home.md", ".pipeline/state.json"}
                     and not re.fullmatch(
-                        r"\.pipeline/review_history/(?:approved|rejected|superseded|resolved)/[a-f0-9]{24}\.md",
-                        name,
+                        r"\.pipeline/(?:readings|reviews)/[a-f0-9]{24}\.json", name
                     )
                 ):
                     raise VaultError(f"Unsupported checkpoint path: {name}")
@@ -59,7 +58,7 @@ def main() -> int:
     except (VaultError, OSError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print("Checkpoint restored. Review restored approval decisions before running apply again.")
+    print("Checkpoint restored.")
     return 0
 
 

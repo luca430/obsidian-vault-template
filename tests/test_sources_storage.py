@@ -4,9 +4,9 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import write_pdf
+from conftest import LINKING, NO_LINKS, write_pdf
 
-from research_vault.agents import Codex, validate_output, validate_summary
+from research_vault.agents import Codex, validate_output, validate_reading
 from research_vault.config import Config
 from research_vault.sources import latex, pdf
 from research_vault.storage import (
@@ -172,17 +172,14 @@ def test_paths_symlinks_and_marker_ownership(vault, tmp_path):
 
 
 def test_evidence_must_match_actual_source():
-    result = {
-        "title": "Title",
-        "summary": "Actual text only.",
-        "evidence": [{"source": "PDF00001", "locator": "page 2", "quote": "Invented"}],
-    }
+    evidence = {"source": "PDF00001", "locator": "page 2", "quote": "Invented"}
+    result = {"ideas": [{"text": "Actual text only.", "evidence": [evidence]}]}
     with pytest.raises(VaultError, match="absent from the processed"):
-        validate_summary(
+        validate_reading(
             result, [{"source": "PDF00001", "locator": "page 1", "text": "Actual text."}]
         )
     with pytest.raises(VaultError, match="Invalid linking output"):
-        validate_output("linking", {"links": [], "status": "approved"})
+        validate_output("linking", {**NO_LINKS, "status": "approved"})
 
 
 def test_codex_is_noninteractive_staged_and_read_only(vault, monkeypatch):
@@ -194,7 +191,7 @@ def test_codex_is_noninteractive_staged_and_read_only(vault, monkeypatch):
     def run(command, **kwargs):
         observed.update(command=command, **kwargs)
         output = Path(command[command.index("--output-last-message") + 1])
-        output.write_text(json.dumps({"links": []}))
+        output.write_text(json.dumps(NO_LINKS))
 
         class Result:
             returncode = 0
@@ -203,7 +200,7 @@ def test_codex_is_noninteractive_staged_and_read_only(vault, monkeypatch):
         return Result()
 
     monkeypatch.setattr("research_vault.agents.subprocess.run", run)
-    assert codex.run("linking", {"notes": {}}) == {"links": []}
+    assert codex.run("linking", LINKING) == NO_LINKS
     command = observed["command"]
     assert command[command.index("--sandbox") + 1] == "read-only"
     assert "--ignore-user-config" in command
@@ -258,31 +255,6 @@ def test_codex_failure_and_invalid_json_are_explicit(vault, monkeypatch):
         codex.run("linking", {})
 
 
-def test_restore_verified_deletion_backup(vault):
-    import importlib.util
-
-    from conftest import REPO, decide
-    from test_pipeline import add_paper, git_init, proposals
-
-    root, _, z, _, pipeline = vault
-    add_paper(vault)
-    pipeline.sync()
-    before = (root / "Literature/Synthetic item — PAPER001.md").read_bytes()
-    z.items.clear()
-    pipeline.sync()
-    git_init(root)
-    decide(root, pipeline.state(), next(iter(proposals(pipeline, "removal"))), decision="delete")
-    result = pipeline.apply()
-    spec = importlib.util.spec_from_file_location(
-        "restore_backup", REPO / "scripts/restore_backup.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    module.restore(root, root / result["backup"])
-    assert (root / "Literature/Synthetic item — PAPER001.md").read_bytes() == before
-    assert pipeline.state()["papers"]["PAPER001"]["disposition"] == "absent"
-
-
 def test_config_rejects_invalid_types_and_remote_zotero(vault):
     import yaml
 
@@ -295,71 +267,3 @@ def test_config_rejects_invalid_types_and_remote_zotero(vault):
         (root / "config.yaml").write_text(yaml.safe_dump(value))
         with pytest.raises(VaultError):
             Config.load(root)
-
-
-def test_internal_markdown_links_in_removal_impact_and_diagnostics():
-    from research_vault.notes import diagnostics, impact
-
-    notes = {
-        "Literature/Synthetic item — PAPER001.md": "Paper.",
-        "My Notes/idea.md": "Hypothesis [paper](../Literature/Synthetic%20item%20%E2%80%94%20PAPER001.md).",
-        "Concepts/idea.md": "A [missing](missing.md) and [external](https://example.invalid/).",
-    }
-    assert impact("Literature/Synthetic item — PAPER001.md", notes)["incoming"] == [
-        "My Notes/idea.md"
-    ]
-    problems = diagnostics(notes)
-    assert any("missing.md" in r["reason"] for r in problems)
-    assert not any("example.invalid" in r["reason"] for r in problems)
-
-
-def test_brackets_in_math_and_code_are_not_links():
-    from research_vault.notes import diagnostics, references
-
-    notes = {
-        "Concepts/target.md": "Target.",
-        "My Work/draft.md": "\n".join(
-            [
-                r"Exchange $\mathcal C:=-\int\log r\,[P'-P](\mathrm{d}x)$ and $[[0,1]]$.",
-                r"$$",
-                r"\mu[A](\mathrm{d}y) + [[a,b]]",
-                r"$$",
-                r"Code `[x](not-a-note)` and ``[[double]]``.",
-                r"```python",
-                r"value = data[[1]]  # [y](nowhere)",
-                r"```",
-                r"~~~~",
-                r"[z](also-nowhere)",
-                r"~~~~",
-                r"Costs \$5 and $10 then [[target]] and [real](missing.md).",
-                r"A lone $ sign, then [kept](missing-two.md).",
-                "Math across a paragraph $x\n\n[after](missing-three.md)$ is not math.",
-            ]
-        ),
-    }
-    text = notes["My Work/draft.md"]
-    found = references(text, "My Work/draft.md", notes)
-    assert [r.raw for r in found] == [
-        "target",
-        "missing.md",
-        "missing-two.md",
-        "missing-three.md",
-    ]
-    assert found[0].target == "Concepts/target.md"
-    # Offsets still point into the original text, so callers can rewrite links in place.
-    assert text[found[0].start : found[0].end] == "[[target]]"
-    assert text[found[1].start : found[1].end] == "[real](missing.md)"
-    reasons = [r["reason"] for r in diagnostics(notes)]
-    assert reasons == [
-        "Broken or ambiguous link: missing.md",
-        "Broken or ambiguous link: missing-two.md",
-        "Broken or ambiguous link: missing-three.md",
-    ]
-
-
-def test_unclosed_code_fence_hides_the_rest_of_the_note():
-    from research_vault.notes import references
-
-    notes = {"My Work/draft.md": "Before [a](one.md)\n```\n[b](two.md)\n[[three]]\n"}
-    found = references(notes["My Work/draft.md"], "My Work/draft.md", notes)
-    assert [r.raw for r in found] == ["one.md"]

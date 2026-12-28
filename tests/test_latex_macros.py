@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import pytest
 import yaml
+from conftest import approve
 
 from research_vault.agents import _without_math
-from research_vault.macros import definitions, expand, expand_math, expand_summary
+from research_vault.macros import definitions, expand, expand_math, expand_reading
 
 PREAMBLE = r"""
 \newcommand{\R}{\mathbb{R}}
@@ -73,26 +74,20 @@ def test_expansion_is_limited_to_math_and_generated_fields():
         r"and \(\mathbb{R}\)."
     )
     assert expand_math(r"Cost \$5 and \$\R\$", macros) == r"Cost \$5 and \$\R\$"
+    evidence = [{"source": "a.tex", "locator": "LaTeX source", "quote": r"$\norm{x}$"}]
     result = {
         "title": r"Norms on $\R$",
-        "summary": r"## Results\nThe bound $\norm{x} \le 1$.",
-        "evidence": [{"source": "a.tex", "locator": "LaTeX source", "quote": r"$\norm{x}$"}],
-        "claims": [
-            {
-                "statement": r"$\Var X \ge 0$",
-                "evidence": [{"source": "a.tex", "locator": "LaTeX source", "quote": r"\R"}],
-                "uncertainty": r"Only for $\E X^2 < \infty$.",
-            }
-        ],
+        "gist": r"The bound $\norm{x} \le 1$.",
+        "ideas": [{"text": r"$\Var X \ge 0$", "core": True, "concepts": [], "evidence": evidence}],
+        "questions": [r"Only for $\E X^2 < \infty$?"],
     }
-    expanded = expand_summary(result, macros)
+    expanded = expand_reading(result, macros)
     assert expanded["title"] == r"Norms on $\mathbb{R}$"
-    assert r"$\lVert x \rVert \le 1$" in expanded["summary"]
-    assert expanded["claims"][0]["statement"] == r"$\operatorname{Var} X \ge 0$"
-    assert expanded["claims"][0]["uncertainty"] == r"Only for $\mathbb{E} X^2 < \infty$."
-    assert expanded["evidence"] == result["evidence"]
-    assert expanded["claims"][0]["evidence"] == result["claims"][0]["evidence"]
-    assert expand_summary(result, {}) is result
+    assert r"$\lVert x \rVert \le 1$" in expanded["gist"]
+    assert expanded["ideas"][0]["text"] == r"$\operatorname{Var} X \ge 0$"
+    assert expanded["questions"] == [r"Only for $\mathbb{E} X^2 < \infty$?"]
+    assert expanded["ideas"][0]["evidence"] == evidence
+    assert expand_reading(result, {}) is result
 
 
 def test_link_check_still_masks_math_spans():
@@ -108,16 +103,7 @@ def test_chapter_registered_alone_is_summarized_with_standard_latex(vault):
     chapter.write_text(
         "\\section{Geometry}\nThe norm $\\norm{v}_{\\R}$ is finite.\n", encoding="utf-8"
     )
-    fake = agent.run
-
-    def run(role, payload):
-        result = fake(role, payload)
-        if role == "manuscript":
-            result["summary"] = "## Geometry\nThe chapter bounds $\\norm{v}_{\\R}$."
-            result["claims"][0]["statement"] = "$\\norm{v}_{\\R} < \\infty$."
-        return result
-
-    agent.run = run
+    agent.ideas["Geometry"] = [("The chapter bounds $\\norm{v}_{\\R}$.", [], True)]
     work = {
         "id": "geometry",
         "title": "Geometry",
@@ -133,13 +119,8 @@ def test_chapter_registered_alone_is_summarized_with_standard_latex(vault):
     assert payload["latex_macros"][r"\norm"]["delimiters"] == [r"\lVert", r"\rVert"]
     # The preamble supplies definitions only; it is not a processed page needing evidence.
     assert {p["source"] for p in payload["pages"]} == {str(chapter)}
-    note = (root / "My Work/geometry.md").read_text()
-    assert r"The chapter bounds $\lVert v \rVert_{\mathbb{R}}$." in note
-    assert r"- $\lVert v \rVert_{\mathbb{R}} < \infty$." in note
-    # Evidence quotes keep the manuscript's own commands verbatim.
-    assert r"The norm $\norm{v}_{\R}$ is finite." in note
-    state = pipeline.state()["works"]["geometry"]
-    assert str(preamble) in state["files"]
+    approve(pipeline)
+    note = (root / "My Work/Geometry.md").read_text()
+    assert r"The chapter bounds $\lVert v \rVert_{\mathbb{R}}$. (geometry.tex, Geometry)" in note
     preamble.write_text(PREAMBLE + "\\newcommand{\\Q}{\\mathbb{Q}}\n", encoding="utf-8")
-    pipeline.sync()
-    assert pipeline.state()["works"]["geometry"]["source_changed"] is True
+    assert [c["id"] for c in pipeline.sync()["source_changed"]] == ["work:geometry"]

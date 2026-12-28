@@ -2,7 +2,7 @@ import json
 from copy import deepcopy
 
 import pytest
-from test_pipeline import add_paper
+from conftest import LINKING, add_paper
 
 from research_vault.config import Config
 from research_vault.inference_errors import (
@@ -16,85 +16,21 @@ from research_vault.inference_errors import (
     RateLimited,
     provider_error,
 )
-from research_vault.pipeline import Pipeline
 from research_vault.processing import Processor
-from research_vault.recipes import content_recipe, reasoning_recipe, stage_recipe
 from research_vault.settings_service import inspect_settings, save_settings
 from research_vault.storage import VaultError
 
 
-@pytest.mark.parametrize("startup", [False, True])
-def test_allowance_mid_sync_resumes_first_unfinished_without_repeating_success(vault, startup):
-    root, _, z, agent, pipeline = vault
-    for key in ("PAPER001", "PAPER002", "PAPER003"):
-        add_paper(vault, key)
-    exhausted = False
-
-    def limit(role, payload):
-        nonlocal exhausted
-        if role == "literature" and payload.get("item_key") == "PAPER002" and not exhausted:
-            exhausted = True
-            raise AllowanceExhausted("codex: usage allowance exhausted")
-
-    agent.callback = limit
-    first = pipeline.sync()
-    assert first["status"] == "incomplete_resumable"
-    assert first["provider_interruptions"] == {"codex": "codex: usage allowance exhausted"}
-    assert "allowance to reset" in first["resume_instructions"]
-    assert pipeline.state()["papers"]["PAPER001"]["status"] == "successful"
-    assert pipeline.state()["papers"]["PAPER002"]["status"] == "deferred"
-    assert pipeline.state()["papers"]["PAPER003"]["status"] == "deferred"
-    assert first["task_status"]["deferred"] >= 2
-    assert len([p for role, p in agent.calls if role == "literature"]) == 2
-    agent.callback = None
-    resumed = Pipeline(pipeline.config, z, agent).sync(startup=startup)
-    assert resumed["complete"]
-    assert (
-        len(
-            [
-                p
-                for role, p in agent.calls
-                if role == "literature" and p.get("item_key") == "PAPER001"
-            ]
-        )
-        == 1
-    )
-    assert (
-        len(
-            [
-                p
-                for role, p in agent.calls
-                if role == "literature" and p.get("item_key") == "PAPER002"
-            ]
-        )
-        == 2
-    )
-    assert (
-        len(
-            [
-                p
-                for role, p in agent.calls
-                if role == "literature" and p.get("item_key") == "PAPER003"
-            ]
-        )
-        == 1
-    )
-    before = len(agent.calls)
-    assert Pipeline(pipeline.config, z, agent).sync()["inference_operations"] == 0
-    assert len(agent.calls) == before
-
-
 def processor(vault):
-    return Processor(
-        vault[-1].config, vault[3], reasoning_recipe(vault[-1].config), lambda *a, **k: None
-    )
+    return Processor(vault[-1].config, vault[3], None, lambda *a, **k: None)
 
 
 def source():
     return {
+        "metadata": {"title": "Synthetic"},
         "pages": [
             {"source": "PDF00001", "locator": "page 1", "text": "Synthetic scientific evidence."}
-        ]
+        ],
     }
 
 
@@ -109,22 +45,22 @@ def test_validated_output_survives_death_before_completion_receipt(vault, monkey
 
     monkeypatch.setattr(p.tasks, "update", interrupt)
     with pytest.raises(KeyboardInterrupt):
-        p.summarize("literature", source())
+        p.read("literature", source())
     assert len(vault[3].calls) == 1
     resumed = processor(vault)
     assert all(r["status"] != "running" for r in resumed.tasks.records.values())
-    resumed.summarize("literature", source())
+    resumed.read("literature", source())
     assert len(vault[3].calls) == 1
     assert all(r["status"] == "completed" for r in resumed.tasks.records.values())
 
 
 def test_corrupt_partial_cached_output_recomputes_only_that_task(vault):
     p = processor(vault)
-    p.summarize("literature", source())
+    p.read("literature", source())
     record = next(r for r in p.tasks.records.values() if r["kind"] == "inference")
     (vault[0] / record["cache_path"]).write_text("{partial")
     resumed = processor(vault)
-    resumed.summarize("literature", source())
+    resumed.read("literature", source())
     assert resumed.calls == 1
     assert next(iter(resumed.tasks.records.values()))["status"] == "completed"
 
@@ -149,46 +85,15 @@ def test_rate_limit_waits_for_next_eligible_sync_without_polling(vault):
     p = processor(vault)
     vault[3].callback = lambda *a: (_ for _ in ()).throw(RateLimited("temporary", retry_after=3600))
     with pytest.raises(RateLimited):
-        p.summarize("literature", source())
+        p.read("literature", source())
     before = len(vault[3].calls)
     vault[3].callback = None
     with pytest.raises(OperationDeferred):
-        processor(vault).summarize("literature", source())
+        processor(vault).read("literature", source())
     assert len(vault[3].calls) == before
     resumed = Processor(p.config, vault[3], p.recipe, lambda *a, **k: None, retry=True)
-    resumed.summarize("literature", source())
+    resumed.read("literature", source())
     assert len(vault[3].calls) == before + 1
-
-
-def test_agent_configuration_changes_do_not_regenerate_completed_notes(vault):
-    root, _, z, agent, pipeline = vault
-    add_paper(vault)
-    pipeline.sync()
-    before = {n: p.read_bytes() for p in (root / "Literature").glob("*.md") for n in [p.name]}
-    old_recipe = stage_recipe(pipeline.config, "literature")
-    old_content = content_recipe(pipeline.config, "literature")
-    pipeline.config.data["llm"] = {
-        "defaults": {"reasoning_effort": "high"},
-        "agents": {
-            "literature": {
-                "provider": "claude",
-                "model": "example-model",
-                "timeout_seconds": 120,
-                "max_input_chars": 120000,
-                "output_reserve_chars": 20000,
-                "retry_policy": {"max_attempts": 5},
-            }
-        },
-    }
-    assert old_recipe != stage_recipe(pipeline.config, "literature")
-    assert old_content == content_recipe(pipeline.config, "literature")
-    count = len(agent.calls)
-    report = Pipeline(pipeline.config, z, agent).sync()
-    assert report["inference_operations"] == 0 and len(agent.calls) == count
-    assert before == {p.name: p.read_bytes() for p in (root / "Literature").glob("*.md")}
-    add_paper(vault, "PAPER002")
-    new = Pipeline(pipeline.config, z, agent).sync()
-    assert new["papers"] == ["PAPER002"]
 
 
 def test_global_defaults_override_provider_defaults_and_merge_retry_policy(vault):
@@ -275,13 +180,13 @@ def test_settings_service_validates_and_preserves_unrelated_configuration(vault,
 
 def test_completed_task_retains_recorded_configuration_and_usage_on_resume(vault):
     p = processor(vault)
-    p.summarize("literature", source())
+    p.read("literature", source())
     records = deepcopy(p.tasks.records)
     vault[-1].config.data["llm"] = {
         "agents": {"literature": {"model": "new-model", "reasoning_effort": "high"}}
     }
     resumed = processor(vault)
-    resumed.summarize("literature", source())
+    resumed.read("literature", source())
     assert resumed.calls == 0 and resumed.hits == 1
     assert (
         next(iter(resumed.tasks.records.values()))["recipe"]
@@ -293,7 +198,7 @@ def test_other_provider_continues_after_allowance_exhaustion(vault):
     from research_vault.inference_errors import AllowanceExhausted
 
     root, _, _, agent, pipeline = vault
-    pipeline.config.data["llm"] = {"agents": {"synthesis": "claude"}}
+    pipeline.config.data["llm"] = {"agents": {"vocabulary": "claude"}}
 
     class Routed:
         def run(self, role, payload):
@@ -304,27 +209,14 @@ def test_other_provider_continues_after_allowance_exhaustion(vault):
         def run_provider(self, role, payload, provider):
             return self.run(role, payload)
 
-    p = Processor(
-        pipeline.config, Routed(), reasoning_recipe(pipeline.config), lambda *a, **k: None
-    )
-    payload = {"notes": {"My Notes/a.md": "Scientific evidence."}}
+    p = Processor(pipeline.config, Routed(), None, lambda *a, **k: None)
+    payload = {"known": [], "new": [{"name": "work", "example": "Work."}]}
     with pytest.raises(AllowanceExhausted):
         p.run("linking", payload)
-    assert p.run("synthesis", payload) == {"revisions": []}
+    assert p.run("vocabulary", payload) == {"assignments": [{"name": "work", "concept": "work"}]}
     with pytest.raises(OperationDeferred):
-        p.run("maintenance", payload)
-    assert [role for role, _ in agent.calls] == ["synthesis"]
-
-
-def test_startup_inference_budget_is_deferred_and_resumes(vault):
-    _, _, _, agent, pipeline = vault
-    add_paper(vault)
-    pipeline.config.data["processing"] = {"startup_max_operations": 1}
-    first = pipeline.sync(startup=True)
-    assert first["status"] == "incomplete_resumable"
-    assert first["inference_operations"] <= 1
-    assert pipeline.sync()["complete"]
-    assert sum(role == "literature" for role, _ in agent.calls) == 1
+        p.run("concepts", payload)
+    assert [role for role, _ in agent.calls] == ["vocabulary"]
 
 
 def test_provider_adapters_translate_effort_timeout_and_limits(vault, monkeypatch):
@@ -339,7 +231,7 @@ def test_provider_adapters_translate_effort_timeout_and_limits(vault, monkeypatc
                 "reasoning_effort": "high",
                 "timeout_seconds": 123,
             },
-            "synthesis": {
+            "vocabulary": {
                 "provider": "claude",
                 "model": "claude-specific",
                 "reasoning_effort": "low",
@@ -349,8 +241,8 @@ def test_provider_adapters_translate_effort_timeout_and_limits(vault, monkeypatc
         }
     }
     runner, calls = mock_runtimes(vault, monkeypatch)
-    runner.run("linking", {"notes": {}})
-    runner.run("synthesis", {"notes": {}})
+    runner.run("linking", LINKING)
+    runner.run("vocabulary", {"known": [], "new": []})
     inference = [(provider, args, kwargs) for provider, args, kwargs in calls if "input" in kwargs]
     assert 'model_reasoning_effort="high"' in inference[0][1]
     assert inference[0][2]["timeout"] == 123
@@ -389,29 +281,13 @@ def test_model_substitution_is_rejected_before_output_is_cached(vault, monkeypat
 
     monkeypatch.setattr(runtimes, "run_process", substitute)
     with pytest.raises(InvalidModel, match="different model"):
-        Processor(config, runner, reasoning_recipe(config), lambda *a, **k: None).run(
-            "linking", {"notes": {}}
-        )
-    assert not list((vault[0] / ".pipeline/cache/relationship_proposals").glob("*.json"))
-
-
-def test_repeated_bounded_startups_eventually_finish_deferred_graph(vault):
-    _, _, _, agent, pipeline = vault
-    add_paper(vault)
-    pipeline.config.data["processing"] = {"startup_max_operations": 1}
-    for _ in range(12):
-        report = pipeline.sync(startup=True)
-        assert report["inference_operations"] <= 1
-        if report["complete"]:
-            break
-    assert report["complete"]
-    assert sum(role == "literature" for role, _ in agent.calls) == 1
-    assert sum(role == "linking" for role, _ in agent.calls) == 1
+        Processor(config, runner, None, lambda *a, **k: None).run("linking", LINKING)
+    assert not list((vault[0] / ".pipeline/cache/links").glob("*.json"))
 
 
 def test_agent_retry_policy_controls_document_retries(vault):
     _, _, _, agent, pipeline = vault
-    add_paper(vault)
+    add_paper(vault, 1, "First")
     pipeline.config.data["llm"] = {"agents": {"literature": {"retry_policy": {"max_attempts": 4}}}}
     agent.fail_role = "literature"
     for _ in range(4):
@@ -423,29 +299,29 @@ def test_agent_retry_policy_controls_document_retries(vault):
 
 def test_timeout_guidance_does_not_defer_provider_or_repeat_success(vault):
     _, _, _, agent, pipeline = vault
-    add_paper(vault, "PAPER001")
-    add_paper(vault, "PAPER002")
+    add_paper(vault, 1, "First")
+    add_paper(vault, 2, "Second")
 
     def time_out(role, payload):
-        if role == "literature" and payload.get("item_key") == "PAPER001":
+        if role == "literature" and payload["metadata"]["title"] == "First":
             raise InferenceTimeout("Codex literature request timed out")
 
     agent.callback = time_out
     report = pipeline.sync()
     assert not report["complete"]
-    assert report["provider_interruptions"] == {}
-    assert "Adjust timeout" in report["resume_instructions"]
+    assert report["stopped"] is None
+    assert "timeout" in report["resume_instructions"]
     assert "allowance" not in report["resume_instructions"]
-    assert any(op.get("error_type") == "inference_timeout" for op in report["inference_metadata"])
-    assert pipeline.state()["papers"]["PAPER002"]["status"] == "successful"
+    assert [p["label"] for p in report["problems"]] == ["Author1 2000"]
+    assert report["read"] == ["Author2 2000"]
     agent.callback = None
     assert pipeline.sync()["complete"]
-    assert sum(p.get("item_key") == "PAPER002" for _, p in agent.calls) == 1
+    assert agent.roles().count("literature") == 3
 
 
 def test_corrected_profile_resumes_failed_task_without_full(vault):
     _, _, _, agent, pipeline = vault
-    add_paper(vault)
+    add_paper(vault, 1, "First")
     pipeline.config.data["llm"] = {
         "agents": {"literature": {"model": "bad-model", "retry_policy": {"max_attempts": 1}}}
     }
@@ -485,7 +361,7 @@ def test_catalog_rejects_unsupported_output_token_cap(vault):
 
 def test_rate_limit_cooldown_resumes_even_with_one_attempt_policy(vault):
     _, _, _, agent, pipeline = vault
-    add_paper(vault)
+    add_paper(vault, 1, "First")
     pipeline.config.data["llm"] = {"agents": {"literature": {"retry_policy": {"max_attempts": 1}}}}
 
     def limit(role, payload):
@@ -495,7 +371,7 @@ def test_rate_limit_cooldown_resumes_even_with_one_attempt_policy(vault):
     agent.callback = limit
     first = pipeline.sync()
     assert first["complete"] is False
-    assert pipeline.state()["papers"]["PAPER001"]["status"] == "deferred"
+    assert first["status"] == "incomplete_resumable" and first["stopped"]
     agent.callback = None
     assert pipeline.sync()["inference_operations"] == 0
     assert pipeline.sync(retry=True)["complete"]
@@ -534,34 +410,4 @@ def test_claude_error_array_is_classified_without_result_text(vault, monkeypatch
 
     monkeypatch.setattr(runtimes, "run_process", failure)
     with pytest.raises(error):
-        Processor(config, runner, reasoning_recipe(config), lambda *a, **k: None).run(
-            "linking", {"notes": {}}
-        )
-
-
-def test_task_counts_cover_the_run_not_failures_a_later_task_replaced(vault):
-    root, source, z, agent, pipeline = vault
-    from conftest import write_pdf
-
-    from research_vault.operations import OperationStore
-
-    path = add_paper(vault)
-
-    def invalid(role, payload):
-        if role == "literature":
-            raise InvalidOutput("Agent output contains links or reserved managed-note syntax")
-
-    agent.callback = invalid
-    first = Pipeline(pipeline.config, z, agent).sync()
-    assert first["task_status"]["failed"] >= 1
-    agent.callback = None
-    path.unlink()
-    write_pdf(path, "Revised synthetic scientific evidence.")  # New input, new task.
-    add_paper(vault, version=2)
-    second = Pipeline(pipeline.config, z, agent).sync()
-    assert second["complete"]
-    journal = OperationStore(root).records.values()
-    assert any(r["status"] == "failed" for r in journal)  # The old receipt is kept.
-    assert second["task_status"]["failed"] == 0
-    assert second["task_status"]["completed"] >= 1
-    assert pipeline.status()["task_status"] == second["task_status"]
+        Processor(config, runner, None, lambda *a, **k: None).run("linking", LINKING)

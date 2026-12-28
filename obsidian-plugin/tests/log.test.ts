@@ -1,0 +1,175 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { App, Element, TFile, WorkspaceLeaf } from 'obsidian';
+import { LogStore, emptyState, readState } from '../src/log/index';
+import { CARD, Places, arrange, freeNear, placeNew } from '../src/log/layout';
+import { buildLog, grouped, mainConnection, matching, noFilters, parseNote, plainText } from '../src/log/model';
+import { border } from '../src/log/network';
+import { readable } from '../src/log/panel';
+import { LogHost, LogView } from '../src/log/view';
+import { click, settle, texts, tree } from './helpers';
+
+const FIRST = `---
+id: "zotero:AAAA1111"
+kind: "literature"
+aliases: ["Author 1998"]
+authors: ["Author, A."]
+year: 1998
+zotero: "zotero://select/library/items/AAAA1111"
+status: "in-progress"
+investigations: ["[[Questions/Why]]"]
+topics: ["Heat"]
+---
+<!-- managed:start -->
+# First paper
+
+Author, A. · 1998 · [Open in Zotero](zotero://select/library/items/AAAA1111)
+
+**Gist:** Energy $E$ is balanced.
+
+## Core ideas
+
+- Balance holds (on average) here. → *applies* [[Concepts/Balance|Balance]] · *contradicts* [[Literature/Second#^i2|Other 2001]] ([p. 3](zotero://open-pdf/library/items/AAAA1111?page=3)) ^i1
+- Plain fact ([p. 4](zotero://open-pdf/library/items/AAAA1111?page=4)) ^i2
+
+## Open questions
+
+- What about noise?
+<!-- managed:end -->
+
+## Your additions
+
+Write here. This section is never changed by the tool.
+`;
+const files = (): TFile[] => [
+  new TFile('Literature/First.md', FIRST),
+  new TFile('Literature/Second.md', '---\nkind: "literature"\naliases: ["Other 2001"]\nyear: 2001\nstatus: "reviewed"\n---\n# Second paper\n\n**Gist:** No balance.\n\n- The balance fails. ([p. 1](zotero://open-pdf/library/items/BBBB2222?page=1)) ^i2\n'),
+  new TFile('Concepts/Balance.md', '---\nkind: "concept"\nstatus: "in-progress"\ninvestigations: ["[[Questions/Why]]"]\n---\n# Balance\n\n## Definition\n\n- Energy in equals energy out. ([[Literature/First#^i1|Author 1998]])\n\n## Relevant literature\n\n- [[Literature/First#^i1|Author 1998]]: uses it for heat\n'),
+  new TFile('Concepts/Noise.md', '---\nkind: concept\nstatus: lead\n---\n# Noise\n\n**Found in:** [[First]]\n'),
+  new TFile('My Notes/idea.md', 'Just a thought about [[Concepts/Balance]].\n\n```\n[[Concepts/Noise]]\n```\n'),
+  new TFile('Questions/Why.md', '---\nkind: question\n---\n# Why is it balanced?\n'),
+  new TFile('Home.md', '[[Concepts/Balance]]'),
+];
+const app = (notes = files()): App => { const result = new App(); result.files = notes; result.started = true; return result; };
+async function store(on = app()): Promise<LogStore> { const result = new LogStore(on as never, 'state.json'); await result.load(); return result; }
+
+test('notes written by Python become entries with typed, explained connections', async () => {
+  const { log } = await store();
+  assert.deepEqual([...log.entries.keys()], ['Literature/First.md', 'Literature/Second.md', 'Concepts/Balance.md', 'Concepts/Noise.md', 'My Notes/idea.md', 'Questions/Why.md']);
+  const first = log.entries.get('Literature/First.md')!;
+  assert.deepEqual([first.title, first.label, first.year, first.questions, first.investigations, first.gist, first.topics],
+    ['First paper', 'Author 1998', 1998, 1, ['Questions/Why.md'], 'Energy $E$ is balanced.', ['Heat']]);
+  assert.deepEqual(first.facts, { i1: 'Balance holds (on average) here.', i2: 'Plain fact' });
+  assert.equal(log.entries.get('Concepts/Noise.md')!.status, 'lead');
+  assert.equal(log.entries.get('My Notes/idea.md')!.gist, 'Just a thought about Balance.');
+  const contradiction = log.edges.find(edge => edge.key.includes('Second'))!;
+  assert.deepEqual(contradiction.connections, [{ source: 'Literature/First.md', target: 'Literature/Second.md', relation: 'contradicts',
+    text: 'Balance holds (on average) here.', explanation: '', targetText: 'The balance fails.' }]);
+  const balance = log.edges.find(edge => edge.a === 'Concepts/Balance.md' && edge.b === 'Literature/First.md')!;
+  assert.equal(balance.connections.length, 3, 'one line for all links of a pair');
+  assert.equal(mainConnection(balance).relation, 'applies', 'a stated relation wins over the source references of the concept');
+  assert.ok(balance.connections.some(connection => connection.explanation === 'uses it for heat' && connection.text === ''));
+  assert.ok(!log.edges.some(edge => edge.key.includes('idea') && edge.key.includes('Noise')), 'code is not a link');
+});
+
+test('personal connections, sources and odd input are read safely', () => {
+  const resolve = (link: string) => `${link}.md`;
+  const note = parseNote('My Notes/a.md', '## Connections\r\n\r\n- *generalizes* [[Concepts/X|X]]: wider\r\n- [[Images/x.png]] [[]]\r\n', { status: 'nonsense', topics: 'one' }, resolve)!;
+  assert.deepEqual(note.links, [{ target: 'Concepts/X.md', block: undefined, label: 'X', relation: 'generalizes', text: '', explanation: 'wider' }]);
+  assert.deepEqual([note.entry.status, note.entry.topics, note.entry.title], ['in-progress', ['one'], 'a']);
+  const work = parseNote('My Work/w.md', '- Uses *applies* loosely (main.tex, Section 2) ^i1\n- Kept (as written) ^i2', {}, resolve)!;
+  assert.deepEqual(work.entry.facts, { i1: 'Uses *applies* loosely', i2: 'Kept (as written)' });
+  assert.equal(parseNote('Home.md', 'x', {}, resolve), undefined);
+  assert.equal(plainText('**A** [[Concepts/X|the X]] and [p. 3](zotero://x) ^i1'), 'A the X and p. 3');
+  assert.equal(readable(FIRST).includes('managed'), false); assert.equal(readable(FIRST).includes('#^i2|Other') && !/\^i\d$/m.test(readable(FIRST)), true, 'only the marker at the end of a line goes');
+  assert.ok(!readable(FIRST).includes('Your additions') && !readable(FIRST).includes('# First paper'));
+});
+
+test('groups, filters and sorting follow the notes', async () => {
+  const { log } = await store(); const all = matching(log, noFilters(), {});
+  const questions = grouped(log, all, 'investigation', 'title');
+  assert.deepEqual(questions.map(branch => [branch.title, branch.entries.map(entry => entry.label)]),
+    [['Why is it balanced?', ['Author 1998', 'Balance']], ['No central question', ['idea', 'Noise', 'Other 2001']]]);
+  assert.deepEqual(grouped(log, all, 'kind', 'newest')[0].entries.map(entry => entry.year), [2001, 1998]);
+  const only = (filters: object) => matching(log, { ...noFilters(), ...filters }, { 'Literature/First.md': log.entries.get('Literature/First.md')!.version }).map(entry => entry.label);
+  assert.deepEqual(only({ status: 'lead' }), ['Noise']); assert.deepEqual(only({ query: 'balance FAILS' }), ['Other 2001']);
+  assert.deepEqual(only({ only: 'questions' }), ['Author 1998']); assert.ok(!only({ only: 'new' }).includes('Author 1998'));
+  assert.deepEqual(only({ investigation: 'none', kind: 'literature' }), ['Other 2001']);
+});
+
+const cards = (...names: string[]) => names.map(path => ({ path, group: '' }));
+const apart = (places: Places) => Object.values(places).every((p, i, all) => all.every((q, j) => i === j || Math.abs(p.x - q.x) >= CARD.width || Math.abs(p.y - q.y) >= CARD.height));
+
+test('new cards stand next to what they connect to and move nothing', () => {
+  const before = placeNew({}, cards('a', 'b', 'c'), [{ a: 'a', b: 'b' }]);
+  assert.ok(apart(before));
+  const moved = { ...before, a: { x: 3000, y: 40, pinned: true } };
+  const after = placeNew(moved, cards('a', 'b', 'c', 'd'), [{ a: 'a', b: 'b' }, { a: 'a', b: 'd' }]);
+  for (const path of ['a', 'b', 'c']) assert.deepEqual(after[path], moved[path as 'a']);
+  assert.ok(Math.abs(after.d.x - 3000) <= 500 && apart(after));
+  assert.deepEqual(freeNear([], { x: 10, y: 10 }), { x: 0, y: 0 });
+});
+
+test('rearranging keeps pinned cards and never overlaps, also for a large project', () => {
+  const names = Array.from({ length: 150 }, (_, i) => `n${i}`), ties = names.slice(1).map((b, i) => ({ a: names[Math.floor(i / 3)], b }));
+  const start = placeNew({}, cards(...names), ties); start.n5 = { x: 5000, y: 5000, pinned: true };
+  const began = Date.now(), result = arrange(start, cards(...names), ties);
+  assert.deepEqual(result.n5, { x: 5000, y: 5000, pinned: true }); assert.equal(Object.keys(result).length, 150);
+  assert.ok(apart(result)); assert.ok(Date.now() - began < 5000);
+  assert.deepEqual(arrange(start, cards(...names), ties), result, 'the same project gives the same picture');
+});
+
+test('stored state is validated, survives renames and colors stay when questions are added', async () => {
+  assert.deepEqual(readState('x'), emptyState());
+  const odd = readState({ mode: 'bad', places: { a: { x: 1, y: 'no' }, b: { x: 1, y: 2, pinned: true } }, camera: { x: 0, y: 0, zoom: 99 }, filters: { query: 3, kind: 'concept' } });
+  assert.deepEqual([odd.mode, odd.places, odd.camera, odd.filters.kind, odd.filters.query], ['catalogue', { b: { x: 1, y: 2, pinned: true } }, { x: 0, y: 0, zoom: 2 }, 'concept', '']);
+  const vault = app(), log = await store(vault);
+  const color = log.color('Questions/Why.md');
+  vault.files.push(new TFile('Questions/A new one.md', '# New?')); await log.rebuild();
+  assert.equal(log.color('Questions/Why.md'), color); assert.notEqual(log.color('Questions/A new one.md'), color);
+  log.state.places['Concepts/Noise.md'] = { x: 7, y: 7 }; log.state.selected = 'Concepts/Noise.md';
+  const noise = vault.files.find(file => file.path === 'Concepts/Noise.md')!; noise.path = 'Concepts/Random noise.md';
+  log.renamed(noise as never, 'Concepts/Noise.md'); await log.rebuild(); await log.flush();
+  const saved = JSON.parse(await vault.vault.adapter.read('state.json'));
+  assert.deepEqual([saved.places['Concepts/Random noise.md'], saved.selected], [{ x: 7, y: 7 }, 'Concepts/Random noise.md']);
+});
+
+test('an entry is new until opened, and again after its text changes', async () => {
+  const vault = app(), log = await store(vault);
+  assert.equal(log.isNew('Literature/Second.md'), true); log.see('Literature/Second.md'); assert.equal(log.isNew('Literature/Second.md'), false);
+  const note = vault.files[1]; note.change(note.text.replace('"reviewed"', '"lead"')); await log.rebuild();
+  assert.equal(log.isNew('Literature/Second.md'), false, 'a status is not new content');
+  note.change(`${note.text}\nMore.`); await log.rebuild(); assert.equal(log.isNew('Literature/Second.md'), true);
+  await log.flush();
+});
+
+test('both modes share selection and filters; cards, lines and the panel follow the notes', async () => {
+  const vault = app(), log = await store(vault); const calls: unknown[] = [];
+  const host: LogHost = { openNote: path => { calls.push(path); }, setStatus: (path, status) => { calls.push([path, status]); }, newLead: () => {}, newQuestion: () => {}, confirm: (_t, _m, _l, proceed) => proceed() };
+  const view = new LogView(new WorkspaceLeaf(vault), log as never, host); await view.onOpen(); await view.ready;
+  const el = view.contentEl as unknown as Element;
+  const labelled = (label: string) => tree(el).find(node => node.attributes['aria-label'] === label)!;
+  labelled('Paper: First paper').events.get('click')!(); await settle();
+  assert.ok(texts(el).includes('Linked from (3)')); assert.equal(log.isNew('Literature/First.md'), false);
+  const status = labelled('Status of this entry'); status.value = 'reviewed'; status.events.get('change')!();
+  click(el, 'Open note'); assert.deepEqual(calls, [['Literature/First.md', 'reviewed'], 'Literature/First.md']);
+  const network = tree(el).find(node => node.text === 'Network')!.parentElement!; network.events.get('click')!(); await settle();
+  const card = () => tree(el).filter(node => node.classList.contains('research-log-card'));
+  assert.equal(card().length, 5, 'central questions color cards and are not cards');
+  assert.equal(card().filter(node => node.classList.contains('is-selected')).length, 1);
+  const line = labelled('Author 1998 contradicts Other 2001'); assert.ok(line.classList.contains('is-contradicts'));
+  line.events.get('click')!(); await settle();
+  assert.ok(texts(el).includes('↓ contradicts') && texts(el).includes('The balance fails.'));
+  const places = JSON.stringify(log.state.places), search = labelled('Search entries');
+  search.value = 'noise'; search.events.get('input')!();
+  assert.equal(card().filter(node => node.classList.contains('is-dimmed')).length, 2, 'three notes mention it'); assert.equal(JSON.stringify(log.state.places), places);
+  vault.files.push(new TFile('Concepts/Entropy.md', '# Entropy\n\n[[Concepts/Balance]]')); await log.rebuild();
+  assert.equal(card().length, 6); for (const [path, place] of Object.entries(JSON.parse(places))) assert.deepEqual(log.state.places[path], place);
+  await view.onClose();
+});
+
+test('a line ends at the border of a card', () => {
+  assert.deepEqual(border({ x: 0, y: 0 }, { x: 1000, y: 0 }), { x: CARD.width / 2 + 4, y: 0 });
+  assert.deepEqual(border({ x: 5, y: 5 }, { x: 5, y: 5 }), { x: 5, y: 5 });
+  assert.deepEqual(buildLog([]).edges, []);
+});

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from test_pipeline import add_paper
+from conftest import add_paper
 from test_runtimes import mock_runtimes
 
 from research_vault.config import RECOMMENDED, ROLES, Config
 from research_vault.pipeline import Pipeline
-from research_vault.recipes import content_recipe, reasoning_recipe
+from research_vault.recipes import content_recipe
 from research_vault.settings_service import inspect_settings, save_settings
 from research_vault.storage import VaultError
 
@@ -36,23 +36,23 @@ def test_explicit_choices_always_win_over_recommendations(vault):
         default_provider="claude",
         defaults={"model": None, "reasoning_effort": None},
         agents={
-            "linking": {"model": "claude-opus-5-5"},
-            "synthesis": {"model": None, "reasoning_effort": None},
-            "maintenance": {"provider": "codex"},
+            "linking": {"model": "claude-opus-5-6"},
+            "selection": {"model": None, "reasoning_effort": None},
+            "concepts": {"provider": "codex"},
         },
     )
     # A global null is "no global choice"; agents keep their recommendations.
-    assert config.runtime("literature")[1]["model"] == "claude-sonnet-5-5"
+    assert config.runtime("literature")[1]["model"] == "claude-sonnet-5-6"
     # An agent's explicit model wins; its unset effort keeps the recommendation.
-    assert config.runtime("linking")[1]["model"] == "claude-opus-5-5"
+    assert config.runtime("linking")[1]["model"] == "claude-opus-5-6"
     assert config.runtime("linking")[1]["reasoning_effort"] == "high"
     # An agent's explicit null asks for the CLI default.
-    assert config.runtime("synthesis")[1]["model"] is None
-    assert config.runtime("synthesis")[1]["reasoning_effort"] is None
+    assert config.runtime("selection")[1]["model"] is None
+    assert config.runtime("selection")[1]["reasoning_effort"] is None
     # An agent on another provider follows that provider's recommendation.
-    assert config.runtime("maintenance") == (
+    assert config.runtime("concepts") == (
         "codex",
-        {"model": "gpt-6-luna", "reasoning_effort": "low"},
+        RECOMMENDED["codex"]["concepts"],
     )
     globally = configured(vault, defaults={"model": "gpt-6.2-astra"})
     assert {globally.runtime(r)[1]["model"] for r in ROLES} == {"gpt-6.2-astra"}
@@ -84,29 +84,27 @@ def test_run_override_uses_the_override_providers_recommendation(vault):
     config = configured(vault, agents={"linking": {"model": "gpt-6.2-astra"}})
     assert config.runtime("linking")[1]["model"] == "gpt-6.2-astra"
     claude = config.with_provider("claude")
-    assert claude.runtime("linking")[1]["model"] == "claude-sonnet-5-5"
+    assert claude.runtime("linking")[1]["model"] == "claude-sonnet-5-6"
 
 
 def test_strict_catalog_without_the_recommended_model_skips_it(vault):
     catalog = {"codex": {"local-model": {"reasoning_efforts": ["low", "high"]}}}
     config = configured(vault, model_catalog=catalog)
-    assert config.runtime("linking")[1] == {}
+    assert config.runtime("overview")[1] == {}
     listed = {"gpt-6.2-sol": {"reasoning_efforts": ["medium", "high"]}}
     config = configured(vault, model_catalog={"codex": listed})
     assert config.runtime("linking")[1]["model"] == "gpt-6.2-sol"
-    assert "model" not in config.runtime("concepts")[1]
+    assert "model" not in config.runtime("overview")[1]
 
 
 def test_switching_provider_or_recommendations_never_reprocesses(vault):
     root, _, z, agent, pipeline = vault
-    add_paper(vault)
+    add_paper(vault, 1, "First")
     assert pipeline.sync()["complete"]
     recipes = {r: content_recipe(pipeline.config, r) for r in ROLES}
-    reasoning = reasoning_recipe(pipeline.config)
     for llm in ({"default_provider": "claude"}, {"recommended_defaults": False}):
         config = configured(vault, **llm)
         assert {r: content_recipe(config, r) for r in ROLES} == recipes
-        assert reasoning_recipe(config) == reasoning
         report = Pipeline(config, z, agent).sync()
         assert report["complete"] and report["inference_operations"] == 0
 
@@ -122,7 +120,7 @@ def test_settings_report_exposes_and_saves_the_recommendation_switch(vault, tmp_
     report = inspect_settings(config)
     assert report["recommended_defaults"] is True
     assert report["recommended"] == RECOMMENDED
-    assert report["resolved_agents"]["concepts"]["model"] == "gpt-6-luna"
+    assert report["resolved_agents"]["overview"]["model"] == "gpt-6-luna"
     saved = save_settings(
         config,
         {
@@ -132,5 +130,5 @@ def test_settings_report_exposes_and_saves_the_recommendation_switch(vault, tmp_
         },
     )
     assert saved["recommended_defaults"] is False
-    assert "model" not in saved["resolved_agents"]["concepts"]
+    assert "model" not in saved["resolved_agents"]["overview"]
     assert "recommended_defaults: false" in (config.root / "config.yaml").read_text()

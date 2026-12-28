@@ -3,17 +3,8 @@
 from __future__ import annotations
 
 import json
-import re
-from collections import Counter
 
-from .agents import (
-    fits,
-    missing_evidence_sources,
-    payload_budget,
-    validate_note_evidence,
-    validate_output,
-    validate_summary,
-)
+from .agents import READERS, fits, payload_budget, validate_output, validate_reading
 from .cancellation import check_cancelled
 from .chunking import outline, section_chunks
 from .inference_errors import (
@@ -33,14 +24,6 @@ def size(value) -> int:
     return len(json.dumps(value, ensure_ascii=False))
 
 
-def fragments(records: list[dict], chars: int):
-    """Cover every character. Preserve page/file locators and add character offsets."""
-    for record in records:
-        text = record["text"]
-        for start in range(0, max(1, len(text)), chars):
-            yield {**record, "text": text[start : start + chars], "character_offset": start}
-
-
 class Processor:
     def __init__(
         self,
@@ -51,14 +34,12 @@ class Processor:
         full=False,
         dry_run=False,
         retry=False,
-        operation_budget=None,
     ):
         self.config, self.agent, self.recipe = config, agent, recipe
         self.progress, self.full = progress, full
         self.hits = 0
         self.calls = 0
         self.completed_operations = 0
-        self.summary_warnings = {}
         self.operations = []
         self.evaluation_failures = []
         self.last_cache_metadata = None
@@ -69,7 +50,6 @@ class Processor:
         self.retry = retry
         self.deferred_operations = []
         self.task_context = None
-        self.operation_budget = operation_budget
 
     def plan_inference(self, role, payload, provider=None, evaluation=False):
         selected, settings = self.config.runtime(role, provider)
@@ -294,10 +274,6 @@ class Processor:
 
         def invoke():
             nonlocal reused
-            if self.operation_budget is not None and self.calls >= self.operation_budget:
-                raise OperationDeferred(
-                    "Startup inference budget reached; resume with manual or startup Sync"
-                )
             reused = False
             self.calls += 1
             record = self.tasks.records[logical_id]
@@ -334,28 +310,8 @@ class Processor:
             return result
 
         def check(result):
-            warnings = []
-            if role in {"literature", "overview", "manuscript"}:
-                self.remember(result, validate_summary(result, payload["pages"]))
-                missing = missing_evidence_sources(result, payload["pages"])
-                if missing:
-                    raise VaultError(
-                        "Summary must provide evidence from every processed source, including "
-                        f"supplements; none cites {', '.join(sorted(missing))}"
-                    )
-                warnings = self.warnings_for(result)
-            elif role != "editing":  # Edit drafts quote one note; the caller checks them.
-                key = (
-                    "links"
-                    if role == "linking"
-                    else "concepts"
-                    if role == "concepts"
-                    else "consolidations"
-                    if role == "consolidation"
-                    else "revisions"
-                )
-                for item in result[key]:
-                    warnings.extend(validate_note_evidence(item["evidence"], payload["notes"]))
+            # A quote missing from its page is shown to the reviewer; it is not an error.
+            warnings = validate_reading(result, payload["pages"]) if role in READERS else []
             if validator:
                 validator(result)
             metadata.update(
@@ -437,15 +393,6 @@ class Processor:
         with path.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(metadata, ensure_ascii=False) + "\n")
 
-    def remember(self, result, warnings):
-        self.summary_warnings[digest(result)] = list(
-            {digest(w): w for w in [*self.warnings_for(result), *warnings]}.values()
-        )
-        return result
-
-    def warnings_for(self, result):
-        return self.summary_warnings.get(digest(result), [])
-
     def extract(self, path, source, sha256, ocr_chars=None):
         """Cached extraction; ocr_chars limits OCR to the opening pages (see sources.pdf)."""
         self.task_context = None
@@ -491,11 +438,11 @@ class Processor:
         if batch:
             yield {**header, "pages": batch}
 
-    def summarize(self, role, payload):
+    def read(self, role, payload):
+        """The ideas of one document. A long document is read in parts, and one more
+        request chooses which of the collected ideas represent it; no idea is dropped."""
         pdf_pages = [p for p in payload["pages"] if "extraction_status" in p]
         if pdf_pages:
-            if not usable_pages(pdf_pages):
-                raise VaultError("No processable PDF text; unprocessed pages were not read")
             payload = {
                 **payload,
                 "page_processing": page_coverage(payload["pages"]),
@@ -504,7 +451,7 @@ class Processor:
             }
         pages = payload["pages"]
         if not pages:
-            raise VaultError("No processable document text; unprocessed pages were not read")
+            raise VaultError("No readable text in this document; unprocessed pages were not read")
         headings = outline(pages)
         if headings and size(headings) <= payload_budget(self.config, role) // 8:
             payload = {**payload, "source_outline_hints": headings}
@@ -512,115 +459,48 @@ class Processor:
             "chunk_chars"
         ):
             result = self.run(role, payload)
-            validate_summary(result, pages)
+            if not result["ideas"]:
+                raise VaultError("No scientific ideas were found in the text of this document")
             return result
-        # Preserve all metadata/annotations as labeled records if it cannot accompany every chunk.
-        header = {k: v for k, v in payload.items() if k not in {"pages", "source_outline_hints"}}
+        header = {k: v for k, v in payload.items() if k != "pages"}
         if size(header) > max(512, payload_budget(self.config, role) // 4):
-            pages = pages + [
-                {
-                    "source": "document-metadata",
-                    "locator": "attribution/commentary only",
-                    "text": json.dumps(header, ensure_ascii=False),
-                }
-            ]
-            header = {}
-        if "source_outline_hints" in payload:
-            header["source_outline_hints"] = payload["source_outline_hints"]
-        header = {
-            **header,
-            "processing_stage": "chunk: preserve mathematics, assumptions, results and limitations; partial document only",
+            # Page-by-page processing records of a long book can outgrow a request.
+            header.pop("page_processing", None)
+        header["processing_stage"] = "one part of a longer document; other parts follow separately"
+        parts = [self.run(role, batch) for batch in self.batches(role, header, pages)]
+        # A part holding only references has no ideas; that is not an error.
+        parts = [p for p in parts if p["ideas"]]
+        if not parts:
+            raise VaultError("No scientific ideas were found in the text of this document")
+        if len(parts) == 1:
+            return parts[0]
+        ideas = {f"n{i}": idea for i, idea in enumerate((i for p in parts for i in p["ideas"]), 1)}
+        questions = {
+            f"q{i}": q for i, q in enumerate((q for p in parts for q in p["questions"]), 1)
         }
-        chunks = []
-        for batch in self.batches(role, header, pages):
-            result = self.run(role, batch)
-            validate_summary(result, batch["pages"])
-            chunks.append(result)
-        if not chunks:
-            raise VaultError("No processable document text")
-        return self.combine(role, chunks)
 
-    def combine(self, role, chunks, *, attachment_labels=None):
-        """Consolidate summaries, retaining every original claim and its exact provenance."""
-        if len(chunks) == 1:
-            return chunks[0]
-        # Hierarchical overviews are navigational; every detailed chunk summary is retained.
-        level = chunks
-        warnings = [w for chunk in chunks for w in self.warnings_for(chunk)]
-        for depth in range(12):
-            if len(level) == 1:
-                break
-            records = [
-                {
-                    "source": f"chunk-{i + 1}",
-                    "locator": "validated partial summary",
-                    "text": item["summary"],
-                    **(
-                        {"attachment": attachment_labels[i]}
-                        if attachment_labels and depth == 0
-                        else {}
-                    ),
-                }
-                for i, item in enumerate(level)
-            ]
-            reduced = []
-            for batch in self.batches(
-                role,
-                {
-                    "processing_stage": "consolidation: follow the original document order within each source; reconcile overlaps and retain uncertainty and source attribution"
-                },
-                records,
-            ):
-                result = self.run(role, batch)
-                validate_summary(result, batch["pages"])
-                warnings.extend(self.warnings_for(result))
-                reduced.append(result)
-            if len(reduced) >= len(level) and size(reduced) >= size(level):
-                raise VaultError(
-                    "Consolidation made no progress within request budget; chunk results cached for retry"
-                )
-            level = reduced
-        if len(level) != 1:
-            raise VaultError("Consolidation depth exceeded; completed chunks remain cached")
-        detail_title = (
-            "Detailed attachment summaries"
-            if attachment_labels
-            else "Detailed partial summaries (all chunks retained)"
+        def known(result):
+            if not set(result["core"]) & set(ideas):
+                raise VaultError("The selection names none of the supplied ideas")
+
+        chosen = self.run(
+            "selection",
+            {
+                "document_kind": payload.get("document_kind", "paper"),
+                "titles": [p["title"] for p in parts],
+                "gists_of_the_parts": [p["gist"] for p in parts],
+                "ideas": [
+                    {"id": k, "text": i["text"], "concepts": i["concepts"], "core": i["core"]}
+                    for k, i in ideas.items()
+                ],
+                "questions": [{"id": k, "text": q} for k, q in questions.items()],
+            },
+            known,
         )
-        labels = attachment_labels or [f"Chunk {i + 1}" for i in range(len(chunks))]
-        result = {
-            "title": level[0]["title"],
-            "summary": "Consolidated overview from partial summaries; inspect the original-source statements and detailed evidence below.\n\n"
-            + level[0]["summary"]
-            + f"\n\n## {detail_title}\n\n"
-            + "\n\n".join(f"### {label}\n\n{c['summary']}" for label, c in zip(labels, chunks)),
-            "evidence": [e for chunk in chunks for e in chunk["evidence"]],
+        core = set(chosen["core"])
+        return {
+            "title": chosen["title"],
+            "gist": chosen["gist"],
+            "ideas": [{**idea, "core": k in core} for k, idea in ideas.items()],
+            "questions": [questions[q] for q in chosen["questions"] if q in questions],
         }
-        result["claims"] = [claim for chunk in chunks for claim in chunk["claims"]]
-        return self.remember(result, warnings)
-
-
-def terms(text):
-    return Counter(
-        w
-        for w in re.findall(r"[^\W_]{3,}", text.casefold())
-        if w
-        not in {
-            "the",
-            "and",
-            "for",
-            "with",
-            "this",
-            "that",
-            "from",
-            "source",
-            "metadata",
-            "evidence",
-            "processed",
-            "true",
-            "literature",
-            "page",
-            "attachment",
-            "title",
-        }
-    )

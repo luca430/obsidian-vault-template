@@ -320,16 +320,6 @@ def manuscript(config: Config, work: dict, pdf_reader=None) -> dict:
             if pdf_reader
             else pdf(path, str(path), config.ocr)
         )
-    if work.get("bibliography_path"):
-        bibliography = config.authorized(work["bibliography_path"])
-        hashes[str(bibliography)] = file_hash(bibliography)
-        pages.append(
-            {
-                "source": str(bibliography),
-                "locator": "bibliography (attribution only)",
-                "text": bibliography.read_text(encoding="utf-8"),
-            }
-        )
     document = {
         "metadata": work,
         "pages": pages,

@@ -1,3 +1,5 @@
+import { App, Component, MarkdownRenderer } from 'obsidian';
+
 /** Rebuild part of a window without moving it.
  *
  * Emptying an element briefly collapses it, and the element that scrolls then jumps to
@@ -21,4 +23,27 @@ export function section(parent: HTMLElement, label: string, open: Set<string>, k
   details.createEl('summary', { text: label });
   details.addEventListener('toggle', () => { if (details.open) open.add(key); else open.delete(key); });
   return details;
+}
+
+/** Markdown with formulas, as Obsidian shows it. Links to notes go to `open`, not to a tab. */
+export function markdown(app: App, text: string, el: HTMLElement, source: string, component: Component, open?: (link: string) => void): void {
+  if (open) {
+    el.addEventListener('click', event => {
+      const link = (event.target as HTMLElement | null)?.closest?.('a.internal-link');
+      const target = link?.getAttribute('data-href') ?? link?.getAttribute('href');
+      if (!target) return;
+      event.preventDefault(); event.stopPropagation(); open(target);
+    });
+  }
+  void MarkdownRenderer.render(app, text, el, source, component);
+}
+
+/** A keyboard-reachable control that is not a plain button, such as a card or a row. */
+export function activate(el: HTMLElement | SVGElement, label: string, action: () => void): void {
+  el.setAttribute('role', 'button'); el.setAttribute('tabindex', '0'); el.setAttribute('aria-label', label);
+  el.addEventListener('click', action as EventListener);
+  el.addEventListener('keydown', event => {
+    const key = (event as KeyboardEvent).key;
+    if (key === 'Enter' || key === ' ') { event.preventDefault(); action(); }
+  });
 }

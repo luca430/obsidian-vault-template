@@ -144,10 +144,10 @@ def main() -> int:
         "Settings > Community plugins and enable Research Vault "
         f"(execution mode preset: {result['plugin_mode']}).",
         f"Sign in to your LLM CLI on this system: {login}.",
-        "Choose the Zotero collection in Research Vault > Project Setup."
+        "Choose the Zotero collection and the papers in the Research sidebar > Project Setup."
         if not result["collection_configured"]
         else "Keep Zotero running with its local API enabled.",
-        f"Check the setup: {research} doctor",
+        f"Check the setup: More > Check setup in the Research sidebar, or {research} doctor",
     ]
     if args.skip_install:
         steps.insert(1, "Create .venv and install the package as in README's quick start.")

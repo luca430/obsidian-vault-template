@@ -1,10 +1,19 @@
 import { App, Modal, Notice, Setting } from 'obsidian';
 import { keepScroll, section } from './dom';
-import { RecordValue, isRecord, redact } from './protocol';
+import { RecordValue, isRecord } from './protocol';
 
-export const roles = ['literature', 'overview', 'manuscript', 'concepts', 'linking', 'synthesis', 'maintenance', 'consolidation', 'editing'];
+// Every agent, with what it does in the words of the interface.
+export const roles: Record<string, [string, string]> = {
+  literature: ['Reads papers', 'Writes the gist and core ideas of a paper it reads completely. Runs once per paper; quality matters most here.'],
+  overview: ['Reads opening pages', 'The gist of a book or long review from its opening pages.'],
+  manuscript: ['Reads your own works', 'The gist, core ideas and open questions of your manuscripts.'],
+  selection: ['Condenses long documents', 'Chooses the gist and core ideas of a document that was read in several parts.'],
+  linking: ['Finds links', 'Compares the ideas of a document with those of your other notes: which are related, how, and why. Also suggests central questions and topics.'],
+  vocabulary: ['Matches concept names', 'Recognizes the same notion under different names.'],
+  concepts: ['Writes concept notes', 'Drafts a concept from the works that use it.'],
+};
 // Mirrors config.INHERITS: an agent without its own entry follows another agent's choices.
-const inherits: Record<string, string> = { consolidation: 'linking', overview: 'literature' };
+const inherits: Record<string, string> = { overview: 'literature', selection: 'literature', vocabulary: 'concepts' };
 const labels: Record<string, string> = { codex: 'Codex', claude: 'Claude Code' };
 const providerDefault = '__provider_default__';
 type Save = (request: RecordValue) => Promise<RecordValue | boolean | undefined>;
@@ -76,7 +85,8 @@ export class AgentSettingsEditor {
   render(): void { keepScroll(this.el, () => this.build()); }
   private build(): void {
     const el = this.el; el.empty();
-    el.createEl('h3', { text: 'Agent-specific models and reasoning' });
+    el.createEl('h2', { text: 'Agent settings' });
+    el.createEl('p', { text: 'Optional: the recommended models work without changes. You need to be signed in to at least one provider.' });
     for (const [provider, label] of Object.entries(labels)) {
       const status = this.providers()[provider];
       el.createEl('p', { text: `${label}: ${isRecord(status) ? String(status.message) : 'Login has not been checked.'}${this.authenticated(provider) ? '' : ` Sign in with ${provider === 'codex' ? 'codex login' : 'claude auth login'}, then refresh.`}` });
@@ -117,12 +127,13 @@ export class AgentSettingsEditor {
     const defaultsSection = section(el, 'Global model and advanced defaults', this.expanded);
     this.modelFields(defaultsSection, this.request.defaults as RecordValue, this.resolved(), () => this.render(), false);
     this.advanced(defaultsSection, this.request.defaults as RecordValue, this.resolved());
-    for (const role of roles) {
+    for (const [role, [title, purpose]] of Object.entries(roles)) {
       const agent = el.createDiv({ cls: 'research-vault-agent-settings' });
-      agent.createEl('h4', { text: role });
+      agent.createEl('h4', { text: title });
+      agent.createEl('p', { text: purpose, cls: 'setting-item-description' });
       const profile = this.profile(role);
       const resolved = this.resolved(role);
-      new Setting(agent).setName('Provider').setDesc(`${role in inherits ? `Inherits ${inherits[role]} unless this agent has overrides.` : 'Inherits the default provider unless overridden.'} Changing provider resets its model and intensity to provider defaults.`).addDropdown(control => {
+      new Setting(agent).setName('Provider').setDesc(`${role in inherits ? `Follows “${roles[inherits[role]][0]}” unless changed here.` : 'Inherits the default provider unless overridden.'} Changing provider resets its model and intensity to provider defaults.`).addDropdown(control => {
         control.addOption('', 'Inherit'); this.providerOptions(control);
         control.setValue(String(profile.provider ?? '')).onChange(value => {
           if (value && !this.authenticated(value)) return;
@@ -216,49 +227,5 @@ export class AgentSettingsEditor {
 export class AgentSettingsModal extends Modal {
   constructor(app: App, private report: RecordValue, private save: Save, private refresh?: Refresh) { super(app); }
   onOpen(): void { new AgentSettingsEditor(this.contentEl, this.report, this.save, this.refresh, () => this.close()); }
-  onClose(): void { this.contentEl.empty(); }
-}
-
-function configuredTimeout(report: RecordValue, role: string): number | undefined {
-  const profile = isRecord(report.resolved_agents) ? report.resolved_agents[role] : undefined;
-  return isRecord(profile) ? Number(profile.timeout_seconds ?? 600) : undefined;
-}
-
-export class AgentTimeoutModal extends Modal {
-  constructor(app: App, private role: string, private report: RecordValue, private save: Save) { super(app); }
-  onOpen(): void {
-    const el = this.contentEl;
-    const current = configuredTimeout(this.report, this.role);
-    if (current === undefined || !roles.includes(this.role)) {
-      el.createEl('p', { text: 'Could not read the saved timeout for this agent.' });
-      return;
-    }
-    let input = String(current);
-    el.createEl('h2', { text: `Adjust ${this.role} timeout` });
-    new Setting(el).setName('Timeout in seconds').setDesc(`Current saved timeout is ${current} seconds.`)
-      .addText(control => control.setValue(input).onChange(value => { input = value; }));
-    new Setting(el).addButton(button => button.setButtonText('Save timeout').setCta().onClick(async () => {
-      const value = Number(input);
-      if (!/^\d+$/.test(input.trim()) || !Number.isSafeInteger(value) || value < 1) {
-        new Notice('Enter a positive whole number of seconds.'); return;
-      }
-      button.setDisabled(true);
-      try {
-        const agents = isRecord(this.report.agents) ? this.report.agents : {};
-        const original = agents[this.role] ?? (this.role in inherits ? agents[inherits[this.role]] : undefined);
-        const profile = isRecord(original) ? original : typeof original === 'string' ? { provider: original } : {};
-        const saved = await this.save({
-          plan_token: this.report.plan_token,
-          agents: { ...agents, [this.role]: { ...profile, timeout_seconds: value } },
-        });
-        if (!isRecord(saved) || configuredTimeout(saved, this.role) !== value) {
-          throw new Error('The saved timeout could not be verified. Reopen this dialog to check it.');
-        }
-        new Notice(`${this.role} timeout saved as ${value} seconds. Use Retry Failed Work when ready.`);
-        this.close();
-      } catch (error) { new Notice(redact(String(error)).slice(0, 500)); }
-      finally { button.setDisabled(false); }
-    }));
-  }
   onClose(): void { this.contentEl.empty(); }
 }

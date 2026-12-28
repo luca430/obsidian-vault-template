@@ -14,17 +14,13 @@ from .storage import VaultError, digest, inside
 
 PROCESSING_DEFAULTS = {
     "chunk_chars": 60000,
-    "graph_neighbors": 8,
-    "graph_fragment_chars": 12000,
-    "retrieval_passages": 4,
-    "passage_chars": 2000,
     "chunk_context_chars": 600,
-    "candidate_terms": 32,
-    "candidate_pool": 128,
-    "startup_max_documents": 5,
-    "max_retry_attempts": 3,
-    "startup_max_operations": 20,
     "overview_chars": 60000,
+    "max_retry_attempts": 3,
+    # Different works that must use a notion before a concept note is proposed.
+    "concept_threshold": 3,
+    # Ideas of other works offered to the linking agent for each document.
+    "link_candidates": 80,
 }
 
 OCR_DEFAULTS = {
@@ -65,55 +61,53 @@ RECOMMENDED = {
             "timeout_seconds": 1200,
         },
         "overview": {"model": "gpt-6-luna", "reasoning_effort": "medium"},
-        "manuscript": {"model": "gpt-6.2-sol", "reasoning_effort": "high", "timeout_seconds": 1800},
-        "concepts": {"model": "gpt-6-luna", "reasoning_effort": "medium"},
-        "linking": {"model": "gpt-6.2-sol", "reasoning_effort": "high"},
-        "synthesis": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
-        "maintenance": {"model": "gpt-6-luna", "reasoning_effort": "low"},
-        "consolidation": {
+        "manuscript": {
             "model": "gpt-6.2-sol",
             "reasoning_effort": "high",
             "timeout_seconds": 1800,
         },
-        "editing": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
+        "selection": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
+        "vocabulary": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
+        "linking": {"model": "gpt-6.2-sol", "reasoning_effort": "high", "timeout_seconds": 1200},
+        "concepts": {"model": "gpt-6.2-sol", "reasoning_effort": "medium", "timeout_seconds": 1200},
     },
     "claude": {
         "literature": {
-            "model": "claude-sonnet-5-5",
+            "model": "claude-sonnet-5-6",
             "reasoning_effort": "medium",
             "timeout_seconds": 1200,
         },
         "overview": {"model": "claude-haiku-5-5", "reasoning_effort": "medium"},
         "manuscript": {
-            "model": "claude-opus-5-5",
+            "model": "claude-opus-5-6",
             "reasoning_effort": "high",
             "timeout_seconds": 1800,
         },
-        "concepts": {"model": "claude-haiku-5-5", "reasoning_effort": "medium"},
-        "linking": {"model": "claude-sonnet-5-5", "reasoning_effort": "high"},
-        "synthesis": {"model": "claude-sonnet-5-5", "reasoning_effort": "medium"},
-        "maintenance": {"model": "claude-haiku-5-5", "reasoning_effort": "low"},
-        "consolidation": {
-            "model": "claude-opus-5-5",
-            "reasoning_effort": "medium",
-            "timeout_seconds": 1800,
+        "selection": {"model": "claude-sonnet-5-6", "reasoning_effort": "medium"},
+        "vocabulary": {"model": "claude-sonnet-5-6", "reasoning_effort": "medium"},
+        "linking": {
+            "model": "claude-sonnet-5-6",
+            "reasoning_effort": "high",
+            "timeout_seconds": 1200,
         },
-        "editing": {"model": "claude-sonnet-5-5", "reasoning_effort": "medium"},
+        "concepts": {
+            "model": "claude-opus-5-6",
+            "reasoning_effort": "medium",
+            "timeout_seconds": 1200,
+        },
     },
 }
 ROLES = (
     "literature",
     "overview",
     "manuscript",
-    "concepts",
+    "selection",
+    "vocabulary",
     "linking",
-    "synthesis",
-    "maintenance",
-    "consolidation",
-    "editing",
+    "concepts",
 )
 # An agent without its own llm.agents entry follows the explicit choices of another.
-INHERITS = {"consolidation": "linking", "overview": "literature"}
+INHERITS = {"overview": "literature", "selection": "literature", "vocabulary": "concepts"}
 # Zotero parent-item tag selecting summary-only processing (see Config.summary_only).
 SUMMARY_ONLY_TAG = "research-vault:summary-only"
 
@@ -191,14 +185,14 @@ class Config:
                 raise VaultError(
                     "Attachment overrides map attachment keys to main/supplementary/ignore"
                 )
-        for field in ("summary_only", "skip"):
+        for field in ("full", "summary_only", "skip"):
             keys = data.get("literature", {}).get(field, [])
             if not isinstance(keys, list) or any(not KEY.fullmatch(str(key)) for key in keys):
                 raise VaultError(f"literature.{field} must be a list of Zotero parent item keys")
-        if set(data.get("literature", {})) - {"summary_only", "skip"}:
-            raise VaultError("literature accepts only summary_only and skip")
-        if not isinstance(data.get("review_summaries", True), bool):
-            raise VaultError("review_summaries must be true or false")
+        if set(data.get("literature", {})) - {"full", "summary_only", "skip", "include_new"}:
+            raise VaultError("literature accepts only full, summary_only, skip and include_new")
+        if not isinstance(data.get("literature", {}).get("include_new", False), bool):
+            raise VaultError("literature.include_new must be true or false")
         if not isinstance(data.get("source_roots", []), list) or any(
             not isinstance(p, str) for p in data.get("source_roots", [])
         ):
@@ -469,30 +463,26 @@ class Config:
             )
         return selected, settings
 
-    def summary_only(self, key: str, item: dict) -> bool:
-        """Whether a Zotero parent gets only a quick overview, outside the concept graph.
+    def reading_role(self, key: str, metadata) -> str | None:
+        """How a Zotero parent is read: "literature" (in full), "overview" (its opening
+        pages) or None when it is not part of the project.
 
-        Selected by its parent key in literature.summary_only or by the parent item's
-        research-vault:summary-only tag; never by filename or citation text.
+        Chosen only by parent key or by the research-vault:summary-only tag, never by
+        filename or citation text. Without include_new, only chosen items are read.
         """
-        return key in self.data.get("literature", {}).get(
-            "summary_only", []
-        ) or tagged_summary_only(item.get("metadata"))
+        chosen = self.data.get("literature", {})
+        if key in chosen.get("skip", []):
+            return None
+        if key in chosen.get("summary_only", []) or (
+            tagged_summary_only(metadata) and key not in chosen.get("full", [])
+        ):
+            return "overview"
+        return "literature" if key in chosen.get("full", []) or self.include_new else None
 
     @property
-    def review_summaries(self) -> bool:
-        """Whether every new summary waits for approval, even when all its quotes verify.
-
-        On unless switched off: no note enters the vault (or the graph) unapproved.
-        """
-        return self.data.get("review_summaries", True)
-
-    def skipped(self, key: str) -> bool:
-        """Whether a Zotero parent of the collection is left out, as if outside the collection.
-
-        Selected only by its parent key in literature.skip; this wins over summary-only.
-        """
-        return key in self.data.get("literature", {}).get("skip", [])
+    def include_new(self) -> bool:
+        """Whether items of the collection that were not chosen are read as well."""
+        return self.data.get("literature", {}).get("include_new", False)
 
     def processing(self, key: str) -> int:
         return self.data.get("processing", {}).get(key, PROCESSING_DEFAULTS[key])
@@ -554,14 +544,12 @@ class Config:
                 for k in ("id", "title", "document_type", "status", "source_type", "source_path")
             ):
                 raise VaultError("Work fields must be strings")
-            for optional in ("bibliography_path", "macros_path"):
-                if work.get(optional) is not None and not isinstance(work[optional], str):
-                    raise VaultError(f"{optional} must be a string")
+            if work.get("macros_path") is not None and not isinstance(work["macros_path"], str):
+                raise VaultError("macros_path must be a string")
             if work["source_type"] not in {"pdf", "latex"}:
                 raise VaultError("source_type must be pdf or latex")
             seen.add(work["id"])
             self.authorized(work["source_path"])
-            for optional in ("bibliography_path", "macros_path"):
-                if work.get(optional):
-                    self.authorized(work[optional])
+            if work.get("macros_path"):
+                self.authorized(work["macros_path"])
         return works

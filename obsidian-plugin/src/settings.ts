@@ -3,7 +3,6 @@ export interface ResearchSettings {
   distribution: string;
   python: string;
   script: string;
-  startupSync: boolean;
   openSidebar: boolean;
   notifications: boolean;
   ribbon: boolean;
@@ -13,8 +12,8 @@ export interface ResearchSettings {
 export function defaults(platform: string): ResearchSettings {
   return {
     mode: platform === 'win32' ? 'wsl' : 'native',
-    distribution: '', python: '', script: '', startupSync: false,
-    openSidebar: false, notifications: true, ribbon: true, maxLogLines: 200,
+    distribution: '', python: '', script: '',
+    openSidebar: true, notifications: true, ribbon: true, maxLogLines: 200,
   };
 }
 
@@ -26,7 +25,7 @@ export function loadSettings(data: unknown, platform: string): ResearchSettings 
   for (const key of ['distribution', 'python', 'script'] as const) {
     if (typeof value[key] === 'string') result[key] = value[key];
   }
-  for (const key of ['startupSync', 'openSidebar', 'notifications', 'ribbon'] as const) {
+  for (const key of ['openSidebar', 'notifications', 'ribbon'] as const) {
     if (typeof value[key] === 'boolean') result[key] = value[key];
   }
   if (typeof value.maxLogLines === 'number' && Number.isFinite(value.maxLogLines)) {

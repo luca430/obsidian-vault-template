@@ -1,6 +1,6 @@
 {
   "collapse-filter": false,
-  "search": "(path:\"Literature/\" OR path:\"Concepts/\" OR path:\"My Notes/\" OR path:\"My Work/\") -path:\"Reviews/\" -[kind:concept-redirect]",
+  "search": "path:\"Literature/\" OR path:\"Concepts/\" OR path:\"My Notes/\" OR path:\"My Work/\" OR path:\"Questions/\"",
   "showTags": false,
   "showAttachments": false,
   "hideUnresolved": true,

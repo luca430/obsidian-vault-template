@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import PurePosixPath
 
 import pymupdf
 import pytest
 import yaml
-from conftest import approve_summaries
+from conftest import approve
 
 from research_vault import sources
 from research_vault.config import Config
-from research_vault.recipes import document_recipe, stage_recipe
+from research_vault.recipes import stage_recipe
 from research_vault.storage import VaultError
 
 NATIVE = "Native scientific evidence with stated assumptions."
@@ -232,81 +231,6 @@ def test_tesseract_language_failure_records_stderr_for_diagnosis(tmp_path, monke
     assert "Error opening language data eng" in pages[0]["reason"]
 
 
-def test_partial_paper_records_coverage_excludes_unread_evidence_and_reuses_summary(
-    vault, monkeypatch
-):
-    root, source, zotero, agent, pipeline = vault
-    path = make_pdf(source / "mixed.pdf", ["text", "scan", "blank"])
-    zotero.paper("PAPER001", [("PDF00001", path, "main")])
-    extracted_pages = []
-    extract = sources.extract_pdf_page
-
-    def track(document, index, *args):
-        extracted_pages.append(index)
-        return extract(document, index, *args)
-
-    monkeypatch.setattr(sources, "extract_pdf_page", track)
-    report = pipeline.sync()
-    assert "PAPER001" in report["partial"] and not report["complete"]
-    record = pipeline.state()["papers"]["PAPER001"]
-    attachment = record["attachment_processing"]["PDF00001"]
-    assert record["completeness"] == attachment["completeness"] == "partial"
-    assert attachment["extraction"] == "partial" and attachment["summary"] == "complete"
-    assert attachment["pages"] == ["page 1"]
-    assert len(attachment["page_processing"]) == 3
-    payload = next(p for r, p in agent.calls if r == "literature")
-    assert [p["locator"] for p in payload["pages"]] == ["page 1"]
-    assert payload["coverage"] == "partial" and len(payload["page_processing"]) == 3
-    note = (root / "Literature/Synthetic item — PAPER001.md").read_text()
-    processed = note.split("### Processed sources")[1].split("### Unprocessed pages")[0]
-    assert "page 1 (text)" in processed and "page 2" not in processed
-    assert "Unprocessed pages (not read)" in note and "page 3" in note
-    assert all(
-        p["locator"] == "page 1" for p in json.loads((root / record["passages"]).read_text())
-    )
-    summaries = sum(r == "literature" for r, p in agent.calls)
-    assert not pipeline.sync()["complete"]
-    assert sum(r == "literature" for r, p in agent.calls) == summaries
-    assert extracted_pages == [0, 1, 2]
-    pipeline.sync(retry=True)
-    assert extracted_pages == [0, 1, 2, 1, 2]
-
-
-def test_ocr_retry_reuses_successful_pages_then_becomes_complete(vault, monkeypatch):
-    root, source, zotero, agent, pipeline = vault
-    enable_ocr(pipeline)
-    path = make_pdf(source / "scans.pdf", ["scan", "scan"])
-    zotero.paper("PAPER001", [("PDF00001", path, "main")])
-    calls, recovered = [], False
-
-    def recognize(page, settings):
-        calls.append(page.number)
-        if page.number == 1 and not recovered:
-            raise RuntimeError("Temporary engine failure")
-        return RECOGNIZED
-
-    monkeypatch.setattr(sources, "ocr_page", recognize)
-    assert not pipeline.sync()["complete"]
-    assert calls == [0, 1]
-    recovered = True
-    assert pipeline.sync(retry=True)["complete"]
-    assert calls == [0, 1, 1]
-    record = pipeline.state()["papers"]["PAPER001"]
-    assert record["completeness"] == "complete"
-    assert all(
-        p["extraction_status"] == "ocr"
-        for p in record["attachment_processing"]["PDF00001"]["page_processing"]
-    )
-    assert approve_summaries(root, pipeline) == 1
-    note = (root / "Literature/Synthetic item — PAPER001.md").read_text()
-    assert "page 2 (ocr)" in note and "recognition is unverified" in note
-    before = len(agent.calls)
-    assert pipeline.sync()["complete"]
-    # The applied note is read for concepts; it is not summarized or recognized again.
-    assert not [r for r, _ in agent.calls[before:] if r == "literature"]
-    assert calls == [0, 1, 1]
-
-
 def test_interrupted_extraction_keeps_completed_page_cache(vault, monkeypatch):
     _, source, zotero, _, pipeline = vault
     enable_ocr(pipeline)
@@ -329,60 +253,6 @@ def test_interrupted_extraction_keeps_completed_page_cache(vault, monkeypatch):
     assert calls == [0, 1, 1]
 
 
-def test_fully_scanned_without_ocr_records_partial_coverage_without_inference(vault):
-    root, source, zotero, agent, pipeline = vault
-    path = make_pdf(source / "scan.pdf", ["scan", "blank"])
-    zotero.paper("PAPER001", [("PDF00001", path, "main")])
-    result = pipeline.sync()
-    assert not result["complete"] and "PAPER001" in result["partial"]
-    record = pipeline.state()["papers"]["PAPER001"]
-    assert record["completeness"] == "partial"
-    assert len(record["attachment_processing"]["PDF00001"]["page_processing"]) == 2
-    assert not agent.calls and not (root / "Literature/Synthetic item — PAPER001.md").exists()
-
-
-def test_pdf_manuscript_coverage_is_partial_and_retried(vault, monkeypatch):
-    root, source, _, agent, pipeline = vault
-    enable_ocr(pipeline)
-    path = make_pdf(source / "manuscript.pdf", ["text", "scan"])
-    work = {
-        "id": "draft",
-        "title": "Draft",
-        "document_type": "report",
-        "status": "draft",
-        "source_type": "pdf",
-        "source_path": str(path),
-    }
-    (root / "works.yaml").write_text(yaml.safe_dump({"works": [work]}))
-    monkeypatch.setattr(sources, "ocr_page", lambda *a: "")
-    assert "work:draft" in pipeline.sync()["partial"]
-    assert pipeline.state()["works"]["draft"]["completeness"] == "partial"
-    assert "Unprocessed pages (not read)" in (root / "My Work/draft.md").read_text()
-    monkeypatch.setattr(sources, "ocr_page", lambda *a: RECOGNIZED)
-    assert pipeline.sync(retry=True)["complete"]
-    assert pipeline.status()["manuscript_processing"]["draft"]["completeness"] == "complete"
-
-
-def test_bibliography_does_not_make_unread_pdf_manuscript_processable(vault):
-    root, source, _, agent, pipeline = vault
-    path = make_pdf(source / "scan.pdf", ["scan"])
-    bibliography = source / "refs.bib"
-    bibliography.write_text("Synthetic attribution only; no manuscript evidence.")
-    work = {
-        "id": "scan",
-        "title": "Scan",
-        "document_type": "report",
-        "status": "draft",
-        "source_type": "pdf",
-        "source_path": str(path),
-        "bibliography_path": str(bibliography),
-    }
-    (root / "works.yaml").write_text(yaml.safe_dump({"works": [work]}))
-    assert not pipeline.sync()["complete"]
-    assert pipeline.state()["works"]["scan"]["completeness"] == "partial"
-    assert not agent.calls and not (root / "My Work/scan.md").exists()
-
-
 def test_wsl_ocr_executable_uses_existing_local_path_translation(monkeypatch):
     raw = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
     translated = PurePosixPath("/mnt/c/Program Files/Tesseract-OCR/tesseract.exe")
@@ -397,49 +267,6 @@ def test_wsl_ocr_executable_uses_existing_local_path_translation(monkeypatch):
     result = sources.ocr_diagnostics({**sources.OCR_DEFAULTS, "enabled": True, "executable": raw})
     assert seen == [raw] and result["status"] == "available"
     assert result["resolved_executable"] == str(translated)
-
-
-@pytest.mark.parametrize("available", [False, True])
-def test_diagnostics_report_missing_pages_without_ocr_or_writes(vault, monkeypatch, available):
-    root, source, zotero, agent, pipeline = vault
-    enable_ocr(pipeline)
-    path = make_pdf(source / "mixed.pdf", ["text", "scan"])
-    zotero.paper("PAPER001", [("PDF00001", path, "main")])
-    monkeypatch.setattr(sources, "ocr_page", lambda *a: pytest.fail("Diagnostics must not run OCR"))
-    monkeypatch.setattr(
-        sources.shutil, "which", lambda name: "/synthetic/tesseract" if available else None
-    )
-    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    report = pipeline.sync(dry_run=True)
-    assert report["processable"] == ["PAPER001"]
-    assert "PAPER001" in report["partial_candidates"]
-    assert report["page_processing"]["PDF00001"][1]["extraction_status"] == "unprocessed"
-    assert report["ocr"]["enabled"] is True
-    page = report["page_processing"]["PDF00001"][1]
-    assert page["ocr_configured_enabled"] is True and page["ocr_attempted"] is False
-    assert "OCR not run during native-text-only diagnostics" in page["reason"]
-    assert "OCR disabled" not in json.dumps(report)
-    agent.command_prefix = lambda: ["fake-codex"]
-    agent.authenticate = lambda: None
-    monkeypatch.setattr(
-        "research_vault.pipeline.subprocess.run",
-        lambda *a, **k: subprocess.CompletedProcess(
-            a, 0, "--ignore-user-config --ignore-rules --ephemeral --output-schema", ""
-        ),
-    )
-    doctor = pipeline.doctor()
-    assert doctor["ocr"]["enabled"] is True
-    assert doctor["ocr"]["status"] == ("available" if available else "unavailable")
-    assert doctor["config_file"] == str(root / "config.yaml")
-    assert doctor["pdf_pages"]["PDF00001"][1]["extraction_status"] == "unprocessed"
-    assert doctor["warnings"] and not doctor["blocking_errors"]
-    assert (
-        "OCR not run during native-text-only diagnostics"
-        in doctor["pdf_pages"]["PDF00001"][1]["reason"]
-    )
-    assert "OCR disabled" not in json.dumps(doctor)
-    assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    assert not agent.calls
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -464,43 +291,6 @@ def test_native_inspection_preserves_configured_ocr_setting_and_actual_read_cove
     assert not sources.extraction_complete(pages)
 
 
-def test_manuscript_diagnostics_do_not_misreport_enabled_ocr(vault, monkeypatch):
-    root, source, _, agent, pipeline = vault
-    enable_ocr(pipeline)
-    path = make_pdf(source / "manuscript.pdf", ["text", "scan"])
-    work = {
-        "id": "draft",
-        "title": "Draft",
-        "document_type": "manuscript",
-        "status": "draft",
-        "source_type": "pdf",
-        "source_path": str(path),
-    }
-    (root / "works.yaml").write_text(yaml.safe_dump({"works": [work]}))
-    monkeypatch.setattr(
-        sources, "ocr_page", lambda *a: pytest.fail("Diagnostics must not invoke OCR")
-    )
-    agent.command_prefix = lambda: ["fake-codex"]
-    agent.authenticate = lambda: None
-    monkeypatch.setattr(
-        "research_vault.pipeline.subprocess.run",
-        lambda *a, **k: subprocess.CompletedProcess(
-            a, 0, "--ignore-user-config --ignore-rules --ephemeral --output-schema", ""
-        ),
-    )
-    dry = pipeline.sync(dry_run=True)
-    doctor = pipeline.doctor()
-    for page in (
-        dry["page_processing"]["work:draft"][1],
-        doctor["manuscripts"][0]["page_processing"][1],
-    ):
-        assert page["ocr_configured_enabled"] is True
-        assert "OCR not run during native-text-only diagnostics" in page["reason"]
-        assert "OCR disabled" not in page["reason"]
-    assert pipeline.config.ocr["enabled"] is True
-    assert not agent.calls
-
-
 @pytest.mark.parametrize(
     "settings",
     [
@@ -522,29 +312,94 @@ def test_invalid_ocr_config_is_rejected(vault, settings):
         Config.load(root)
 
 
-def test_ocr_configuration_invalidates_extraction_and_summaries_of_pages_needing_ocr(vault):
-    pipeline = vault[-1]
-    stages = ("extraction", "literature", "synthesis")
-    native = [{"extraction_status": "text", "incomplete": False}]
-    scanned = [*native, {"extraction_status": "unprocessed", "incomplete": True}]
+def scans(vault, kinds):
+    path = make_pdf(vault[1] / "scans.pdf", kinds)
+    vault[2].paper("PAPER001", [("PDF00001", path, "main")], title="Scans")
 
-    def recipes():
-        literature = stage_recipe(pipeline.config, "literature")
-        return {
-            **{s: stage_recipe(pipeline.config, s) for s in stages},
-            "native": document_recipe(pipeline.config, literature, native),
-            "scanned": document_recipe(pipeline.config, literature, scanned),
-        }
 
-    before = recipes()
+def test_unread_pages_are_disclosed_and_never_sent_as_text(vault):
+    root, _, _, agent, pipeline = vault
+    scans(vault, ["text", "scan", "blank"])
+    assert pipeline.sync()["complete"]
+    payload = next(p for r, p in agent.calls if r == "literature")
+    assert [p["locator"] for p in payload["pages"]] == ["page 1"]
+    assert payload["coverage"] == "partial" and len(payload["page_processing"]) == 3
+    approve(pipeline)
+    note = (root / "Literature/Scans.md").read_text(encoding="utf-8")
+    assert "> [!info] pages 2–3 could not be read completely." in note
+
+
+def test_enabling_ocr_drafts_the_missing_pages_and_reuses_recognized_ones(vault, monkeypatch):
+    root, _, _, agent, pipeline = vault
+    scans(vault, ["text", "scan", "scan"])
+    pipeline.sync()
+    approve(pipeline)
     enable_ocr(pipeline)
-    after = recipes()
-    assert before["extraction"] != after["extraction"]
-    # Run settings matter only to documents whose recorded pages lacked native text.
-    assert before["literature"] == after["literature"]
-    assert before["native"] == after["native"] == before["literature"]
-    assert before["scanned"] != after["scanned"]
-    assert before["synthesis"] == after["synthesis"]
-    # The threshold decides which pages lack text, so it affects every summary.
+    calls, recovered = [], False
+
+    def recognize(page, settings):
+        calls.append(page.number)
+        if page.number == 2 and not recovered:
+            raise RuntimeError("Temporary engine failure")
+        return RECOGNIZED
+
+    monkeypatch.setattr(sources, "ocr_page", recognize)
+    pipeline.sync()
+    assert calls == [1, 2]
+    [draft] = pipeline.reviews()["reviews"]
+    assert draft["replaces"] and draft["coverage"] == (
+        "page 3 could not be read completely. "
+        "page 2 read by OCR, which can contain recognition errors."
+    )
+    recovered = True
+    pipeline.sync(reread=["zotero:PAPER001"])
+    assert calls == [1, 2, 2]  # Page 2 is not recognized again.
+    approve(pipeline)
+    note = (root / "Literature/Scans.md").read_text(encoding="utf-8")
+    assert "pages 2–3 read by OCR" in note and "could not be read" not in note
+
+
+def test_a_scan_without_ocr_asks_no_agent_and_says_why(vault):
+    _, _, _, agent, pipeline = vault
+    scans(vault, ["scan", "blank"])
+    [problem] = pipeline.sync()["problems"]
+    assert "No readable text" in problem["error"] and not agent.calls
+
+
+def test_doctor_and_dry_run_neither_recognize_nor_write(vault, monkeypatch):
+    root, source, _, agent, pipeline = vault
+    enable_ocr(pipeline)
+    scans(vault, ["text", "scan"])
+    work = {
+        "id": "draft",
+        "title": "Draft",
+        "document_type": "report",
+        "status": "draft",
+        "source_type": "pdf",
+        "source_path": str(make_pdf(source / "draft.pdf", ["text", "scan"])),
+    }
+    (root / "works.yaml").write_text(yaml.safe_dump({"works": [work]}))
+    monkeypatch.setattr(sources, "ocr_page", lambda *a: pytest.fail("Diagnostics must not run OCR"))
+    monkeypatch.setattr(sources.shutil, "which", lambda name: "/synthetic/tesseract")
+    agent.authenticate = lambda: None
+    before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert len(pipeline.sync(dry_run=True)["to_read"]) == 2
+    doctor = pipeline.doctor()
+    assert not doctor["blocking_errors"] and doctor["ocr"]["status"] == "available"
+    pages = doctor["pdf_pages"]["PDF00001"]
+    assert [p["extraction_status"] for p in pages] == ["text", "unprocessed"]
+    assert "OCR not run during native-text-only diagnostics" in pages[1]["reason"]
+    assert any(w.startswith("Manuscript draft:") for w in doctor["warnings"])
+    assert before == {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    assert not agent.calls
+
+
+def test_ocr_settings_do_not_change_the_reading_recipe_of_native_text(vault):
+    pipeline = vault[-1]
+    before = {s: stage_recipe(pipeline.config, s) for s in ("extraction", "literature")}
+    enable_ocr(pipeline)
+    assert stage_recipe(pipeline.config, "extraction") != before["extraction"]
+    assert stage_recipe(pipeline.config, "literature") == before["literature"]
+    # The threshold decides which pages lack text, so it affects every reading.
     pipeline.config.data["ocr"] = {"enabled": True, "min_text_chars": 500}
-    assert stage_recipe(pipeline.config, "literature") != after["literature"]
+    assert stage_recipe(pipeline.config, "literature") != before["literature"]

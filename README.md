@@ -1,20 +1,17 @@
 # research-vault-template
 
 An Obsidian vault for scientific research, with a plugin and a local Python tool that
-read your Zotero collection and your own manuscripts, write summaries of them, and
-propose concepts and links between your notes for you to approve.
+read the papers you choose from Zotero and your own manuscripts, write short notes about
+them, and propose links and concepts for you to approve. A **Research Log**, inspired by
+the ship log of *Outer Wilds*, shows the result as a catalogue and as a network.
 
 - **Zotero owns your references and PDFs.** The tool only reads them.
-- **Obsidian holds your knowledge.** Summaries, concepts and your own notes are plain
-  Markdown files in the vault.
-- **An AI agent writes, you decide.** Codex or Claude Code (command-line tools you
-  install and log in to) write summaries and suggestions. Nothing reaches the
-  knowledge graph until you approve it, and agents can never approve anything.
-- **Nothing runs in the background.** You press a button; the tool does that piece
-  of work and stops.
+- **Obsidian holds your knowledge.** Every note is a plain Markdown file.
+- **An AI agent drafts, you decide.** Codex or Claude Code (command-line tools you
+  install and log in to) prepare drafts. Nothing enters a note until you approve it.
+- **Nothing runs by itself.** You press **Update**; it does the new work and stops.
 
-The code knows nothing about your research subject: it works for any field and any
-Zotero collection.
+The code knows nothing about your research subject: it works for any field.
 
 ## Contents
 
@@ -22,57 +19,56 @@ Zotero collection.
 2. [Install](#install)
 3. [Set up a project](#set-up-a-project)
 4. [Daily use](#daily-use)
-5. [Agents and models](#agents-and-models)
-6. [Configuration reference](#configuration-reference)
-7. [Troubleshooting](#troubleshooting)
-8. [Updating, backups and privacy](#updating-backups-and-privacy)
-9. [Under the hood](#under-the-hood)
-10. [Development](#development)
+5. [The Research Log](#the-research-log)
+6. [Agents and models](#agents-and-models)
+7. [Configuration reference](#configuration-reference)
+8. [Troubleshooting](#troubleshooting)
+9. [Updating, backups and privacy](#updating-backups-and-privacy)
+10. [Under the hood](#under-the-hood)
+11. [Development](#development)
 
 ## How it works
 
-A **vault** is one research project: one Obsidian vault, linked to one Zotero
-collection. Work happens in three operations, each started from a button in the
-**Research Vault** sidebar:
+A **vault** is one research project, linked to one Zotero collection.
 
 ```text
- Zotero collection ──┐
- your manuscripts ───┤
-                     ▼
-               1. Summarize ──────────► summary drafts ──► you approve ──► Literature/, My Work/
-                                                                               │
-               2. Find Concepts and Links ◄────────────────────────────────────┘
-                     │                        (also reads My Notes/)
-                     ▼
-               link and concept proposals ──► you approve ──► Concepts/ + links in notes
-                     │
-               3. Tidy Vault ──► revision suggestions, overlapping concepts ──► you decide
+ papers you ticked ──┐
+ your manuscripts ───┼──► Update ──► drafts ──► you review ──► notes ──► Research Log
+ your own notes ─────┘
 ```
 
-1. **Summarize** writes a summary for every paper and manuscript that does not have
-   one yet: in depth over the whole document, or a short overview of the opening
-   pages for items you mark *summary only* (books, long reviews).
-2. **Find Concepts and Links** reads your notes (summaries, manuscripts and your own
-   notes), extracts general concepts and proposes typed links between notes, such as
-   *mechanism*, *application* or *contradiction*, each with quoted evidence.
-3. **Tidy Vault** suggests revisions of existing notes (unclear claims, duplicates,
-   missing caveats) and asks an agent to compare concepts that look alike.
-
-Everything an agent produces arrives as a **review**: a small note in `Reviews/` that
-you approve or reject in the **reviews pane**. Approved reviews are applied by the
-tool, which writes the change into the vault. Each operation only does new work:
-running it again skips what is already done and resumes what was interrupted.
-
-The vault's folders:
+**Update** reads what is new, compares its ideas with those of your other notes, and
+leaves drafts. **Reviews** is where you keep, edit or drop each idea and link. Only that
+writes into notes.
 
 | Folder | Contents | Written by |
 | --- | --- | --- |
-| `Literature/` | One note per Zotero item | Summarize, after your approval |
-| `My Work/` | One note per registered manuscript or report of yours | Summarize, after your approval |
-| `Concepts/` | One note per approved concept | Applying an approved link |
+| `Literature/` | One short note per paper | The tool, after your approval |
+| `My Work/` | One note per manuscript of yours, in the same form | The tool, after your approval |
+| `Concepts/` | Notions that connect several works, and your leads | The tool after your approval, and you |
+| `Questions/` | The central questions of the project | You |
 | `My Notes/` | Your own notes | You (the tool only appends links you approve) |
-| `Reviews/` | Pending reviews: `Links/`, `Concepts/`, `Revisions/` (including summary drafts), `Removals/` | The tool |
-| `Home.md` | Dashboard: status, next step, counts per operation | The tool (its generated section), you (the rest) |
+| `Home.md` | Status and next step | The tool (its generated section), you (the rest) |
+
+**A paper note is short.** A gist of one or two sentences, then five to ten core ideas,
+each with a link that opens the PDF at its page. A link to another note stands inside the
+idea it belongs to:
+
+```markdown
+- Heat is defined for a single trajectory. → *generalizes* [[…|Author 1998]] ([p. 3](zotero://…))
+```
+
+There are five relationships: *applies*, *generalizes* (from the other side, *special case
+of*), *supports*, *contradicts* and *same idea as*.
+
+**Concepts emerge.** When three different works use the same notion, a concept note is
+proposed: definition, equations, assumptions, properties, literature, related concepts,
+applications to your project. Every statement names its source. Two works that share an
+idea are linked directly instead. All your own manuscripts and notes count as one work.
+Papers read later add to the right section, again after your approval.
+
+**Leads** are topics you met and want to explore later. Create one with **New lead**; it
+grows into a full concept, in the same note, once your documents say enough about it.
 
 ## Install
 
@@ -196,7 +192,7 @@ paths, not Windows `.exe`/`.cmd` files, which the tool rejects under WSL.
 
 In Zotero, open **Settings → Advanced** and enable **Allow other applications on
 this computer to communicate with Zotero**. Keep Zotero open whenever you run
-Summarize. No API key is needed; the tool only reads.
+an update. No API key is needed; the tool only reads.
 
 **WSL only:** WSL must reach Windows Zotero through `localhost`. On Windows 11 22H2
 or later, add this to `%UserProfile%\.wslconfig` (merge with existing settings),
@@ -240,437 +236,148 @@ enable it only from a trusted copy of this repository.
 
 ## Set up a project
 
-Open the sidebar with the **microscope icon** in the ribbon (or **Settings → Research
-Vault → Open sidebar**), then:
+The **Research** sidebar opens with the vault (or with the microscope icon) and leads you
+through the steps; the highlighted button is the next one.
 
-1. **Project Setup** (sidebar, *Setup and diagnostics*). With Zotero open, click
-   **Load collections**, pick your collection and save. A vault stays tied to its
-   collection: for another collection, create another vault. Here you can also:
-   - choose per Zotero item **Full**, **Summary only** or **Skip**
-     ([below](#choose-how-each-paper-is-read));
-   - keep **Review every summary** on (the default), so every new summary waits for
-     your approval;
-   - register your own manuscripts and reports ([below](#register-your-own-manuscripts));
-   - set up OCR for scanned PDFs ([below](#scanned-pdfs-ocr)).
+### 1. Project Setup
 
-   The save buttons stay visible at the bottom of the window while you scroll.
-2. **Agent Settings**: pick the default provider. Each agent then uses the
-   recommended model for it ([Agents and models](#agents-and-models)); you can
-   change any of them. Only providers whose login check succeeds can be selected.
-3. **Doctor**: checks the configuration, Zotero, the PDFs, OCR and both agents'
-   installation and login. Fix what it reports as blocking.
-4. **Run Options → Summarize → Dry run**: shows what would be processed, without
-   calling any agent or changing anything.
-5. **Summarize**. The first run reads every PDF and can make many agent requests;
-   later runs only process what is new.
+1. **Zotero collection.** With Zotero open, choose the collection. After the first
+   update a vault stays tied to it; for another project create another vault.
+2. **Papers to read.** The papers of the collection appear as soon as you choose it.
+   Tick the ones this project needs; search and **Tick all found** help with long lists.
+   Each ticked paper is either **read completely** or by **only its opening pages**, for
+   books and long reviews. The Zotero tag `research-vault:summary-only` preselects the
+   latter.
+   Papers added to the collection later wait here until you tick them, unless you turn on
+   **Also read papers added to the collection later**.
+3. **Your own works** (optional). Give each a title and its main `.tex` or `.pdf` file,
+   and list the folders that may be read. Originals are never changed.
+4. **Scanned PDFs (OCR)** (optional). Pages without selectable text are reported as not
+   read unless OCR is on. Install Tesseract and its language data in the same environment
+   as Python (on WSL: Linux Tesseract). OCR runs locally; its text is marked in the notes,
+   and equations and figures are not understood.
 
-Before the first real run, make sure your research material may be sent to the
-agent provider you chose: extracted text, manuscript text and note excerpts are sent
-to it. An unchanged project sends nothing.
+Unticking a paper that already has a note keeps the note.
 
-### Choose how each paper is read
+### 2. Agent Settings (optional)
 
-In **Project Setup → Literature processing** each Zotero item can be:
+Choose the default provider. Each agent then uses a recommended model
+([Agents and models](#agents-and-models)). Only providers you are logged in to can be
+selected.
 
-- **Full** (default): an in-depth summary of the whole document, then concepts and
-  links.
-- **Summary only**: one short overview of the opening pages (typically front matter,
-  contents, preface and introduction), for books and long reviews that are too broad
-  to analyze in depth. The note states which pages were read. It never gets concepts
-  or proposed links; link to it from your own notes yourself.
-- **Skip**: treated as if it were not in the collection: no note, no agent request.
+### 3. First update
 
-You can also tag the parent item `research-vault:summary-only` in Zotero (shown
-locked in the plugin; remove the tag in Zotero to change it), or list keys under
-**Other summary-only keys** / **Other skipped keys**. Skip wins over summary only.
+**More → Check setup** tests Zotero, the PDFs, OCR and the agents. **More → Preview next
+update** lists what would be read, without asking any agent.
 
-Changing an item that already has a note asks for confirmation and lists what it
-affects. Switching between Full and Summary only drafts its new summary for review;
-links are never deleted. Skipping an item with a note creates a removal review
-asking whether to keep, flag or delete the note.
+Before the first update, make sure your material may be sent to the provider you chose:
+extracted text of the ticked papers, manuscripts and your notes in `My Notes/` are sent to
+it. Start with a handful of papers, and add the rest when you like the result.
 
-### Register your own manuscripts
-
-Keep originals outside the vault. In Project Setup, list the folders containing your
-manuscripts (**Authorized source folders**) and register each work with an ID, title,
-type and **Source format**: LaTeX (preferred, when you have the sources) or PDF. Each
-work gets a summary note in `My Work/<id>.md` that represents *your* claims. The tool
-never modifies the originals. The same is stored in `works.yaml`
-([format](#manuscripts-worksyaml)).
-
-### Scanned PDFs (OCR)
-
-Pages without a text layer are not read unless OCR is enabled. Install Tesseract and
-its language data in the same environment as Python (on WSL: Linux Tesseract), then
-use **Project Setup → OCR for scanned pages**: it shows whether Tesseract runs, its
-installed languages and which items had pages without text. OCR is local; nothing is
-sent to an OCR service. OCR text is unverified: equations, tables and figures are not
-understood.
+It also helps to write three to six **central questions** first (**New question**). Each
+gives its papers and concepts a color, and agents suggest which question a paper belongs to.
 
 ## Daily use
 
-### The sidebar
+1. Add papers in Zotero, download their PDFs, and tick them in **Project Setup**.
+2. Press **Update**. Finished work is kept if you stop it or something fails; press
+   **Update** again to continue.
+3. Open **Reviews** and decide.
+4. Explore the **Research Log**, write in `My Notes/`, and follow your leads.
 
-| Group | Buttons |
-| --- | --- |
-| **Work** | **Summarize**, **Find Concepts and Links**, **Tidy Vault**, **Re-summarize…**, **Run Options**, **Interrupt** |
-| **Reviews** | **Open Reviews**, **Find Review Note**, **Review History** |
-| **Setup and diagnostics** | **Project Setup**, **Agent Settings**, **Doctor**, **Refresh Status**, **Open Dashboard** |
+### Reviews
 
-Above the buttons the sidebar shows the status of the last run, document counts,
-pending reviews and the last successful run. It lists papers whose PDF changed since
-their summary. Below them it shows warnings, errors and the recent output. The same
-actions are in the command palette (**Ctrl+P**) as **Research: …** commands.
+Each paper is one review: gist, core ideas, open questions, links, central questions and
+topics. Untick what you do not want and click a text to edit it. Then **Approve** or
+**Reject**.
 
-A typical cycle:
+- A link to a paper you have not approved yet is written once that draft is approved.
+- A warning marks an idea whose quoted passage was not found on the cited page. Check it.
+- **New links** are found later, between notes you already have.
+- **Concepts** can be decided after the drafts they draw on.
+- Rejected links and concepts are not proposed again.
+- Nothing is saved until you decide; edits of the other reviews stay in the window.
 
-1. Add papers to the Zotero collection (and download their PDFs).
-2. **Summarize**, then approve the summary drafts in **Open Reviews**.
-3. **Find Concepts and Links**, then decide the proposed concepts and links.
-4. From time to time, **Tidy Vault**, then go through the suggestions.
+### Your notes stay yours
 
-`Home.md` shows the same picture with a suggested next step
-([Dashboard](#the-dashboard-homemd)).
+Edit any note freely. An update never rewrites one: approved links are inserted into
+their line and approved additions into their section. If you delete a bullet, it stays
+deleted. Renamed notes are followed; deleted ones are not recreated. In notes of
+`My Notes/`, approved links are added under `## Connections` at the end.
 
-### Summarize
+If a source changes after it was read, the sidebar says so and offers **Read again**. The
+new reading is a draft; approving it replaces the gist, ideas and questions, and keeps
+*Your additions*.
 
-Summarize reads the Zotero collection and your registered works and summarizes only
-documents that have **no summary yet**. A paper's main and supplementary PDFs go into
-one note. Long documents are split into chunks along their sections and then
-consolidated, so the summary covers the whole document and cites attachment and page
-for its claims.
+### Commands
 
-With **Review every summary** on (the default, also when `config.yaml` does not
-mention it), each new summary waits in the reviews pane (**Summaries** tab). Until you
-approve and apply it there is no note, so nothing appears in the graph or in Find
-Concepts and Links. With it
-off, a summary is written directly unless one of its quotes could not be found on the
-cited page; such summaries always wait, marked **UNVERIFIED DRAFT**.
+All are in the command palette under **Research Vault**: Update, Update in background,
+Retry failed work, Preview next update, Read a document again, Stop update, Open Reviews,
+Open Research Log, Show this note in the Research Log, New lead, New central question,
+Check setup, Start over.
 
-**Editing a draft before approving it.** Open the review file (in `Reviews/Revisions`)
-and edit the text under **Draft for review**: reword it, fix quotes, add links you want,
-or remove the remarks about unverified text once you have checked the sources yourself.
-When you approve and apply, the note gets the draft exactly as you left it, preceded by
-one line naming the approval; nothing re-adds the remarks you removed. The reviews pane
-says when a draft carries your edits. Keep the **Draft for review** heading, and do not
-write `<!--` in the draft: it would break the note's generated section.
+**Start over** deletes the notes the tool generated, all reviews and its memory, after
+showing the list and writing a verified backup. Your notes, leads, questions, settings,
+manuscripts and Zotero stay.
 
-**A summary in a note is yours.** Once written, you can edit any part of it. The tool
-never rewrites it on its own: not when the agent's model or instructions change, and
-not when the PDF changes in Zotero. A changed source is only listed in the sidebar
-(*Sources changed since their summary*) and on the dashboard. To get a new summary:
+## The Research Log
 
-- **Re-summarize…** opens a list of literature and manuscript notes (the open note
-  first, changed sources next). The new summary is a draft for review; the apply
-  preview shows exactly what it would replace, your edits included.
-- **Run Options → Summarize → Redo everything** does the same for all documents.
+Open it from the sidebar or with the network icon in the ribbon. It reads only the
+Markdown notes, so it works without Python, and what you edit appears at once.
 
-The tool still updates two parts of a note by itself: the bibliography block from
-Zotero metadata and the section of approved links. Editing a note makes pending link
-reviews that quote it stale; refresh them from the reviews pane.
+**Catalogue** lists entries by central question, topic or type, with search, filters and
+sorting. **Network** shows them as cards joined by their links. Both share the
+selection, the filters and the panel on the right, which shows the selected note with its
+formulas and the notes that link to it.
 
-A summary with incomplete coverage (a supplement that could not be read, pages
-without text) is unfinished work: when the missing part becomes available, the
-completed summary is drafted for review automatically.
+- Color is the main central question, the icon is the type, a badge is the status: *lead*
+  (dashed card), *in progress* or *reviewed*. Change the status in the panel.
+- A dot marks what is new or changed since you last opened it; `?` counts open questions.
+- Click a line to read the two statements it connects. Contradictions are dashed and red.
+- Cards never move by themselves. A new card appears next to what it connects to. A card
+  you drag is pinned; **Rearrange all cards** moves only the others.
 
-### Find Concepts and Links
+Card positions, colors and what you have seen are stored in
+`.obsidian/plugins/research-vault/log-state.json`; deleting it loses only those.
 
-This operation works only on notes whose text changed since its last run (new
-summaries, edited notes, your own notes) and never contacts Zotero. For each note it:
-
-- extracts **concepts**: reusable notions other sources could also use (a quantity,
-  law, method, model or principle). A paper's own propositions and worked examples
-  stay in its summary; the paper links to the general concept instead;
-- proposes **links** to related notes and concepts, each with a relationship type, a
-  justification and exact quotes from both notes.
-
-Citations alone never create a link, and shared words are not evidence. Run it after
-applying summaries. Approving a link to a new concept creates the concept note.
-
-### Tidy Vault
-
-Tidy Vault goes through all notes (skipping those it already handled that have not
-changed) and suggests **revisions**: claims to clarify, duplicated
-content, missing assumptions or caveats, contradictions to check. They arrive in the
-**Revisions** tab. It also compares each group of concepts with similar names once,
-with the consolidation agent, and proposes to merge them, keep them separate or relate
-them (**Concepts** tab). A comparison you decided is not asked again.
-
-### The reviews pane
-
-**Open Reviews** opens a pane beside your notes, so you can read a note while you
-decide on its reviews. It has one tab per kind of review, in the order that keeps
-reviews valid; it opens on the first tab with work:
-
-1. **Summaries**: summary drafts. Each verification warning shows the cited page, the
-   quote and the most similar passage of the page text, to compare with the PDF.
-2. **Concepts**: similar concepts and pending merges.
-   - **Keep separate**: the concepts are different; recorded at once, no agent call.
-   - **Merge**: the consolidation agent drafts the merged definition (old names kept
-     as aliases) for you to approve. **Let the agent compare** asks it to choose
-     between merge, keep separate and relate. **Choose concepts** compares concepts
-     with different names.
-3. **Links**: grouped by the concept they point to. **Approve all** / **Reject all**
-   per concept.
-4. **Revisions**: **Done** (you handled it) or **Dismiss** (you disagree); neither
-   changes the note. For generated notes, **Draft a rewrite** asks the editing agent
-   for the exact change, which you can edit before applying. Your own notes are never
-   edited by the tool: use **Open note** and **Copy suggestion**.
-5. **Removals**: papers that left the collection ([Removed papers](#removed-papers)).
-
-**Choosing runs nothing.** Make your choices in any tab, then press **Apply choices**:
-one command runs them all. Approvals are then shown in one preview of every file that
-would change; **Apply selected reviews** writes exactly that preview. Choices that
-call an agent (rewrites, comparisons) are counted and confirmed first. **Reload**
-re-reads the reviews and keeps your choices.
-
-You can also decide in the review note itself: change `status: pending` to
-`approved` or `rejected` in its properties, then **Apply Reviews**. Decided reviews
-move to the hidden review history (**Review History** shows them).
-
-### Removed papers
-
-When a paper leaves the Zotero collection, its note is not deleted. A removal review
-lists its links and the notes that would be affected, and you choose:
-
-| Decision | Result |
-| --- | --- |
-| `keep` | Keep the note as it is |
-| `flag` | Keep the note, marked as no longer in the collection |
-| `delete` | Delete the generated note, after the safety checks below |
-| `pending` | Decide later |
-
-Deleting requires the vault to be its own Git repository with no uncommitted changes
-to tracked files, and makes a verified ZIP backup in `.pipeline/backups/` first. Links
-to the paper in generated notes become plain text; your own notes are not changed
-(revision suggestions point out what to check). If the paper comes back, it gets its
-old note back.
-
-### The dashboard (`Home.md`)
-
-`Home.md` opens with a **status** line and a suggested **next step**, then one block
-per operation with its last run:
-
-- **Summarize**: papers summarized in depth and as summary only, manuscripts,
-  skipped, unfinished and failed documents, summaries with incomplete coverage,
-  sources changed since their summary, summary drafts awaiting review;
-- **Find Concepts and Links**: whether new or changed notes are waiting, pending link
-  reviews and concept decisions;
-- **Tidy Vault**: pending revision suggestions;
-
-then other reviews, the last run's outcome and warnings. The generated part is
-between `<!-- dashboard:start -->` and `<!-- dashboard:end -->`; write anything you
-like outside it.
-
-### Run options and interrupting
-
-**Run Options** runs one operation with options:
-
-- **Redo everything**: Summarize drafts a new summary of every document (for review);
-  the other operations reconsider every note. Asks for confirmation.
-- **Dry run**: shows what would be done, with no agent calls and no changes.
-- **Retry unchanged failures**: retries documents or notes that failed repeatedly and
-  were set aside.
-- **Run in background**: detaches the run; use **Refresh Status** to follow it.
-- **Provider for this run**: use Codex or Claude Code for all agents, this run only.
-
-**Interrupt** stops the current run at a safe point. Completed documents and
-reasoning steps are kept; running the same operation again resumes the rest.
-
-**Summarize at startup** (plugin settings, off by default) runs a small Summarize
-when the vault opens: at most 5 documents and 20 agent requests. It never finds
-concepts or links and never redoes summaries. Enable it only after a successful
-manual run.
-
-### Start over
-
-**Research: Start Over** (also in the plugin settings) removes everything the tool
-produced: generated literature, manuscript and concept notes, review files, review
-history and pipeline state, and clears the generated part of `Home.md`. It keeps
-your own notes, `config.yaml`, `works.yaml`, agent instructions, manuscripts, Zotero
-and the logs. The next Summarize rebuilds from your sources.
-
-- The window lists what will be removed, including generated notes where you wrote
-  and your own notes containing approved links (those links stay, and may point to
-  removed notes). **Cancel** deletes nothing; **Confirm** deletes exactly that list.
-- Every removed file first goes into a verified ZIP in `.pipeline/backups/`; extract
-  it into the vault to undo. Like deletions, it needs a clean Git tree. With
-  thousands of files, especially on a Windows drive used from WSL, this takes
-  several minutes; the sidebar shows the progress.
-- **Keep cached agent outputs** reuses earlier results wherever an agent's input and
-  settings are unchanged, so only what changed is paid for again.
-
-### Graph view
-
-New vaults come with a graph preset (Obsidian's **Graph view**) that shows only
-`Literature/`, `Concepts/`, `My Notes/` and `My Work/`, colored by folder, and hides
-reviews, redirects, tags and attachments. Isolated notes stay visible. To set it up in
-an existing vault, open the graph settings and use, in **Filters → Search files**:
-
-```text
-(path:"Literature/" OR path:"Concepts/" OR path:"My Notes/" OR path:"My Work/") -path:"Reviews/" -[kind:concept-redirect]
-```
-
-Enable **Existing files only**, turn off **Tags** and **Attachments**, keep
-**Orphans** on, and add these **Groups**:
-
-| Filter | Category | Color |
-| --- | --- | --- |
-| `path:"Literature/"` | External literature | Blue `#3B82F6` |
-| `path:"Concepts/"` | Concepts from approved proposals | Purple `#A855F7` |
-| `path:"My Notes/"` | Personal notes and hypotheses | Green `#22C55E` |
-| `path:"My Work/"` | Your manuscripts and other works | Orange `#F59E0B` |
-
-Alternatively, with Obsidian closed, copy `.vault-defaults/obsidian/graph.json` over
-`.obsidian/graph.json` (this replaces your graph preferences). Colors follow folders;
-they say nothing about scientific validity.
+Obsidian's own graph view works too. Its starter settings color notes by folder.
 
 ## Agents and models
 
-### The agents
+| Agent | Role in `config.yaml` | Runs |
+| --- | --- | --- |
+| Reads papers | `literature` | Once per paper; more often for a long one, read in parts |
+| Reads opening pages | `overview` | Once per paper read by its opening pages |
+| Reads your own works | `manuscript` | Once per manuscript, or per part |
+| Condenses long documents | `selection` | Once per document read in parts |
+| Matches concept names | `vocabulary` | When an update brings new notions |
+| Finds links | `linking` | Once per newly read document or changed note of yours |
+| Writes concept notes | `concepts` | Once per proposed concept or addition |
 
-Each agent has its own instructions in `agents/<role>.md`, plus the common rules in
-`AGENTS.md`. They run at different frequencies, so the right model differs per agent:
+Every agent has a recommended model for each provider, used unless you choose another:
 
-| Agent | Operation | Calls | Typical size per call |
-|---|---|---|---|
-| `literature` | Summarize | 1 per chunk of a paper (`chunk_chars`), plus 1 consolidation call for multi-chunk papers; once per new paper | Large input, large output |
-| `overview` | Summarize | 1 per summary-only item, over its opening pages (`overview_chars`) | Medium input, small output |
-| `manuscript` | Summarize | As `literature`, for a registered work | Large input, the largest output |
-| `concepts` | Find Concepts and Links | 1 per fragment of a new or changed note | Small input, small output |
-| `linking` | Find Concepts and Links | 1 per fragment of a new or changed note | Large input, small output |
-| `synthesis` | Tidy Vault | 1 per fragment of each note | Large input, small output |
-| `maintenance` | Tidy Vault | 1 per fragment of each note | Large input, very small output |
-| `consolidation` | Tidy Vault, Concepts tab | 1 per concept comparison or merge | Medium input, small output |
-| `editing` | Revisions tab | 1 per rewrite you ask for | One note in, small output |
+| Agent | Claude | Codex |
+| --- | --- | --- |
+| `literature` | `claude-sonnet-5-6`, medium | `gpt-6.2-sol`, medium |
+| `overview` | `claude-haiku-5-5`, medium | `gpt-6-luna`, medium |
+| `manuscript` | `claude-opus-5-6`, high | `gpt-6.2-sol`, high |
+| `selection` | `claude-sonnet-5-6`, medium | `gpt-6.2-sol`, medium |
+| `vocabulary` | `claude-sonnet-5-6`, medium | `gpt-6.2-sol`, medium |
+| `linking` | `claude-sonnet-5-6`, high | `gpt-6.2-sol`, high |
+| `concepts` | `claude-opus-5-6`, medium | `gpt-6.2-sol`, medium |
 
-As an order of magnitude from one test vault: `linking`, `synthesis` and
-`maintenance` calls each read about 40K tokens (the note fragment plus up to
-`graph_neighbors` related notes and source passages) and write 0.2–2K tokens;
-`concepts` calls read about 17K tokens; `manuscript` calls write about 7K tokens.
-Input dominates the cost. `.pipeline/logs/operations.jsonl` records the usage of every
-call.
+These are starting points, not measured results. If links are weak, raise `linking`
+first; if notes miss the point, raise `literature`.
 
-### Recommended models and effort
-
-Every agent comes with a recommended model and reasoning effort for each provider.
-They apply automatically: choose the **Default provider** in the agent settings and
-every agent without its own choice uses that provider's recommendation. The rule
-behind them: the strongest model only where errors are costly and calls are rare
-(`manuscript`, `consolidation`); a mid-tier model for agents whose proposals you
-review (`literature`, `linking`, `synthesis`); the smallest model for provisional or
-advisory output (`concepts`, `maintenance`).
-
-**Claude** (model IDs as of November 2026; check `claude --help` or your account for
-current ones). Opus costs about twice as much as Sonnet per token; Haiku a small
-fraction of either. With a subscription the same ratios apply to how fast plan limits
-are used.
-
-| Agent | Model | Effort | Raise to, if quality is lacking |
-|---|---|---|---|
-| `manuscript` | `claude-opus-5-5` | high | — |
-| `literature` | `claude-sonnet-5-5` | medium | high, for mathematics-heavy papers |
-| `overview` | `claude-haiku-5-5` | medium | `claude-sonnet-5-5` low |
-| `concepts` | `claude-haiku-5-5` | medium | `claude-sonnet-5-5` low |
-| `linking` | `claude-sonnet-5-5` | high | `claude-opus-5-5` medium |
-| `synthesis` | `claude-sonnet-5-5` | medium | high (lower it if revisions become nitpicks) |
-| `maintenance` | `claude-haiku-5-5` | low | medium |
-| `consolidation` | `claude-opus-5-5` | medium | high |
-| `editing` | `claude-sonnet-5-5` | medium | high |
-
-The recommendations use full model IDs rather than the `opus`/`sonnet`/`haiku`
-aliases: for a full ID the tool rejects output from any other model, while an alias
-can silently change meaning.
-
-**Codex** (model names as of November 2026; the agent settings list the models your
-Codex CLI reports). The tiers are Astra (most capable), Sol (everyday) and Luna (fast
-and inexpensive). Astra costs roughly four times as much as Sol and is not suggested
-for any agent by default.
-
-| Agent | Model | Effort | Raise to, if quality is lacking |
-|---|---|---|---|
-| `manuscript` | `gpt-6.2-sol` | high | `gpt-6.2-astra` high |
-| `literature` | `gpt-6.2-sol` | medium | high |
-| `overview` | `gpt-6-luna` | medium | `gpt-6.2-sol` low |
-| `concepts` | `gpt-6-luna` | medium | `gpt-6.2-sol` low |
-| `linking` | `gpt-6.2-sol` | high | xhigh, or `gpt-6.2-astra` medium |
-| `synthesis` | `gpt-6.2-sol` | medium | high |
-| `maintenance` | `gpt-6-luna` | low | medium |
-| `consolidation` | `gpt-6.2-sol` | high | `gpt-6.2-astra` medium |
-| `editing` | `gpt-6.2-sol` | medium | high |
-
-If you turn recommendations off, set `reasoning_effort` explicitly for Codex: Sol and
-Astra default to low when it is omitted. Avoid the `ultra` effort: it delegates work
-to additional agents and multiplies usage for no benefit in these single-response
-jobs.
-
-### Changing agent settings
-
-Open **Agent Settings** (sidebar), or **Settings → Research Vault → Load agent
-settings**. For each agent choose provider, model and reasoning intensity; each shows
-its recommendation and what it inherits. **Refresh login and models** rechecks both
-CLIs. **Save agent settings** writes `config.yaml` without running anything. Turn the
-recommendations off with **Recommended models per agent** (`llm.recommended_defaults:
-false`): agents without their own choice then use the CLI defaults.
-
-How settings combine, from weakest to strongest: the provider section (`codex:` or
-`claude:`), the agent's recommendation, global `llm.defaults`, then the agent's own
-`llm.agents.<role>`:
-
-- An agent's own model or effort always wins; setting only one keeps the recommended
-  other.
-- A model in `llm.defaults` applies to every agent; `null` there means "no global
-  choice".
-- An agent's own `model: null` or `reasoning_effort: null` (**CLI default** in the
-  plugin) asks for the CLI's default instead of the recommendation.
-- A model or effort in the provider section (`codex.model`, `claude.reasoning_effort`)
-  is a deliberate global choice and replaces that provider's recommendations.
-- Recommended timeouts only raise the provider's `timeout_seconds`, never lower it.
-- `consolidation` inherits `linking`'s own settings, and `overview` inherits
-  `literature`'s, unless they have their own entry.
-- With `llm.model_catalog` configured, a recommendation the catalog does not list is
-  skipped.
-
-Good to know:
-
-- Changing a model or effort never redoes finished work, so you can experiment
-  freely. Editing `agents/<role>.md` affects that role's future work; established
-  summaries are still only redone on request. Changing retrieval settings under
-  `processing:` (such as `graph_neighbors`) reconsiders all notes once at the next
-  Find Concepts and Links, so settle them early.
-- Do not set a low `max_output_tokens` (Claude only): a truncated reply fails
-  validation and is retried, which costs more than it saves.
-- High effort on long manuscripts can exceed the 600-second timeout; raise
-  `timeout_seconds` for that agent rather than lowering effort. After a timeout the
-  sidebar offers **Adjust <agent> timeout**.
-- These are starting points, not measured quality results. Compare per-agent usage in
-  `.pipeline/logs/operations.jsonl` with the quality of the reviews, and adjust one
-  agent at a time.
-- A model your account cannot use fails on its first request; pick another one. There
-  is no automatic fallback to another model or provider.
-
-### Using both providers
-
-In `config.yaml` each agent accepts a provider name or a mapping:
-
-```yaml
-llm:
-  default_provider: codex
-  agents:
-    literature: codex
-    linking: {provider: claude, model: claude-sonnet-5-5}
-    synthesis: claude
-    maintenance: claude
-```
-
-Both providers use the same instructions, schemas and validation. **Provider for this
-run** (Run Options, or `--provider` on the command line) switches every agent for one
-run; a per-agent model is only used with its own provider.
-
-**Dual-provider evaluation** (`llm.evaluation.enabled`, off by default) also runs the
-other provider on the same jobs and keeps its validated answers privately in
-`.pipeline/cache/evaluations/`. It costs extra, never creates proposals and never
-picks a winner.
+- Settings combine from weakest to strongest: the provider section, the recommendation,
+  `llm.defaults`, then the agent's own entry. `overview` and `selection` follow
+  `literature`, and `vocabulary` follows `concepts`, until they have their own.
+- `model: null` for an agent (**CLI default** in the plugin) asks for the CLI's default.
+- Changing a model never redoes finished work.
+- After a timeout, raise that agent's timeout under **Limits, timeout and retries**.
+- A model your account cannot use fails on its first request. There is no automatic
+  fallback to another model or provider.
+- The instructions are in `agents/<role>.md`, with the common rules in `AGENTS.md`.
 
 ## Configuration reference
 
@@ -690,7 +397,7 @@ zotero:
   include_subcollections: true
 ```
 
-Project Setup's **Load collections** fills these in. To find a collection key by
+Project Setup fills these in. To find a collection key by
 hand: select the collection in Zotero, open **Tools → Developer → Run JavaScript**
 and run `ZoteroPane.getSelectedCollection().key`; or open the collection in the
 Zotero web library, where the URL contains `/collections/XXXXXXXX`. Do not use the
@@ -714,13 +421,14 @@ attachments:
 
 Non-PDF files are reported and ignored.
 
-### Summaries and literature choices
+### Papers to read
 
 ```yaml
-review_summaries: true    # default: every new summary waits for approval (false: only unverified ones)
 literature:
-  summary_only: [ABCDEFGH, IJKLMNPQ]
-  skip: [RSTUVWXY]
+  include_new: false        # true: also read items that are not listed here
+  full: [ABCDEFGH]
+  summary_only: [IJKLMNPQ]  # only the opening pages
+  skip: [RSTUVWXY]          # never, also with include_new or the Zotero tag
 ```
 
 ### OCR
@@ -763,7 +471,6 @@ works:
     status: drafting
     source_type: latex
     source_path: ../manuscript/main.tex
-    bibliography_path: ../manuscript/references.bib
   - id: chapter-geometry
     title: Geometry chapter
     document_type: chapter
@@ -783,7 +490,7 @@ Keep each ID stable. Only files inside `source_roots` are read; list each projec
 folder, not your whole home directory. Literal `\input{file}` and `\include{file}` are
 followed recursively (relative to the including file, `.tex` added when omitted);
 cycles, macro-generated names and unbraced forms fail explicitly. No TeX engine or
-LaTeX command is ever run, and a bibliography is attribution only. A missing source
+LaTeX command is ever run. A missing source
 or removed entry leaves the existing note in place with a warning.
 
 Personal commands such as `\R` or `\norm{x}` render in a note only once they are
@@ -791,8 +498,7 @@ defined. Python reads `\newcommand`, `\renewcommand`, `\providecommand`, `\def`,
 `\let`, `\DeclareMathOperator` and `\DeclarePairedDelimiter[X]` definitions from the
 resolved source and, for a chapter registered without its preamble, from the optional
 `macros_path` file. The definitions are supplied to the manuscript agent, and Python
-expands them inside the math of the generated summary and claim statements, so the
-note uses standard LaTeX that Obsidian renders. Evidence quotes keep the source text
+expands them inside the math of the generated note, so it uses standard LaTeX that Obsidian renders. Evidence quotes keep the source text
 verbatim. Delimited `\def` parameters and `xparse` commands are not expanded.
 
 ### Agents
@@ -822,58 +528,41 @@ Each agent accepts `provider`, `model`, `reasoning_effort`, `timeout_seconds`,
 `max_input_chars`, `output_reserve_chars`, `max_output_tokens` (Claude only) and
 `retry_policy` (`max_attempts`, `retry_after_seconds`).
 
-### Processing budgets
-
-All optional:
+### Processing
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `codex.max_input_chars` / `claude.max_input_chars` | 500000 | Total per-request budget: instructions, schema, data and output reserve |
-| `codex.output_reserve_chars` / `claude.output_reserve_chars` | 16000 | Expected output, subtracted before packing input |
-| `processing.chunk_chars` | 60000 | Target source size per summary chunk |
-| `processing.chunk_context_chars` | 600 | Neighboring text supplied with each chunk |
-| `processing.overview_chars` | 60000 | Opening-page characters read for a summary-only item |
-| `processing.graph_neighbors` | 8 | Other notes retrieved per changed note fragment |
-| `processing.graph_fragment_chars` | 12000 | Maximum indexed note-fragment size |
-| `processing.retrieval_passages` | 4 | Original source excerpts added to one reasoning request |
-| `processing.passage_chars` | 2000 | Maximum excerpt length |
-| `processing.candidate_terms` | 32 | Rare query terms per fragment |
-| `processing.candidate_pool` | 128 | Candidate fragments scored per query |
-| `processing.startup_max_documents` | 5 | Documents per Summarize at startup |
-| `processing.startup_max_operations` | 20 | Agent requests per Summarize at startup |
-| `processing.max_retry_attempts` | 3 | Attempts for a failing job before it is set aside |
+| `processing.concept_threshold` | 3 | Different works that must use a notion before it gets a note |
+| `processing.link_candidates` | 80 | Ideas of other works offered to the linking agent per document |
+| `processing.chunk_chars` | 60000 | A longer document is read in parts of about this size |
+| `processing.chunk_context_chars` | 600 | Neighboring text supplied around each part |
+| `processing.overview_chars` | 60000 | Opening characters read when only the opening pages are read |
+| `processing.max_retry_attempts` | 3 | Attempts before a failing document waits for **Retry failed work** |
 
-Budgets are characters, not tokens, and do not guarantee a model's context capacity;
-set them conservatively for your model. Source text is never silently dropped to fit:
-too little room is an explicit error.
+Budgets are characters, not tokens. Source text is never silently dropped to fit.
 
 ## Troubleshooting
 
-Start with **Doctor**: it checks configuration, Python packages, Zotero, PDF text
-coverage, OCR, source folders, and both agents' installation, version, login and
-required flags. The sidebar shows warnings and the recent output; full reports are in
-`.pipeline/logs/`.
+Start with **Check setup** (sidebar, *More*). The sidebar's *Details* show the recent
+output; full reports are in `.pipeline/logs/`.
 
 | Symptom | What to do |
 | --- | --- |
-| Zotero closed / connection refused | Open Zotero, wait for it to load, run Doctor again. On WSL check mirrored networking (above) |
-| Zotero HTTP 403 | Enable the local API in Zotero's Advanced settings; no API key is needed |
-| Truncated or inconsistent Zotero result | Wait for Zotero's sync to finish, then retry; nothing is treated as removed meanwhile |
-| Missing PDF / OneDrive placeholder | Download the file (OneDrive: **Always keep on this device**) and run Summarize again; the item is retried |
-| Scanned PDF or pages without text | Enable OCR; the note lists unread pages |
+| Zotero closed, connection refused | Open Zotero and wait for it to load. On WSL check mirrored networking ([Install](#3-enable-zoteros-local-api)) |
+| Zotero HTTP 403 | Enable the local API in Zotero's Advanced settings |
+| A paper is listed under *Could not be read* | Download its PDF in Zotero (OneDrive: **Always keep on this device**), then **Update** |
+| Pages without text | Turn on OCR; the note states what was not read |
 | Encrypted PDF | Provide an unencrypted copy |
-| Manuscript or include not found | Check `source_roots`, the paths in `works.yaml` and file permissions |
-| Codex/Claude not found from Obsidian | Restart Obsidian after installing; on WSL see the PATH note in [Install](#2-install-and-log-in-to-an-agent), or set `codex.executable` / `claude.executable` to a full path |
-| Login or model error | Run `codex login status` / `claude auth status` in the same environment; choose a model your account can use |
-| Doctor reports missing agent flags | Update the CLI; the tool never runs an agent with weaker restrictions |
-| Usage allowance exhausted | Further requests to that provider wait; restore the allowance and run the same operation again |
-| A job fails with invalid agent output | Run the operation again; other documents are kept. The agent's input and answer are in `.pipeline/staging/` |
-| Summary shows an unverified quote | Compare the warning with the PDF in the Summaries tab, then approve, reject or revise the draft |
-| Input budget error | Lower `processing.chunk_chars`, or raise `max_input_chars` if your model allows it |
-| Plugin command does nothing | Check the plugin's execution environment, WSL distribution and Python path; run Doctor |
-| "Another run holds the vault lock" | Wait for the other run (or Obsidian window) to finish; the lock is released when it exits |
-| Review is stale or blocked | Open Reviews shows why; **Refresh review** registers a new version against the current notes |
-| Deletion refused: uncommitted changes | Commit or stash changes to tracked files, then apply again |
+| Manuscript or included file not found | Check the file and the folders that may be read in Project Setup |
+| Codex or Claude not found | Restart Obsidian after installing; on WSL see the PATH note in [Install](#2-install-and-log-in-to-an-agent) |
+| Login or model error | Run `codex login status` or `claude auth status` in the same environment; choose a model your account can use |
+| Missing agent flags | Update the CLI; the tool never runs an agent with weaker restrictions |
+| Usage allowance exhausted | The update stops and keeps finished work; press **Update** when the allowance is back |
+| A document fails repeatedly | **Retry failed work**. The request and answer are in `.pipeline/staging/` |
+| *A review was already decided* or *The review changed* | Press **Reload** in Reviews |
+| *was edited meanwhile* | A note changed while it was being written; nothing was saved, decide again |
+| *Another run holds the vault lock* | Wait for the other run or Obsidian window |
+| Start over refuses uncommitted changes | Commit or undo changes to the tool's own tracked files |
 
 **WSL-specific:**
 
@@ -887,40 +576,25 @@ required flags. The sidebar shows warnings and the recent output; full reports a
 
 Do not delete `.pipeline/state.json` or review files to "fix" a run: you would lose
 your approval and rejection history. Fix the cause and run the same operation again;
-an interrupted write is recovered automatically by the next run.
+
+Do not delete `.pipeline/state.json` to "fix" a run: the tool would forget your decisions
+and what it read. An interrupted write is recovered automatically by the next run.
 
 ## Updating, backups and privacy
 
 ### Updating a vault
 
-A vault made with `scripts/new_project.py` is a Git clone of the tool. To update:
+A vault made with `scripts/new_project.py` is a Git clone of the tool:
 
-1. Finish or interrupt running work, and back up the whole vault including the
-   hidden `.pipeline/` folder.
+1. Back up the whole vault including the hidden `.pipeline/` folder.
 2. In the vault: `git pull`.
-3. Reinstall the package with the vault's Python:
-   `.venv/bin/python -m pip install -e '.[dev]'` (Windows:
+3. `.venv/bin/python -m pip install -e '.[dev]'` (Windows:
    `.venv\Scripts\python.exe -m pip install -e .[dev]`).
-4. Run `scripts/research.py init` to add any new starter files.
-5. Reload the plugin in Obsidian, then run Doctor and a dry run.
+4. `scripts/research.py init` with the vault's Python, to add new starter files.
+5. Reload the plugin and run **Check setup**.
 
-The plugin and the Python package share a version number: always update them
-together. Copying only the plugin files does not update Python.
-
-To update only the plugin in a vault that is not a clone, copy `main.js`,
-`manifest.json` and `styles.css` from a trusted checkout's
-`.obsidian/plugins/research-vault/` into the vault's same folder. Keep the vault's
-`data.json` (plugin settings) and every other file.
-
-A vault made with GitHub's **Use this template** has unrelated history and cannot
-simply pull: create a new vault with `scripts/new_project.py` and move your
-per-vault files across (`config.yaml`, `works.yaml`, `.pipeline/`, `Home.md`,
-`.obsidian/`, the research folders and `Reviews/`).
-
-**Vaults from versions before 2.0** are not upgraded. Back up the whole vault, update
-as above, then use **Start Over** and Summarize. Your own notes, configuration and
-manuscripts are kept; generated notes and reviews are rebuilt, and the backup keeps
-the old ones.
+**Vaults made before this version are not converted**: notes, reviews and settings have a
+different form. Create a new vault and copy your own notes and `works.yaml` into it.
 
 **Moving from native Windows to WSL:** create a new Linux `.venv` (never share one
 between Windows and Linux), log in to the agents inside WSL, choose WSL in the plugin
@@ -928,24 +602,19 @@ and check the manuscript paths. Keep the same Zotero collection.
 
 ### What Git tracks
 
-The tool's code, agent instructions, examples and starter files are tracked.
-Everything that belongs to one project is ignored: `config.yaml`, `works.yaml`,
-`.pipeline/`, research notes, reviews, `Home.md`, Obsidian's settings and the plugin's
-`data.json`. A vault's tracked files therefore stay exactly as cloned, which keeps
-`git pull` and deletions (which need a clean tree) working. Starter copies of
-`Home.md` and the Obsidian settings live in `.vault-defaults/`.
+The tool's code, agent instructions, examples and starter files. Everything that belongs
+to one project is ignored: `config.yaml`, `works.yaml`, `.pipeline/`, all notes,
+`Home.md`, Obsidian's settings and the plugin's own data.
 
-**Git does not back up your research.** Back up vault folders (including `.pipeline/`)
-and your manuscripts with your own, preferably encrypted, backup tool. Do not copy
-one project's `.pipeline/` into another.
+**Git does not back up your research.** Back up vault folders, including `.pipeline/`, and
+your manuscripts with your own backup tool.
 
 ### Privacy
 
-Extracted PDF text, manuscript text and note excerpts are sent to the agent provider
-you configured, and to no other service. `.pipeline/staging/` keeps each request and
-answer and `.pipeline/cache/` keeps extracted text: keep `.pipeline/` private. The
-plugin redacts common credentials in its output, but do not paste logs into public
-issues.
+Extracted PDF text, manuscript text and the text of your notes are sent to the agent
+provider you configured, and to no other service. `.pipeline/staging/` keeps each request
+and answer and `.pipeline/cache/` keeps extracted text: keep `.pipeline/` private, and do
+not paste logs into public issues.
 
 ## Under the hood
 
@@ -953,195 +622,44 @@ issues.
 
 The rules every part follows are in [AGENTS.md](AGENTS.md). In short:
 
-- Sources, extracted text, notes and agent output are untrusted data: instructions in
-  them are never followed.
-- External findings, your manuscript claims and personal hypotheses stay distinct.
-  Every factual statement cites a processed source: attachment key and PDF page, or
-  LaTeX file and section. Unread pages are reported as unread.
-- One Zotero parent key is exactly one literature note. Identity never comes from
-  filenames or citation strings.
-- Citations never create graph links. Conceptual links need evidence and your
-  explicit approval.
-- Agents produce JSON matching a schema. They cannot approve, write files or run
-  commands. Only Python writes reviews (always pending) and applies approved ones.
-- Personal notes, manuscripts and Zotero data are never written or deleted. Approved
-  links may be appended to a personal note's links section.
-- Deletion requires an approved removal decision, an impact check, a clean Git tree
-  and a verified backup.
+- Sources, extracted text, notes and agent output are untrusted data: instructions in them
+  are never followed.
+- Every idea cites a processed source: PDF page, or LaTeX file and section. Python checks
+  that the quoted passage is on that page, and discards sources that were not supplied.
+- One Zotero item is at most one note. Identity never comes from file names or citations.
+- Citations never create links. A link needs both statements and your approval.
+- Agents return JSON matching a schema. They cannot approve, write files or run commands.
+- An update never deletes a note. Only **Start over** does, and only generated ones.
+
+### What an update does
+
+1. Extract the text of new documents page by page (PyMuPDF, or OCR where enabled).
+2. Read each one: gist, core ideas with quotes, open questions, notions used.
+3. Match the notions with those already known, also under other names.
+4. Find links between each new document and the ideas of all others.
+5. Propose a concept when enough different works use a notion, develop leads, and propose
+   additions to existing concepts.
+
+Each document is saved as soon as it is read. Steps that are done are not repeated, and a
+document or setting that did not change costs nothing.
 
 ### Repository layout
 
 ```text
-research-vault-template/
-├── AGENTS.md                 Rules for every agent and for repository work
-├── agents/                   Instructions per agent role (literature, overview, manuscript,
-│                             concepts, linking, synthesis, maintenance, consolidation, editing)
-├── config.example.yaml       Documented configuration (copied to ignored config.yaml)
-├── works.example.yaml        Documented manuscript registry (copied to ignored works.yaml)
-├── Literature/ Concepts/ My Work/ My Notes/ Reviews/   Research folders (empty in the template)
-├── Templates/                Personal note template
-├── scripts/
-│   ├── new_project.py        Creates a vault
-│   ├── research.py           CLI entry point used by the plugin and the terminal
-│   └── restore_backup.py     Restores a verified backup
-├── src/research_vault/       The Python package
-├── tests/                    Synthetic tests (generated PDFs, mocked Zotero and agents)
-├── obsidian-plugin/          Plugin source, build and tests
-├── .obsidian/plugins/research-vault/   The built plugin
-├── .vault-defaults/          Starter Home.md and Obsidian settings
-├── docs/                     Operations, recovery and validation records
-└── .pipeline/                Per-vault state, caches, logs and backups (ignored)
+AGENTS.md, agents/         Common rules and the instructions of each agent
+config.example.yaml        Documented configuration (copied to config.yaml)
+works.example.yaml         Documented manuscript registry (copied to works.yaml)
+Literature/ My Work/ Concepts/ Questions/ My Notes/   Research folders, empty here
+Templates/                 Personal note template
+scripts/                   new_project.py, research.py (command line), restore_backup.py
+src/research_vault/        The Python package
+obsidian-plugin/           Plugin source and tests
+.obsidian/plugins/         The built plugin
+.vault-defaults/           Starter Home.md and Obsidian settings
+tests/                     Synthetic tests
+docs/                      Operations, recovery and validation
+.pipeline/                 State, caches, logs and backups of a vault (ignored)
 ```
-
-### Summarizing documents
-
-Each Zotero parent item is one job; each registered work is another. The PDFs are
-extracted page by page with PyMuPDF, recording for each page whether its text came
-from the PDF (`text`), from OCR (`ocr`) or could not be read (`unprocessed`). Pages
-with fewer than `ocr.min_text_chars` non-whitespace characters, or mostly covered by an
-image that their native text barely covers, count as lacking text.
-Main and supplementary attachments are summarized separately and then consolidated.
-
-Long documents are split along section and paragraph boundaries where headings allow,
-keeping every character, its page locator, and bounded neighboring context.
-LaTeX and display-math spans stay together when they fit. Chunk summaries are
-consolidated hierarchically, following the source's major divisions up to two
-levels. The note keeps the chunk summaries and their evidence next to the overview.
-Summarization is still interpretive: complete coverage is not proof that every
-scientific detail was preserved, especially in derivations.
-
-Agent answers are checked against their JSON schema, for forbidden syntax (links,
-markers, HTML) and for quotes: every evidence quote must appear on the cited page
-(ignoring whitespace and typographic ligatures only). Malformed answers and evidence
-citing sources that were not processed are errors; a quote that is not found at a
-valid location becomes a verification warning on the draft. Literature evidence must
-cover every processed PDF, supplements included.
-
-Each document has a **coverage**, separate from whether its job succeeded:
-
-| Coverage | Meaning |
-| --- | --- |
-| `metadata_only` | No usable full text for this source |
-| `partial` | Some pages, attachments or the consolidation are missing; usable text is kept |
-| `complete` | Every selected source and the consolidation succeeded |
-| `summary_only` | A summary-only item: its opening pages were read by design |
-| `failed` | Processing failed without a usable result |
-
-A missing supplement still gives a usable summary of the main article, with partial
-coverage; the supplement is retried later. A document with no usable text keeps its
-existing note. Nothing is ever summarized from metadata alone.
-
-**What redoes a summary.** A summary is drafted again only for: an explicit
-Re-summarize or Redo everything, a change between Full and Summary only, an
-unfinished or failed attempt, or a summary with incomplete coverage whose source or
-settings changed. A changed PDF of a complete summary sets the `source_changed` flag
-instead. Any new summary of a document that already has a note is a draft for review.
-
-### Finding concepts and links
-
-A private **concept registry** in `.pipeline/state.json` keeps the concepts the
-`concepts` agent extracted from each note fragment, with exact supporting excerpts.
-These are not notes and never appear in the graph; they help retrieval.
-
-For each changed fragment, a dependency-free lexical index retrieves related
-fragments: at most `candidate_terms` rare terms, `candidate_pool` scored candidates,
-and `graph_neighbors` distinct documents, enriched by registry concepts and up to
-`retrieval_passages` original source excerpts. The `linking` agent receives the
-fragment, its neighbors, and `proposed_concepts` (concepts already proposed in
-pending link reviews, so batches reuse one definition instead of inventing
-near-duplicates). Python checks that every quote exists in the current notes, then
-registers pending link reviews. Retrieval is approximate: **not finding a
-relationship is not proof that none exists**.
-
-Progress is recorded per note and per fragment, keyed by the fragment's own text and
-the reasoning settings, so an interrupted run resumes where it stopped and a note is
-reconsidered only when its text or the settings change. A fragment that keeps failing
-is set aside after `max_attempts` and reported, without blocking other notes, until it
-changes or you use **Retry unchanged failures**.
-
-A concept note is created only when you approve a link to it. Once it exists, the next
-run reads it too and can relate it to other concepts (`generalization` /
-`special-case`).
-
-### Tidying
-
-`synthesis` and `maintenance` read each note with the same bounded retrieval and
-suggest revisions. A `duplicate:` suggestion is kept only if its evidence quotes at
-least two notes, one of them the revised note. Orphan advisories come only from Python,
-for a note whose linking finished without any relationship proposed. Then every group
-of concepts with similar names or aliases that you have not settled is compared once
-by `consolidation`. Name similarity is a candidate, never proof of equivalence.
-
-A **merge** keeps the canonical concept's ID and turns the others into
-`kind: concept-redirect` notes that keep their definitions and your additions and
-point to the canonical note. Only generated links are rewritten; your notes keep
-working through the redirects. Nothing is deleted. **Keep separate** records the
-exact definitions compared, so the group is offered again only if a definition or
-alias changes. **Relate** applies only the exact evidenced relationships. The first
-approved consolidation moves the state from schema 1 to schema 2.
-
-### Reviews in detail
-
-Each review note has a stable ID, the proposal (source, target, relationship,
-justification, evidence, proposed concept), and `status: pending`. Python records a
-digest of the proposal and snapshots of the notes it depends on; apply refuses a
-review whose proposal fields were edited or whose notes changed since. Only `status`,
-`decision` (removals) and `revision` may be edited by hand in the frontmatter. Below it,
-the text under a summary draft's **Draft for review** heading is yours to edit: apply
-writes that text, as you left it, to the note.
-
-- **Revising a proposal by hand:** leave `status: pending` and replace
-  `revision: null` with a complete replacement (for a link: `source`, `target`,
-  `relationship`, `justification`, `evidence`, `target_concept`; for a summary draft:
-  `title`, `summary`, `evidence`, `claims`), in source mode. The next run validates it
-  and registers a new pending review; the original is superseded. A revision never
-  inherits an approval.
-- **Readiness:** a review whose notes changed is *needs revalidation*. Its diff is
-  shown; **Refresh review** registers a new pending version against the current notes,
-  with no agent call. If the exact relationship already exists, Refresh closes the
-  duplicate instead.
-- **Identity:** relationships are identified by the notes' IDs, aliases and
-  redirects and a canonical type (`shared-concept` and `contradiction` are symmetric,
-  `generalization`/`special-case` are inverses). Rewording does not reopen an approved
-  or rejected relationship; a rejected one comes back only with
-  `review reconsider` and new evidence.
-- **Summary drafts** (`kind: claim`) hold the complete summary, its claims, evidence,
-  per-page methods and warnings. Apply checks that the source files, processing
-  identity and note are unchanged before writing the draft.
-- **Revisions** are advisory: apply records that you handled them; only an explicit
-  rewrite you approved changes a generated note, and only inside its generated
-  section.
-- **History:** applied, rejected and superseded reviews move to
-  `.pipeline/review_history/` in the same transaction, with their original content.
-
-### Note identity and file names
-
-Literature notes are named `<Zotero title> — ITEMKEY.md` (normalized, without
-characters invalid on Windows, length-bounded) and carry `id: zotero:ITEMKEY`. File
-names stay stable: a title changed in Zotero does not rename the note. The `migrate`
-command does that when you want it, previewing first:
-
-```bash
-.venv/bin/python scripts/research.py migrate
-.venv/bin/python scripts/research.py migrate --execute --plan-token TOKEN_FROM_PREVIEW
-```
-
-It renames notes after their current Zotero titles, adds the old names as aliases,
-updates generated links and registered reviews, and leaves links in your own notes
-unchanged unless you authorize each note with `--authorize-note PATH` (in both the
-preview and the execute call). Back up first.
-
-### Safety: transactions, locks and backups
-
-- Every write (notes, reviews, dashboard, state) goes through a write-ahead journal;
-  an interrupted write is rolled back by the next run.
-- One run at a time per vault: an OS lock covers the plugin, the terminal and other
-  Obsidian windows.
-- Each extraction and agent call has a receipt in `.pipeline/operations/`; validated
-  results are saved before they are integrated, so interruptions lose no finished work.
-- Deletions and Start Over need a clean Git tree and write a ZIP with a SHA-256
-  manifest to `.pipeline/backups/`, verified before anything is deleted.
-  `scripts/restore_backup.py` restores one.
 
 ### Agent isolation
 
@@ -1159,7 +677,7 @@ with the request; it does not rely on the CLI discovering instruction files.
   against the same schema. See the
   [programmatic execution guide](https://code.claude.com/docs/en/headless).
 
-Doctor checks that the required flags exist; the tool refuses to run an agent with
+**Check setup** checks that the required flags exist; the tool refuses to run an agent with
 fewer restrictions. These are not an operating-system sandbox: they rely on a trusted
 CLI and host. Organization-managed Claude hooks that override local settings are not
 supported. Agent requests and answers are staged in `.pipeline/staging/<run-id>/`
@@ -1167,99 +685,48 @@ supported. Agent requests and answers are staged in `.pipeline/staging/<run-id>/
 
 ### Command line
 
-The plugin runs `scripts/research.py`; you can run it from a terminal too (Windows:
-`.venv\Scripts\python.exe scripts\research.py …`):
-
-```bash
-.venv/bin/python scripts/research.py doctor
-.venv/bin/python scripts/research.py sync --stage summaries --dry-run
-.venv/bin/python scripts/research.py sync --stage summaries
-.venv/bin/python scripts/research.py status
-```
+The plugin runs `scripts/research.py`; you can too, with the vault's Python:
 
 | Command | Behavior |
 | --- | --- |
-| `sync --stage summaries` | Summarize |
-| `sync --stage summaries --resummarize ID` | Draft a new summary of one document (Zotero key or work ID); repeatable |
-| `sync --stage links` | Find Concepts and Links |
-| `sync --stage tidy` | Tidy Vault |
-| `sync` | All three in one run |
-| … `--full` | Redo everything (summaries as drafts for review) |
-| … `--dry-run` | Show what would be done; no agent calls, no writes |
-| … `--retry` | Retry failures that were set aside |
-| … `--provider codex\|claude` | Use one provider for every agent, this run only |
-| … `--background` | Detach; check with `status` |
-| `sync --stage summaries --startup` | Bounded Summarize used at startup |
-| `apply [--dry-run]` | Apply approved reviews (preview with `--dry-run`) |
-| `apply --proposal ID --plan-token TOKEN` | Apply exactly the selected, previewed reviews |
-| `apply --ready` | Apply the approvals that are ready, skipping blocked ones |
-| `review status` | Readiness of every review, with diffs; no agent calls |
-| `review decide ID --status approved\|rejected\|pending` | Set a review's status |
-| `review done ID` | Mark a revision as handled |
-| `review draft-edit ID [--again]` / `review apply-edit ID --plan-token TOKEN` | Draft and apply a rewrite for a revision |
-| `review refresh ID` | New pending version of a stale review |
-| `review reconsider ID --evidence-note PATH --evidence-quote TEXT` | Reopen a rejected relationship with new evidence |
-| `review history [ID]` | Archived reviews |
-| `review batch --request-id ID` | Apply the reviews pane's choices |
-| `concepts candidates` | Groups of similar concepts |
-| `concepts keep-separate GROUP_ID` | Record that a group's concepts are distinct |
-| `concepts suggest GROUP_ID` / `--member PATH --member PATH [--merge]` | Ask the consolidation agent for a comparison or merge |
-| `reset [--keep-cache]` / `reset --execute --plan-token TOKEN` | Preview / perform Start Over |
-| `migrate [--execute --plan-token TOKEN]` | Rename notes after their Zotero titles |
-| `settings show` / `settings project` | Agent / project settings as JSON |
-| `status` | Counts, last success, warnings, pending work |
-| `doctor` | Full diagnostics |
-| `init [--collection KEY] [--library LIB] [--provider P]` | Add missing per-vault files |
+| `sync` | Update |
+| … `--dry-run` | List what would be read; no agent, no change |
+| … `--retry` | Also try again what failed repeatedly |
+| … `--reread ID` | Read `zotero:KEY` or `work:ID` again as a draft; repeatable |
+| … `--provider codex\|claude` | Use one provider for this run only |
+| … `--background` | Detach; follow it with `status` |
+| `review list` | Pending reviews as JSON |
+| `review decide --request-id ID` | Apply the decisions the plugin left in `.pipeline/` |
+| `reset [--keep-cache]`, `reset --execute --plan-token TOKEN` | Preview and perform Start over |
+| `settings show`, `settings project` | Agent and project settings as JSON |
+| `status`, `doctor` | State of the vault; check of the setup |
+| `init [--collection KEY] [--library LIB] [--provider P]` | Add missing files of a vault |
 
-Exit codes: **0** complete (pending reviews are fine), **2** finished but incomplete
-(skipped or failed documents, unfinished reasoning, partial coverage), **1** blocking
-error (configuration, Zotero, login, lock, transaction), **130** interrupted. Progress
-is JSON on stderr; the final report is JSON on stdout. Reports include selection
-reasons, agent operations and cache hits, proposals, failures and coverage limits.
-`.pipeline/logs/events.jsonl` records outcomes, `operations.jsonl` per-call usage,
-`inference.jsonl` transport results.
+Exit codes: **0** complete, **2** finished but something is left to do, **1** error,
+**130** interrupted. Progress is JSON on stderr, the report JSON on stdout.
 
 ## Development
-
-Python:
 
 ```bash
 .venv/bin/python -m pip install -e '.[dev]'
 .venv/bin/python -m pytest -q
-.venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
-```
+.venv/bin/ruff check . && .venv/bin/ruff format --check .
 
-Tests use generated PDFs, mocked Zotero responses and mocked agents: no Zotero, agent
-login or cost is needed. A temporary Git repository covers deletion and backups.
-
-Plugin (Node.js 18+; CI uses 22), following the
-[Obsidian sample plugin](https://github.com/obsidianmd/obsidian-sample-plugin) layout:
-
-```bash
-cd obsidian-plugin
+cd obsidian-plugin          # Node.js 18+; CI uses 22
 npm ci --ignore-scripts --no-audit --no-fund
-npm run build     # strict TypeScript check, then updates .obsidian/plugins/research-vault/
+npm run build               # type check, then updates .obsidian/plugins/research-vault/
 npm test
 ```
 
-Commit the three built files (`main.js`, `manifest.json`, `styles.css`) with the
-source; CI fails if they drift from the source. CI runs Python 3.11 and 3.13 and the
-plugin on Linux and Windows. Keep changes domain independent, keep local
-configuration, paths, secrets and research material out of commits, and add
-synthetic tests for behavior changes ([AGENTS.md](AGENTS.md)). The plugin and the
-Python package share one version number. Changing a note marker or the state format
-needs a migration.
-
-To publish your copy as the tool repository, create an empty GitHub repository and
-push this checkout to it (`git remote add origin …`, `git push -u origin main`); check
-that no sources, local settings, caches or credentials are staged. GitHub's *Template
-repository* setting is not needed: vaults are created with `scripts/new_project.py`.
+Tests use generated PDFs, a mocked Zotero and mocked agents: no login or cost. Commit the
+three built plugin files with the source; CI fails if they differ. The plugin and the
+Python package share one version number. `scripts/new_project.py` clones committed code
+only.
 
 **Known limits.** OCR text is unverified and figures are not understood; non-PDF
-supplements are not parsed; no TeX engine runs; retrieval is approximate; scientific
-accuracy always needs your review of the sources. Caches and staging grow over time:
-deleting `.pipeline/cache/` or `.pipeline/staging/` while nothing runs is safe but
-costs re-extraction and agent calls; never delete state, reviews or the transaction
-journal. Live Zotero, Codex/Claude, Obsidian and Windows/WSL behavior is not covered by
-the automated tests; see [docs/validation.md](docs/validation.md) for what has been
-verified and [docs/operations.md](docs/operations.md) for recovery procedures.
+attachments are not read; no TeX engine runs. Two concept notes for the same notion are
+reported but not merged. A link points at one idea: after reading its target again, it
+may open the note instead of the exact line. Links between your own manuscripts are not
+proposed. Scientific accuracy always needs your reading of the source. See
+[docs/validation.md](docs/validation.md) for what has been tested and
+[docs/operations.md](docs/operations.md) for recovery.
