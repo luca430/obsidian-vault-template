@@ -82,17 +82,27 @@
 .research-log-line { cursor: pointer; color: var(--text-muted); }
 .research-log-line path { fill: none; }
 .research-log-line-hit { stroke: transparent; stroke-width: 16; pointer-events: stroke; }
-.research-log-line-shown { stroke: currentColor; stroke-width: 1.5; pointer-events: none; }
-.research-log-line.is-mention { color: var(--background-modifier-border-hover); }
+.research-log-line-shown, .research-log-line-head { stroke: currentColor; stroke-width: 1.5; pointer-events: none; }
+.research-log-line-head { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+/* Shapes tell relations apart; colors belong to the central questions, except the red of a contradiction. */
+.research-log-line.is-special-case-of .research-log-line-head { fill: var(--background-primary); }
+.research-log-line.is-supports .research-log-line-head { fill: currentColor; }
+.research-log-line.is-mention .research-log-line-shown { stroke-dasharray: 2 5; }
 .research-log-line.is-contradicts { color: var(--text-error); }
 .research-log-line.is-contradicts .research-log-line-shown { stroke-dasharray: 7 4; }
-.research-log-line.is-same-idea-as .research-log-line-shown { stroke-width: 3; }
 .research-log-line text { display: none; fill: currentColor; font-size: 12px; text-anchor: middle; paint-order: stroke; stroke: var(--background-primary); stroke-width: 4px; }
 .research-log-line:hover text, .research-log-line.is-near text { display: block; }
 .research-log-line:hover .research-log-line-shown, .research-log-line.is-near .research-log-line-shown { stroke-width: 2.5; }
 .research-log-line.is-near:not(.is-contradicts), .research-log-line:hover:not(.is-contradicts) { color: var(--text-normal); }
 .research-log-line:focus-visible { outline: none; }
 .research-log-line:focus-visible .research-log-line-shown { stroke: var(--interactive-accent); stroke-width: 3; }
+.research-log-legend { position: absolute; left: 10px; bottom: 10px; padding: 4px 10px; font-size: var(--font-smallest); background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
+.research-log-legend summary { cursor: pointer; font-weight: var(--font-semibold); }
+.research-log-legend-row { display: flex; align-items: center; gap: 8px; }
+.research-log-legend-row svg { flex: none; }
+.research-log-legend .research-log-line { cursor: default; }
+.research-log-legend .research-log-line-hit { pointer-events: none; }
+.research-log-legend small { display: block; margin-block: 4px; max-width: 17em; color: var(--text-muted); }
 .research-log-zoom { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 2px; padding: 3px; background: var(--background-primary); border: 1px solid var(--background-modifier-border); border-radius: var(--radius-m); }
 
 .research-log-panel-head { border-inline-start: 4px solid var(--entry-color); padding-inline-start: 12px; }

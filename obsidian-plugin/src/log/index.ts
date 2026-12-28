@@ -1,7 +1,7 @@
 import { App, TAbstractFile, TFile, parseYaml } from 'obsidian';
 import { isRecord } from '../protocol';
 import { Filters, Group, Log, Parsed, Sort, buildLog, kindOf, noFilters, parseNote, splitNote } from './model';
-import { Places } from './layout';
+import { CELL, FIRST_CELL, Places, Point } from './layout';
 
 /** What the plugin remembers about the Research Log. Everything else is in the notes. */
 export interface LogState {
@@ -12,6 +12,9 @@ export interface LogState {
   sort: Sort;
   closed: string[];
   places: Places;
+  // The grid the places were made for.
+  cell: Point;
+  legend: boolean;
   camera?: { x: number; y: number; zoom: number };
   // The version of each entry when it was last opened.
   viewed: Record<string, string>;
@@ -19,7 +22,7 @@ export interface LogState {
   colors: Record<string, number>;
 }
 export const emptyState = (): LogState => ({
-  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, viewed: {}, colors: {},
+  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, cell: { ...CELL }, legend: true, viewed: {}, colors: {},
 });
 export const COLORS = ['blue', 'orange', 'green', 'purple', 'red', 'cyan', 'yellow', 'pink'];
 
@@ -42,10 +45,16 @@ export function readState(value: unknown): LogState {
   if (isRecord(camera) && [camera.x, camera.y, camera.zoom].every(Number.isFinite)) {
     state.camera = { x: Number(camera.x), y: Number(camera.y), zoom: Math.min(2, Math.max(0.15, Number(camera.zoom))) };
   }
+  if (value.legend === false) state.legend = false;
+  // Places made for another grid are spread to this one: the same picture with other gaps.
+  const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every(n => Number.isFinite(n) && Number(n) > 0);
+  const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;
+  const scale = { x: CELL.x / cell.x, y: CELL.y / cell.y };
+  if (scale.x !== 1 || scale.y !== 1) state.camera = undefined;
   if (isRecord(value.places)) {
     for (const [path, place] of Object.entries(value.places)) {
       if (isRecord(place) && Number.isFinite(place.x) && Number.isFinite(place.y)) {
-        state.places[path] = { x: Number(place.x), y: Number(place.y), ...(place.pinned === true ? { pinned: true } : {}) };
+        state.places[path] = { x: Number(place.x) * scale.x, y: Number(place.y) * scale.y, ...(place.pinned === true ? { pinned: true } : {}) };
       }
     }
   }

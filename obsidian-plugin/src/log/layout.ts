@@ -7,8 +7,10 @@ export type Places = Record<string, Place>;
 export interface Tie { a: string; b: string }
 
 export const CARD = { width: 200, height: 76 };
-// Room around a card, wide enough for a line and its arrow to be seen.
-const CELL = { x: 250, y: 126 };
+// The grid of cards. The gaps show a line with its arrow and its label.
+export const CELL = { x: 360, y: 190 };
+// The grid of states saved before the grid itself was saved with them.
+export const FIRST_CELL = { x: 250, y: 126 };
 
 const taken = (places: Iterable<Point>, point: Point): boolean => {
   for (const other of places) {
@@ -81,6 +83,8 @@ export function arrange(existing: Places, cards: { path: string; group: string }
   const points = new Map(paths.map(path => [path, { x: start[path].x, y: start[path].y }]));
   const links = ties.filter(tie => present.has(tie.a) && present.has(tie.b));
   const steps = paths.length > 400 ? 60 : 200;
+  // In proportion to the grid, so that a wider one gives the same picture, only larger.
+  const push = 0.00384 * CELL.x ** 3, reach = 0.24 * CELL.x;
   for (let step = 0; step < steps; step++) {
     const moves = new Map(paths.map(path => [path, { x: 0, y: 0 }]));
     for (let i = 0; i < paths.length; i++) {
@@ -89,7 +93,7 @@ export function arrange(existing: Places, cards: { path: string; group: string }
         const dx = p.x - q.x || (i - j) * 0.1, dy = p.y - q.y || 0.1;
         const distance = Math.max(40, Math.hypot(dx, dy));
         // Every card pushes the others away; cards of one group are held together loosely.
-        const force = 60000 / (distance * distance) - (group.get(paths[i]) && group.get(paths[i]) === group.get(paths[j]) ? distance / 4000 : distance / 20000);
+        const force = push / (distance * distance) - (group.get(paths[i]) && group.get(paths[i]) === group.get(paths[j]) ? distance / 4000 : distance / 20000);
         const x = dx / distance * force, y = dy / distance * force;
         moves.get(paths[i])!.x += x; moves.get(paths[i])!.y += y;
         moves.get(paths[j])!.x -= x; moves.get(paths[j])!.y -= y;
@@ -101,7 +105,7 @@ export function arrange(existing: Places, cards: { path: string; group: string }
       const x = (p.x - q.x) / distance * pull, y = (p.y - q.y) / distance * pull;
       moves.get(a)!.x -= x; moves.get(a)!.y -= y; moves.get(b)!.x += x; moves.get(b)!.y += y;
     }
-    const limit = 60 * (1 - step / steps) + 2;
+    const limit = reach * (1 - step / steps) + 2;
     for (const path of paths) {
       if (existing[path]?.pinned) continue;
       const move = moves.get(path)!, size = Math.hypot(move.x, move.y) || 1, scale = Math.min(size, limit) / size;

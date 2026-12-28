@@ -291,6 +291,8 @@ Each paper is one review: gist, core ideas, open questions, links, central quest
 topics. Untick what you do not want and click a text to edit it. Then **Approve** or
 **Reject**.
 
+- Unticking a link removes only that link; its idea stays. Unticking an idea removes its
+  links too.
 - A link to a paper you have not approved yet is written once that draft is approved.
 - A warning marks an idea whose quoted passage was not found on the cited page. Check it.
 - **New links** are found later, between notes you already have.
@@ -333,7 +335,21 @@ formulas and the notes that link to it.
 - Color is the main central question, the icon is the type, a badge is the status: *lead*
   (dashed card), *in progress* or *reviewed*. Change the status in the panel.
 - A dot marks what is new or changed since you last opened it; `?` counts open questions.
-- Click a line to read the two statements it connects. Contradictions are dashed and red.
+- Each relationship has its own line, explained in the **Legend** in the corner:
+
+  | Relationship | Line |
+  | --- | --- |
+  | *applies* | Open arrow |
+  | *special case of* | Hollow triangle, pointing to the more general entry; *generalizes* is drawn the same way |
+  | *supports* | Filled triangle |
+  | *contradicts* | Red and dashed, with a cross |
+  | *same idea as* | Double line |
+  | mentions (no stated relationship) | Dotted |
+
+  Two entries share one line. With several links it shows a contradiction first, then
+  another stated relationship; `+1` counts the others.
+- Click a line to read the two statements it connects. A curved line only avoids a card
+  that stands in between.
 - Cards never move by themselves. A new card appears next to what it connects to. A card
   you drag is pinned; **Rearrange all cards** moves only the others.
 

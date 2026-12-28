@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Element, WorkspaceLeaf } from 'obsidian';
 import { RecordValue } from '../src/protocol';
-import { ReviewHost, ReviewsView, decisionOf, draftOf, dropLink } from '../src/reviews';
+import { ReviewHost, ReviewsView, decisionOf, draftOf } from '../src/reviews';
 import { button, choose, click, settle, texts, tree } from './helpers';
 
 const link = (id: string, idea: string, extra: RecordValue = {}): RecordValue => ({
@@ -37,13 +37,12 @@ test('an untouched review is approved as offered', () => {
   assert.ok(!('title' in decisionOf(concept('lead'), draftOf(concept('lead')))), 'a lead keeps the name of its note');
 });
 
-test('links go with their idea, and an idea shown only for its links goes with them', () => {
+test('links go with their idea, but an idea stays when its links are unticked', () => {
   const review = paper(), draft = draftOf(review);
   draft.items.delete('i1'); draft.texts.set('i1', 'edited, then dropped'); draft.texts.set('i2', 'Better');
-  dropLink(review, draft, 'k2');
+  draft.links.delete('k2');
   const decision = decisionOf(review, draft);
-  assert.deepEqual([decision.ideas, decision.links, decision.idea_texts], [['i2'], [], { i2: 'Better' }]);
-  const core = draftOf(review); dropLink(review, core, 'k1'); assert.ok(core.items.has('i1'));
+  assert.deepEqual([decision.ideas, decision.links, decision.idea_texts], [['i2', 'i7'], [], { i2: 'Better' }]);
 });
 
 function open(report: RecordValue, answer?: () => RecordValue | undefined) {
@@ -86,6 +85,16 @@ test('choices and edits reach the decision, and the next review opens', async ()
     central_questions: ['Questions/B.md'], topics: ['heat', 'work'],
   }]]);
   assert.ok(texts(el).includes('▾ Title p2'));
+});
+
+test('unticking a link leaves its idea ticked, also one that is not a core idea', async () => {
+  const { view, el, decided } = open({ reviews: [paper()] });
+  await view.reload();
+  untick(box(el, 'Link to Other 2001', 1)); untick(box(el, 'Link to Other 2001'));
+  assert.deepEqual([0, 1, 2].map(index => box(el, 'Keep this idea', index).checked), [true, true, true]);
+  assert.equal(box(el, 'Link to Other 2001', 1).checked, false, 'the link stays visible, to tick it again');
+  click(el, 'Approve'); await settle();
+  assert.deepEqual([decided[0][0].ideas, decided[0][0].links], [['i1', 'i2', 'i7'], []]);
 });
 
 test('a decision that was not saved keeps every choice', async () => {

@@ -210,6 +210,22 @@ def test_an_idea_outside_the_core_is_shown_when_it_connects(vault):
     assert "*supports* [[Literature/First|Author1 1998]]" in note(root, SECOND)
 
 
+def test_an_idea_outside_the_core_can_be_kept_without_its_link(vault):
+    root, *_, agent, pipeline = vault
+    two_linked_papers(vault)
+    agent.ideas["Second"].append(("A detail of Second.", [], False))
+    agent.links = [("A detail of Second", "energy balance holds", "supports")]
+    pipeline.sync()
+    _, review = reviews(pipeline)
+    extra = [idea for idea in review["ideas"] if not idea["core"]]
+    assert extra and review["links"]
+    keep = [idea["id"] for idea in review["ideas"]]
+    decision = {"id": review["id"], "decision": "approved", "ideas": keep, "links": []}
+    pipeline.decide({"decisions": [decision]})
+    assert f"- {extra[0]['text']}" in note(root, SECOND)
+    assert "*supports*" not in note(root, SECOND)
+
+
 # --- the user's edits ---------------------------------------------------------------
 
 

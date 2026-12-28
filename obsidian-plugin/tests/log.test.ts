@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { App, Element, TFile, WorkspaceLeaf } from 'obsidian';
 import { LogStore, emptyState, readState } from '../src/log/index';
-import { CARD, Places, arrange, freeNear, placeNew } from '../src/log/layout';
-import { buildLog, grouped, mainConnection, matching, noFilters, parseNote, plainText } from '../src/log/model';
-import { border } from '../src/log/network';
+import { CARD, CELL, FIRST_CELL, Places, arrange, freeNear, placeNew } from '../src/log/layout';
+import { LINES, border, direct, drawn, middle, route, shape } from '../src/log/lines';
+import { RELATIONS, buildLog, grouped, mainConnection, matching, noFilters, parseNote, plainText } from '../src/log/model';
 import { readable } from '../src/log/panel';
 import { LogHost, LogView } from '../src/log/view';
 import { click, settle, texts, tree } from './helpers';
@@ -121,7 +121,7 @@ test('rearranging keeps pinned cards and never overlaps, also for a large projec
 
 test('stored state is validated, survives renames and colors stay when questions are added', async () => {
   assert.deepEqual(readState('x'), emptyState());
-  const odd = readState({ mode: 'bad', places: { a: { x: 1, y: 'no' }, b: { x: 1, y: 2, pinned: true } }, camera: { x: 0, y: 0, zoom: 99 }, filters: { query: 3, kind: 'concept' } });
+  const odd = readState({ mode: 'bad', cell: CELL, places: { a: { x: 1, y: 'no' }, b: { x: 1, y: 2, pinned: true } }, camera: { x: 0, y: 0, zoom: 99 }, filters: { query: 3, kind: 'concept' } });
   assert.deepEqual([odd.mode, odd.places, odd.camera, odd.filters.kind, odd.filters.query], ['catalogue', { b: { x: 1, y: 2, pinned: true } }, { x: 0, y: 0, zoom: 2 }, 'concept', '']);
   const vault = app(), log = await store(vault);
   const color = log.color('Questions/Why.md');
@@ -132,6 +132,15 @@ test('stored state is validated, survives renames and colors stay when questions
   log.renamed(noise as never, 'Concepts/Noise.md'); await log.rebuild(); await log.flush();
   const saved = JSON.parse(await vault.vault.adapter.read('state.json'));
   assert.deepEqual([saved.places['Concepts/Random noise.md'], saved.selected], [{ x: 7, y: 7 }, 'Concepts/Random noise.md']);
+});
+
+test('places saved for a closer grid are spread once, in the same arrangement', () => {
+  const old = { places: { a: { x: 0, y: 0 }, b: { x: 2 * FIRST_CELL.x, y: -FIRST_CELL.y, pinned: true } }, camera: { x: 1, y: 1, zoom: 1 }, legend: false };
+  const state = readState(old);
+  assert.deepEqual(state.places, { a: { x: 0, y: 0 }, b: { x: 2 * CELL.x, y: -CELL.y, pinned: true } });
+  assert.deepEqual([state.camera, state.legend, emptyState().legend], [undefined, false, true], 'the wider picture is shown whole');
+  assert.deepEqual(readState(JSON.parse(JSON.stringify(state))).places, state.places);
+  assert.deepEqual(readState({ ...old, cell: { x: 0, y: 'no' } }).places, state.places);
 });
 
 test('an entry is new until opened, and again after its text changes', async () => {
@@ -160,12 +169,39 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   const line = labelled('Author 1998 contradicts Other 2001'); assert.ok(line.classList.contains('is-contradicts'));
   line.events.get('click')!(); await settle();
   assert.ok(texts(el).includes('↓ contradicts') && texts(el).includes('The balance fails.'));
+  const legend = tree(el).find(node => node.classList.contains('research-log-legend'))!;
+  assert.deepEqual(texts(legend).filter(text => LINES.some(([, meaning]) => meaning === text)), LINES.map(([, meaning]) => meaning));
   const places = JSON.stringify(log.state.places), search = labelled('Search entries');
   search.value = 'noise'; search.events.get('input')!();
   assert.equal(card().filter(node => node.classList.contains('is-dimmed')).length, 2, 'three notes mention it'); assert.equal(JSON.stringify(log.state.places), places);
   vault.files.push(new TFile('Concepts/Entropy.md', '# Entropy\n\n[[Concepts/Balance]]')); await log.rebuild();
   assert.equal(card().length, 6); for (const [path, place] of Object.entries(JSON.parse(places))) assert.deepEqual(log.state.places[path], place);
   await view.onClose();
+});
+
+test('every relation has its own shape, and inverse relations look the same', () => {
+  const connection = (relation: string) => ({ source: 'A', target: 'B', relation, text: '', explanation: '', targetText: '' });
+  assert.deepEqual(drawn(connection('generalizes')), { from: 'B', to: 'A', relation: 'special case of' });
+  assert.deepEqual(drawn(connection('special case of')), { from: 'A', to: 'B', relation: 'special case of' });
+  const known = LINES.map(([relation]) => relation);
+  for (const relation of [...Object.keys(RELATIONS), '']) assert.ok(known.includes(drawn(connection(relation)).relation), relation);
+  const at = (relation: string) => shape(relation, direct({ x: 0, y: 0 }, { x: 100, y: 0 }));
+  assert.deepEqual(at('applies'), { line: 'M 0 0 Q 50 0 100 0', head: 'M 88 7 L 100 0 L 88 -7' });
+  assert.ok(at('supports').head.endsWith('Z') && at('special case of').head.endsWith('Z'), 'closed heads, told apart by their filling');
+  assert.equal(at('contradicts').head, 'M 44 -6 L 56 6 M 44 6 L 56 -6', 'no direction: a cross in the middle');
+  assert.equal(at('same idea as').line, 'M 0 -3 Q 50 -3 100 -3 M 0 3 Q 50 3 100 3');
+  assert.deepEqual(at(''), { line: 'M 0 0 Q 50 0 100 0', head: '' });
+});
+
+test('a line bends around a card in its way, and only then', () => {
+  const from = { x: 0, y: 0 }, to = { x: 0, y: 2 * CELL.y }, between = { x: 0, y: CELL.y };
+  assert.deepEqual(route(from, to, [{ x: CELL.x, y: CELL.y }]), direct(border(from, to), border(to, from)));
+  const passes = (card: { x: number; y: number }, others: { x: number; y: number }[]) => Math.abs(middle(route(from, to, others)).x - card.x) > CARD.width / 2;
+  assert.ok(passes(between, [between]));
+  const left = { x: -CELL.x, y: CELL.y }, right = { x: CELL.x, y: CELL.y };
+  for (const card of [left, between, right]) assert.ok(passes(card, [left, between, right]), 'between two columns');
+  const row = route(from, { x: 2 * CELL.x, y: 0 }, [{ x: CELL.x, y: 0 }]); assert.ok(Math.abs(middle(row).y) > CARD.height / 2);
+  assert.deepEqual(route(from, from, []).start, from);
 });
 
 test('a line ends at the border of a card', () => {

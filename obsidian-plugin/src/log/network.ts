@@ -3,19 +3,12 @@ import { activate } from '../dom';
 import { badges } from './catalogue';
 import { LogStore } from './index';
 import { CARD, Place, Point, arrange, placeNew } from './layout';
-import { Edge, Entry, KINDS, RELATIONS, mainConnection, matching } from './model';
+import { drawn, legend, lineGroup, middle, reshape, route } from './lines';
+import { Edge, Entry, KINDS, mainConnection, matching } from './model';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const zooms = { min: 0.15, max: 2 };
 const center = (place: Point): Point => ({ x: place.x + CARD.width / 2, y: place.y + CARD.height / 2 });
-
-/** Where a line from inside a card leaves its border. */
-export function border(from: Point, to: Point): Point {
-  const dx = to.x - from.x, dy = to.y - from.y;
-  if (!dx && !dy) return from;
-  const scale = Math.min(dx ? (CARD.width / 2 + 4) / Math.abs(dx) : Infinity, dy ? (CARD.height / 2 + 4) / Math.abs(dy) : Infinity, 0.5);
-  return { x: from.x + dx * scale, y: from.y + dy * scale };
-}
 
 /** Network Mode: entries as cards that stay where they are, joined by the written links. */
 export class Network {
@@ -47,6 +40,7 @@ export class Network {
       button.setAttribute('aria-label', label); setIcon(button, icon);
       button.addEventListener('click', action);
     }
+    legend(el, store.state.legend, open => { if (store.state.legend !== open) { store.state.legend = open; store.save(); } });
     this.pan();
     this.draw();
   }
@@ -101,39 +95,27 @@ export class Network {
   private move(card: HTMLElement, place: Point): void { card.style.transform = `translate(${place.x}px, ${place.y}px)`; }
 
   private line(edge: Edge, matches: Set<string>): void {
-    const main = mainConnection(edge);
-    const group = document.createElementNS(SVG, 'g');
-    group.classList.add('research-log-line', main.relation ? `is-${main.relation.replace(/ /g, '-')}` : 'is-mention');
+    const { from, to, relation } = drawn(mainConnection(edge));
+    const group = lineGroup(relation);
     if (!matches.has(edge.a) || !matches.has(edge.b)) group.classList.add('is-dimmed');
-    // The wide transparent line is what the pointer can hit.
-    for (const cls of ['research-log-line-hit', 'research-log-line-shown']) {
-      const path = document.createElementNS(SVG, 'path');
-      path.classList.add(cls); group.appendChild(path);
-    }
     const label = document.createElementNS(SVG, 'text');
-    label.textContent = `${main.relation || 'mentions'}${edge.connections.length > 1 ? ` +${edge.connections.length - 1}` : ''}`;
+    label.textContent = `${relation || 'mentions'}${edge.connections.length > 1 ? ` +${edge.connections.length - 1}` : ''}`;
     group.appendChild(label);
-    const names = [main.source, main.target].map(path => this.store.log.entries.get(path)?.label ?? path);
-    activate(group, `${names[0]} ${main.relation || 'mentions'} ${names[1]}`, () => this.selectEdge(edge));
+    const names = [from, to].map(path => this.store.log.entries.get(path)?.label ?? path);
+    activate(group, `${names[0]} ${relation || 'mentions'} ${names[1]}`, () => this.selectEdge(edge));
     this.lines.set(edge.key, group);
     this.svg.appendChild(group);
     this.drawLine(edge);
   }
 
   private drawLine(edge: Edge): void {
-    const main = mainConnection(edge), group = this.lines.get(edge.key);
+    const line = drawn(mainConnection(edge)), group = this.lines.get(edge.key);
     if (!group) return;
-    const from = center(this.place(main.source)), to = center(this.place(main.target));
-    const start = border(from, to), end = border(to, from);
-    const directed = main.relation in RELATIONS && !['contradicts', 'same idea as'].includes(main.relation);
-    const angle = Math.atan2(end.y - start.y, end.x - start.x);
-    const side = (turn: number) => `${end.x - 9 * Math.cos(angle + turn)} ${end.y - 9 * Math.sin(angle + turn)}`;
-    const straight = `M ${start.x} ${start.y} L ${end.x} ${end.y}`;
-    const [hit, shown] = Array.from(group.querySelectorAll('path'));
-    hit?.setAttribute('d', straight);
-    shown?.setAttribute('d', directed ? `${straight} M ${side(0.45)} L ${end.x} ${end.y} L ${side(-0.45)}` : straight);
+    const others = this.entries.filter(entry => entry.path !== edge.a && entry.path !== edge.b).map(entry => center(this.place(entry.path)));
+    const way = route(center(this.place(line.from)), center(this.place(line.to)), others), at = middle(way);
+    reshape(group, line.relation, way);
     const label = group.querySelector('text');
-    label?.setAttribute('x', String((start.x + end.x) / 2)); label?.setAttribute('y', String((start.y + end.y) / 2 - 5));
+    label?.setAttribute('x', String(at.x)); label?.setAttribute('y', String(at.y - 11));
   }
 
   /** Emphasizes the selected or hovered entry with what it connects to. */
@@ -171,7 +153,7 @@ export class Network {
       const end = (last: PointerEvent) => {
         card.removeEventListener('pointermove', move);
         card.removeEventListener('pointerup', end); card.removeEventListener('pointercancel', end);
-        if (moved) this.store.save(); else if (last.type === 'pointerup') this.select(entry.path);
+        if (moved) { this.store.save(); for (const edge of this.edges) this.drawLine(edge); } else if (last.type === 'pointerup') this.select(entry.path);
       };
       card.addEventListener('pointermove', move);
       card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);

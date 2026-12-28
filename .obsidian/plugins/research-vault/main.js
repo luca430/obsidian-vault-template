@@ -1317,6 +1317,118 @@ function grouped(log, entries, group, sort) {
   return [...branches.values()].sort((a, b) => Number(a.key === none) - Number(b.key === none) || (group === "kind" ? a.key.localeCompare(b.key) : a.title.localeCompare(b.title)));
 }
 
+// src/log/layout.ts
+var CARD = { width: 200, height: 76 };
+var CELL = { x: 360, y: 190 };
+var FIRST_CELL = { x: 250, y: 126 };
+var taken = (places, point) => {
+  for (const other of places) {
+    if (Math.abs(other.x - point.x) < CELL.x - 10 && Math.abs(other.y - point.y) < CELL.y - 10) return true;
+  }
+  return false;
+};
+function freeNear(places, wanted) {
+  const column = Math.round(wanted.x / CELL.x), row = Math.round(wanted.y / CELL.y);
+  for (let ring = 0; ; ring++) {
+    let best, distance = Infinity;
+    for (let dx = -ring; dx <= ring; dx++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+        const point = { x: (column + dx) * CELL.x, y: (row + dy) * CELL.y };
+        const away = Math.hypot(point.x - wanted.x, point.y - wanted.y);
+        if (away < distance && !taken(places, point)) {
+          best = point;
+          distance = away;
+        }
+      }
+    }
+    if (best) return best;
+  }
+}
+function neighbours(ties) {
+  const result = /* @__PURE__ */ new Map();
+  for (const { a, b } of ties) {
+    result.set(a, [...result.get(a) ?? [], b]);
+    result.set(b, [...result.get(b) ?? [], a]);
+  }
+  return result;
+}
+var mean = (points) => ({
+  x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+  y: points.reduce((sum, p) => sum + p.y, 0) / points.length
+});
+function placeNew(existing, cards, ties) {
+  const present = new Set(cards.map((card) => card.path));
+  const places = Object.fromEntries(Object.entries(existing).filter(([path3]) => present.has(path3)));
+  const linked = neighbours(ties.filter((tie) => present.has(tie.a) && present.has(tie.b)));
+  const missing = new Map(cards.filter((card) => !places[card.path]).map((card) => [card.path, card.group]));
+  if (!missing.size) return places;
+  const group = new Map(cards.map((card) => [card.path, card.group]));
+  const near = (path3) => (linked.get(path3) ?? []).filter((other) => places[other]);
+  while (missing.size) {
+    const [path3] = [...missing.keys()].sort((a, b) => near(b).length - near(a).length || (linked.get(b)?.length ?? 0) - (linked.get(a)?.length ?? 0) || a.localeCompare(b));
+    const around = near(path3).map((other) => places[other]);
+    const all = Object.values(places);
+    const same = Object.keys(places).filter((other) => group.get(other) === missing.get(path3)).map((other) => places[other]);
+    let wanted = { x: 0, y: 0 };
+    if (around.length) wanted = mean(around);
+    else if (same.length) wanted = mean(same);
+    else if (all.length) wanted = { x: Math.max(...all.map((p) => p.x)) + 2 * CELL.x, y: mean(all).y };
+    places[path3] = freeNear(all, wanted);
+    missing.delete(path3);
+  }
+  return places;
+}
+function arrange(existing, cards, ties) {
+  const start = placeNew(Object.fromEntries(Object.entries(existing).filter(([, place]) => place.pinned)), cards, ties);
+  const paths = cards.map((card) => card.path).sort();
+  const present = new Set(paths), group = new Map(cards.map((card) => [card.path, card.group]));
+  const points = new Map(paths.map((path3) => [path3, { x: start[path3].x, y: start[path3].y }]));
+  const links = ties.filter((tie) => present.has(tie.a) && present.has(tie.b));
+  const steps = paths.length > 400 ? 60 : 200;
+  const push = 384e-5 * CELL.x ** 3, reach = 0.24 * CELL.x;
+  for (let step = 0; step < steps; step++) {
+    const moves = new Map(paths.map((path3) => [path3, { x: 0, y: 0 }]));
+    for (let i = 0; i < paths.length; i++) {
+      for (let j = i + 1; j < paths.length; j++) {
+        const p = points.get(paths[i]), q = points.get(paths[j]);
+        const dx = p.x - q.x || (i - j) * 0.1, dy = p.y - q.y || 0.1;
+        const distance = Math.max(40, Math.hypot(dx, dy));
+        const force = push / (distance * distance) - (group.get(paths[i]) && group.get(paths[i]) === group.get(paths[j]) ? distance / 4e3 : distance / 2e4);
+        const x = dx / distance * force, y = dy / distance * force;
+        moves.get(paths[i]).x += x;
+        moves.get(paths[i]).y += y;
+        moves.get(paths[j]).x -= x;
+        moves.get(paths[j]).y -= y;
+      }
+    }
+    for (const { a, b } of links) {
+      const p = points.get(a), q = points.get(b);
+      const distance = Math.hypot(p.x - q.x, p.y - q.y) || 1, pull = (distance - CELL.x) * 0.06;
+      const x = (p.x - q.x) / distance * pull, y = (p.y - q.y) / distance * pull;
+      moves.get(a).x -= x;
+      moves.get(a).y -= y;
+      moves.get(b).x += x;
+      moves.get(b).y += y;
+    }
+    const limit = reach * (1 - step / steps) + 2;
+    for (const path3 of paths) {
+      if (existing[path3]?.pinned) continue;
+      const move = moves.get(path3), size = Math.hypot(move.x, move.y) || 1, scale = Math.min(size, limit) / size;
+      const point = points.get(path3);
+      point.x += move.x * scale;
+      point.y += move.y * scale;
+    }
+  }
+  const result = {};
+  for (const path3 of paths) if (existing[path3]?.pinned) result[path3] = existing[path3];
+  const degree = neighbours(links);
+  for (const path3 of paths.filter((path4) => !result[path4]).sort((a, b) => (degree.get(b)?.length ?? 0) - (degree.get(a)?.length ?? 0) || a.localeCompare(b))) {
+    result[path3] = freeNear(Object.values(result), points.get(path3));
+  }
+  return result;
+}
+
 // src/log/index.ts
 var emptyState = () => ({
   mode: "catalogue",
@@ -1325,6 +1437,8 @@ var emptyState = () => ({
   sort: "title",
   closed: [],
   places: {},
+  cell: { ...CELL },
+  legend: true,
   viewed: {},
   colors: {}
 });
@@ -1347,10 +1461,15 @@ function readState(value) {
   if (isRecord(camera) && [camera.x, camera.y, camera.zoom].every(Number.isFinite)) {
     state.camera = { x: Number(camera.x), y: Number(camera.y), zoom: Math.min(2, Math.max(0.15, Number(camera.zoom))) };
   }
+  if (value.legend === false) state.legend = false;
+  const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every((n) => Number.isFinite(n) && Number(n) > 0);
+  const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;
+  const scale = { x: CELL.x / cell.x, y: CELL.y / cell.y };
+  if (scale.x !== 1 || scale.y !== 1) state.camera = void 0;
   if (isRecord(value.places)) {
     for (const [path3, place] of Object.entries(value.places)) {
       if (isRecord(place) && Number.isFinite(place.x) && Number.isFinite(place.y)) {
-        state.places[path3] = { x: Number(place.x), y: Number(place.y), ...place.pinned === true ? { pinned: true } : {} };
+        state.places[path3] = { x: Number(place.x) * scale.x, y: Number(place.y) * scale.y, ...place.pinned === true ? { pinned: true } : {} };
       }
     }
   }
@@ -1551,126 +1670,119 @@ function catalogue(el, store, select) {
 // src/log/network.ts
 var import_obsidian6 = require("obsidian");
 
-// src/log/layout.ts
-var CARD = { width: 200, height: 76 };
-var CELL = { x: 250, y: 126 };
-var taken = (places, point) => {
-  for (const other of places) {
-    if (Math.abs(other.x - point.x) < CELL.x - 10 && Math.abs(other.y - point.y) < CELL.y - 10) return true;
-  }
-  return false;
-};
-function freeNear(places, wanted) {
-  const column = Math.round(wanted.x / CELL.x), row = Math.round(wanted.y / CELL.y);
-  for (let ring = 0; ; ring++) {
-    let best, distance = Infinity;
-    for (let dx = -ring; dx <= ring; dx++) {
-      for (let dy = -ring; dy <= ring; dy++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-        const point = { x: (column + dx) * CELL.x, y: (row + dy) * CELL.y };
-        const away = Math.hypot(point.x - wanted.x, point.y - wanted.y);
-        if (away < distance && !taken(places, point)) {
-          best = point;
-          distance = away;
-        }
-      }
-    }
-    if (best) return best;
-  }
-}
-function neighbours(ties) {
-  const result = /* @__PURE__ */ new Map();
-  for (const { a, b } of ties) {
-    result.set(a, [...result.get(a) ?? [], b]);
-    result.set(b, [...result.get(b) ?? [], a]);
-  }
-  return result;
-}
-var mean = (points) => ({
-  x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
-  y: points.reduce((sum, p) => sum + p.y, 0) / points.length
-});
-function placeNew(existing, cards, ties) {
-  const present = new Set(cards.map((card) => card.path));
-  const places = Object.fromEntries(Object.entries(existing).filter(([path3]) => present.has(path3)));
-  const linked = neighbours(ties.filter((tie) => present.has(tie.a) && present.has(tie.b)));
-  const missing = new Map(cards.filter((card) => !places[card.path]).map((card) => [card.path, card.group]));
-  if (!missing.size) return places;
-  const group = new Map(cards.map((card) => [card.path, card.group]));
-  const near = (path3) => (linked.get(path3) ?? []).filter((other) => places[other]);
-  while (missing.size) {
-    const [path3] = [...missing.keys()].sort((a, b) => near(b).length - near(a).length || (linked.get(b)?.length ?? 0) - (linked.get(a)?.length ?? 0) || a.localeCompare(b));
-    const around = near(path3).map((other) => places[other]);
-    const all = Object.values(places);
-    const same = Object.keys(places).filter((other) => group.get(other) === missing.get(path3)).map((other) => places[other]);
-    let wanted = { x: 0, y: 0 };
-    if (around.length) wanted = mean(around);
-    else if (same.length) wanted = mean(same);
-    else if (all.length) wanted = { x: Math.max(...all.map((p) => p.x)) + 2 * CELL.x, y: mean(all).y };
-    places[path3] = freeNear(all, wanted);
-    missing.delete(path3);
-  }
-  return places;
-}
-function arrange(existing, cards, ties) {
-  const start = placeNew(Object.fromEntries(Object.entries(existing).filter(([, place]) => place.pinned)), cards, ties);
-  const paths = cards.map((card) => card.path).sort();
-  const present = new Set(paths), group = new Map(cards.map((card) => [card.path, card.group]));
-  const points = new Map(paths.map((path3) => [path3, { x: start[path3].x, y: start[path3].y }]));
-  const links = ties.filter((tie) => present.has(tie.a) && present.has(tie.b));
-  const steps = paths.length > 400 ? 60 : 200;
-  for (let step = 0; step < steps; step++) {
-    const moves = new Map(paths.map((path3) => [path3, { x: 0, y: 0 }]));
-    for (let i = 0; i < paths.length; i++) {
-      for (let j = i + 1; j < paths.length; j++) {
-        const p = points.get(paths[i]), q = points.get(paths[j]);
-        const dx = p.x - q.x || (i - j) * 0.1, dy = p.y - q.y || 0.1;
-        const distance = Math.max(40, Math.hypot(dx, dy));
-        const force = 6e4 / (distance * distance) - (group.get(paths[i]) && group.get(paths[i]) === group.get(paths[j]) ? distance / 4e3 : distance / 2e4);
-        const x = dx / distance * force, y = dy / distance * force;
-        moves.get(paths[i]).x += x;
-        moves.get(paths[i]).y += y;
-        moves.get(paths[j]).x -= x;
-        moves.get(paths[j]).y -= y;
-      }
-    }
-    for (const { a, b } of links) {
-      const p = points.get(a), q = points.get(b);
-      const distance = Math.hypot(p.x - q.x, p.y - q.y) || 1, pull = (distance - CELL.x) * 0.06;
-      const x = (p.x - q.x) / distance * pull, y = (p.y - q.y) / distance * pull;
-      moves.get(a).x -= x;
-      moves.get(a).y -= y;
-      moves.get(b).x += x;
-      moves.get(b).y += y;
-    }
-    const limit = 60 * (1 - step / steps) + 2;
-    for (const path3 of paths) {
-      if (existing[path3]?.pinned) continue;
-      const move = moves.get(path3), size = Math.hypot(move.x, move.y) || 1, scale = Math.min(size, limit) / size;
-      const point = points.get(path3);
-      point.x += move.x * scale;
-      point.y += move.y * scale;
-    }
-  }
-  const result = {};
-  for (const path3 of paths) if (existing[path3]?.pinned) result[path3] = existing[path3];
-  const degree = neighbours(links);
-  for (const path3 of paths.filter((path4) => !result[path4]).sort((a, b) => (degree.get(b)?.length ?? 0) - (degree.get(a)?.length ?? 0) || a.localeCompare(b))) {
-    result[path3] = freeNear(Object.values(result), points.get(path3));
-  }
-  return result;
-}
-
-// src/log/network.ts
+// src/log/lines.ts
 var SVG = "http://www.w3.org/2000/svg";
-var zooms = { min: 0.15, max: 2 };
-var center = (place) => ({ x: place.x + CARD.width / 2, y: place.y + CARD.height / 2 });
+var LINES = [
+  ["applies", "applies"],
+  ["special case of", "special case of"],
+  ["supports", "supports"],
+  ["contradicts", "contradicts"],
+  ["same idea as", "same idea as"],
+  ["", "mentions"]
+];
+function drawn({ source, target, relation }) {
+  return relation === "generalizes" ? { from: target, to: source, relation: "special case of" } : { from: source, to: target, relation };
+}
+var midway = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+var direct = (start, end) => ({ start, pull: midway(start, end), end });
+var along = ({ start, pull, end }, t) => ({
+  x: (1 - t) ** 2 * start.x + 2 * t * (1 - t) * pull.x + t ** 2 * end.x,
+  y: (1 - t) ** 2 * start.y + 2 * t * (1 - t) * pull.y + t ** 2 * end.y
+});
+var middle = (route2) => along(route2, 0.5);
 function border(from, to) {
   const dx = to.x - from.x, dy = to.y - from.y;
   if (!dx && !dy) return from;
   const scale = Math.min(dx ? (CARD.width / 2 + 4) / Math.abs(dx) : Infinity, dy ? (CARD.height / 2 + 4) / Math.abs(dy) : Infinity, 0.5);
   return { x: from.x + dx * scale, y: from.y + dy * scale };
 }
+function route(from, to, others) {
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  const straight = direct(border(from, to), border(to, from));
+  if (!length) return straight;
+  const side = { x: -(to.y - from.y) / length, y: (to.x - from.x) / length };
+  const crossed = (way) => others.filter((card) => {
+    for (let step = 1; step < 32; step++) {
+      const point = along(way, step / 32);
+      if (Math.abs(point.x - card.x) < CARD.width / 2 + 6 && Math.abs(point.y - card.y) < CARD.height / 2 + 6) return true;
+    }
+    return false;
+  }).length;
+  let best = straight, fewest = crossed(straight);
+  const bend = CARD.width * Math.abs(side.x) + CARD.height * Math.abs(side.y) + 50;
+  for (const size of [bend, -bend, 1.6 * bend, -1.6 * bend]) {
+    if (!fewest) break;
+    const center2 = midway(from, to), pull = { x: center2.x + side.x * size, y: center2.y + side.y * size };
+    const way = { start: border(from, pull), pull, end: border(to, pull) }, count = crossed(way);
+    if (count < fewest) {
+      best = way;
+      fewest = count;
+    }
+  }
+  return best;
+}
+function shape(relation, way) {
+  const { start, pull, end } = way, center2 = middle(way);
+  const from = (a, b) => {
+    const angle = Math.atan2(b.y - a.y, b.x - a.x), cos = Math.cos(angle), sin = Math.sin(angle);
+    return (origin, ahead, aside) => `${round(origin.x + ahead * cos - aside * sin)} ${round(origin.y + ahead * sin + aside * cos)}`;
+  };
+  const whole = from(start, end), tip = from(pull, end);
+  const line2 = (aside = 0) => `M ${whole(start, 0, aside)} Q ${whole(pull, 0, aside)} ${whole(end, 0, aside)}`;
+  switch (relation) {
+    case "applies":
+      return { line: line2(), head: `M ${tip(end, -12, 7)} L ${tip(end, 0, 0)} L ${tip(end, -12, -7)}` };
+    case "special case of":
+    case "supports":
+      return { line: line2(), head: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z` };
+    case "contradicts":
+      return { line: line2(), head: `M ${whole(center2, -6, -6)} L ${whole(center2, 6, 6)} M ${whole(center2, -6, 6)} L ${whole(center2, 6, -6)}` };
+    case "same idea as":
+      return { line: `${line2(-3)} ${line2(3)}`, head: "" };
+    default:
+      return { line: line2(), head: "" };
+  }
+}
+var round = (value) => Math.round(value * 100) / 100;
+function lineGroup(relation) {
+  const group = document.createElementNS(SVG, "g");
+  group.classList.add("research-log-line", relation ? `is-${relation.replace(/ /g, "-")}` : "is-mention");
+  for (const part of ["hit", "shown", "head"]) {
+    const path3 = document.createElementNS(SVG, "path");
+    path3.classList.add(`research-log-line-${part}`);
+    group.appendChild(path3);
+  }
+  return group;
+}
+function reshape(group, relation, way) {
+  const { line: line2, head } = shape(relation, way);
+  const [hit, shown, tip] = Array.from(group.querySelectorAll("path"));
+  hit?.setAttribute("d", shape("", way).line);
+  shown?.setAttribute("d", line2);
+  tip?.setAttribute("d", head);
+}
+function legend(parent, open, toggled) {
+  const box = parent.createEl("details", { cls: "research-log-legend" });
+  box.open = open;
+  box.createEl("summary", { text: "Legend" });
+  box.addEventListener("toggle", () => toggled(box.open));
+  for (const [relation, meaning] of LINES) {
+    const row = box.createDiv({ cls: "research-log-legend-row" });
+    const svg = document.createElementNS(SVG, "svg");
+    for (const [name, value] of [["width", "56"], ["height", "18"], ["viewBox", "0 0 56 18"], ["aria-hidden", "true"]]) svg.setAttribute(name, value);
+    const group = lineGroup(relation);
+    reshape(group, relation, direct({ x: 2, y: 9 }, { x: 54, y: 9 }));
+    svg.appendChild(group);
+    row.appendChild(svg);
+    row.createEl("span", { text: meaning });
+  }
+  box.createEl("small", { text: "Read along the arrow: A \u2192 B means \u201CA applies B\u201D." });
+}
+
+// src/log/network.ts
+var SVG2 = "http://www.w3.org/2000/svg";
+var zooms = { min: 0.15, max: 2 };
+var center = (place) => ({ x: place.x + CARD.width / 2, y: place.y + CARD.height / 2 });
 var Network = class {
   constructor(el, store, select, selectEdge, selectedEdge, confirmArrange) {
     this.store = store;
@@ -1683,7 +1795,7 @@ var Network = class {
     this.entries = [];
     this.stage = el.createDiv({ cls: "research-log-stage" });
     this.world = this.stage.createDiv({ cls: "research-log-world" });
-    this.svg = document.createElementNS(SVG, "svg");
+    this.svg = document.createElementNS(SVG2, "svg");
     this.svg.classList.add("research-log-lines");
     this.world.appendChild(this.svg);
     const tools = el.createDiv({ cls: "research-log-zoom" });
@@ -1698,6 +1810,12 @@ var Network = class {
       (0, import_obsidian6.setIcon)(button2, icon);
       button2.addEventListener("click", action);
     }
+    legend(el, store.state.legend, (open) => {
+      if (store.state.legend !== open) {
+        store.state.legend = open;
+        store.save();
+      }
+    });
     this.pan();
     this.draw();
   }
@@ -1755,39 +1873,27 @@ var Network = class {
     card.style.transform = `translate(${place.x}px, ${place.y}px)`;
   }
   line(edge, matches) {
-    const main = mainConnection(edge);
-    const group = document.createElementNS(SVG, "g");
-    group.classList.add("research-log-line", main.relation ? `is-${main.relation.replace(/ /g, "-")}` : "is-mention");
+    const { from, to, relation } = drawn(mainConnection(edge));
+    const group = lineGroup(relation);
     if (!matches.has(edge.a) || !matches.has(edge.b)) group.classList.add("is-dimmed");
-    for (const cls of ["research-log-line-hit", "research-log-line-shown"]) {
-      const path3 = document.createElementNS(SVG, "path");
-      path3.classList.add(cls);
-      group.appendChild(path3);
-    }
-    const label = document.createElementNS(SVG, "text");
-    label.textContent = `${main.relation || "mentions"}${edge.connections.length > 1 ? ` +${edge.connections.length - 1}` : ""}`;
+    const label = document.createElementNS(SVG2, "text");
+    label.textContent = `${relation || "mentions"}${edge.connections.length > 1 ? ` +${edge.connections.length - 1}` : ""}`;
     group.appendChild(label);
-    const names = [main.source, main.target].map((path3) => this.store.log.entries.get(path3)?.label ?? path3);
-    activate(group, `${names[0]} ${main.relation || "mentions"} ${names[1]}`, () => this.selectEdge(edge));
+    const names = [from, to].map((path3) => this.store.log.entries.get(path3)?.label ?? path3);
+    activate(group, `${names[0]} ${relation || "mentions"} ${names[1]}`, () => this.selectEdge(edge));
     this.lines.set(edge.key, group);
     this.svg.appendChild(group);
     this.drawLine(edge);
   }
   drawLine(edge) {
-    const main = mainConnection(edge), group = this.lines.get(edge.key);
+    const line2 = drawn(mainConnection(edge)), group = this.lines.get(edge.key);
     if (!group) return;
-    const from = center(this.place(main.source)), to = center(this.place(main.target));
-    const start = border(from, to), end = border(to, from);
-    const directed = main.relation in RELATIONS && !["contradicts", "same idea as"].includes(main.relation);
-    const angle = Math.atan2(end.y - start.y, end.x - start.x);
-    const side = (turn) => `${end.x - 9 * Math.cos(angle + turn)} ${end.y - 9 * Math.sin(angle + turn)}`;
-    const straight = `M ${start.x} ${start.y} L ${end.x} ${end.y}`;
-    const [hit, shown] = Array.from(group.querySelectorAll("path"));
-    hit?.setAttribute("d", straight);
-    shown?.setAttribute("d", directed ? `${straight} M ${side(0.45)} L ${end.x} ${end.y} L ${side(-0.45)}` : straight);
+    const others = this.entries.filter((entry) => entry.path !== edge.a && entry.path !== edge.b).map((entry) => center(this.place(entry.path)));
+    const way = route(center(this.place(line2.from)), center(this.place(line2.to)), others), at = middle(way);
+    reshape(group, line2.relation, way);
     const label = group.querySelector("text");
-    label?.setAttribute("x", String((start.x + end.x) / 2));
-    label?.setAttribute("y", String((start.y + end.y) / 2 - 5));
+    label?.setAttribute("x", String(at.x));
+    label?.setAttribute("y", String(at.y - 11));
   }
   /** Emphasizes the selected or hovered entry with what it connects to. */
   highlight(hovered) {
@@ -1826,8 +1932,10 @@ var Network = class {
         card.removeEventListener("pointermove", move);
         card.removeEventListener("pointerup", end);
         card.removeEventListener("pointercancel", end);
-        if (moved) this.store.save();
-        else if (last.type === "pointerup") this.select(entry.path);
+        if (moved) {
+          this.store.save();
+          for (const edge of this.edges) this.drawLine(edge);
+        } else if (last.type === "pointerup") this.select(entry.path);
       };
       card.addEventListener("pointermove", move);
       card.addEventListener("pointerup", end);
@@ -1893,10 +2001,10 @@ var Network = class {
   reveal(path3) {
     const place = this.place(path3), { clientWidth: width, clientHeight: height } = this.stage;
     if (!place || !width) return;
-    const { x, y, zoom } = this.camera(), middle = center(place);
-    const seen = { x: middle.x * zoom + x, y: middle.y * zoom + y };
+    const { x, y, zoom } = this.camera(), middle2 = center(place);
+    const seen = { x: middle2.x * zoom + x, y: middle2.y * zoom + y };
     if (seen.x > 60 && seen.y > 40 && seen.x < width - 60 && seen.y < height - 40) return;
-    this.store.state.camera = { zoom, x: width / 2 - middle.x * zoom, y: height / 2 - middle.y * zoom };
+    this.store.state.camera = { zoom, x: width / 2 - middle2.x * zoom, y: height / 2 - middle2.y * zoom };
     this.apply();
     this.store.save();
   }
@@ -2597,12 +2705,6 @@ function draftOf(review) {
     topics: strings2(review.topics).join(", ")
   };
 }
-function dropLink(review, draft, id) {
-  draft.links.delete(id);
-  const links = records2(review.links), idea = links.find((link) => link.id === id)?.idea;
-  const row = records2(review.ideas).find((item) => item.id === idea);
-  if (row && row.core !== true && !links.some((link) => link.idea === idea && draft.links.has(text2(link.id)))) draft.items.delete(text2(idea));
-}
 function decisionOf(review, draft) {
   const kept = (rows, set) => rows.map((row) => text2(row.id)).filter((id) => set.has(id));
   const decision = { id: review.id, decision: "approved" };
@@ -2842,7 +2944,7 @@ var ReviewsView = class extends import_obsidian10.ItemView {
           const linkId = text2(link.id);
           this.link(body, link, draft.links.has(linkId), (value) => {
             if (value) draft.links.add(linkId);
-            else dropLink(review, draft, linkId);
+            else draft.links.delete(linkId);
           });
         }
       }

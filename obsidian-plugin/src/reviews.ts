@@ -48,14 +48,6 @@ export function draftOf(review: RecordValue): Draft {
   };
 }
 
-/** Untick a link; an idea shown only because of its links goes with the last of them. */
-export function dropLink(review: RecordValue, draft: Draft, id: string): void {
-  draft.links.delete(id);
-  const links = records(review.links), idea = links.find(link => link.id === id)?.idea;
-  const row = records(review.ideas).find(item => item.id === idea);
-  if (row && row.core !== true && !links.some(link => link.idea === idea && draft.links.has(text(link.id)))) draft.items.delete(text(idea));
-}
-
 export function decisionOf(review: RecordValue, draft: Draft): RecordValue {
   const kept = (rows: RecordValue[], set: Set<string>) => rows.map(row => text(row.id)).filter(id => set.has(id));
   const decision: RecordValue = { id: review.id, decision: 'approved' };
@@ -252,7 +244,7 @@ export class ReviewsView extends ItemView {
       if (kept || !whole) {
         for (const link of own) {
           const linkId = text(link.id);
-          this.link(body, link, draft.links.has(linkId), value => { if (value) draft.links.add(linkId); else dropLink(review, draft, linkId); });
+          this.link(body, link, draft.links.has(linkId), value => { if (value) draft.links.add(linkId); else draft.links.delete(linkId); });
         }
       }
     }

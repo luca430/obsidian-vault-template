@@ -4,14 +4,14 @@
 
 Run on Linux (WSL2) with synthetic PDFs, a mocked Zotero and mocked agents:
 
-- **Python: 287 tests.** They cover complete updates from documents to notes; that an update
+- **Python: 288 tests.** They cover complete updates from documents to notes; that an update
   writes no note before approval; links that wait for the other note; concepts from three
   works, with own chapters counted once; leads that develop in place; additions to existing
   concepts; edited, renamed and deleted notes; interrupted and resumed runs; allowance and
   retry limits; re-reading; paper choice; OCR and unread pages; quotes that are not on the
   cited page; invented sources; settings; both agent command lines; transactions, locks,
   backup, start over and restore.
-- **Plugin: 70 tests** with a mocked Obsidian: command arguments, native and WSL execution,
+- **Plugin: 74 tests** with a mocked Obsidian: command arguments, native and WSL execution,
   the guided sidebar, project setup and paper choice, reviews and their decisions, reading
   notes into the Research Log, stable card positions, stored state, and both views.
 - Ruff, the strict TypeScript check and the plugin build.
