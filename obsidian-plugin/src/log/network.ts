@@ -3,7 +3,7 @@ import { activate } from '../dom';
 import { badges } from './catalogue';
 import { LogStore } from './index';
 import { CARD, Place, Point, arrange, placeNew } from './layout';
-import { drawn, legend, lineGroup, middle, reshape, route } from './lines';
+import { Drawn, Route, drawn, legend, labels, lineGroup, reshape, route, spread } from './lines';
 import { Edge, Entry, KINDS, mainConnection, matching } from './model';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -17,7 +17,12 @@ export class Network {
   private svg: SVGSVGElement;
   private cards = new Map<string, HTMLElement>();
   private lines = new Map<string, SVGGElement>();
+  // Every edge, and those with a drawn relation; places never depend on what is hidden.
+  private ties: Edge[] = [];
   private edges: Edge[] = [];
+  private ways = new Map<string, Drawn & { way: Route }>();
+  // The same ways as drawn, with ends apart.
+  private final = new Map<string, Route>();
   private entries: Entry[] = [];
 
   constructor(
@@ -40,7 +45,7 @@ export class Network {
       button.setAttribute('aria-label', label); setIcon(button, icon);
       button.addEventListener('click', action);
     }
-    legend(el, store.state.legend, open => { if (store.state.legend !== open) { store.state.legend = open; store.save(); } });
+    legend(el, store.state, () => store.save(), () => { store.save(); this.draw(); });
     this.pan();
     this.draw();
   }
@@ -50,17 +55,22 @@ export class Network {
     const { state, log } = this.store;
     this.entries = [...log.entries.values()].filter(entry => entry.kind !== 'question');
     const shown = new Set(this.entries.map(entry => entry.path));
-    this.edges = log.edges.filter(edge => shown.has(edge.a) && shown.has(edge.b));
+    this.ties = log.edges.filter(edge => shown.has(edge.a) && shown.has(edge.b));
+    this.edges = this.ties.flatMap(edge => {
+      const connections = edge.connections.filter(connection => !state.hidden.includes(drawn(connection).relation));
+      return connections.length ? [{ ...edge, connections }] : [];
+    });
     const before = Object.keys(state.places).length;
     // Places of notes that are absent for a moment, as while syncing, are kept.
-    state.places = { ...state.places, ...placeNew(state.places, this.groups(), this.edges) };
+    state.places = { ...state.places, ...placeNew(state.places, this.groups(), this.ties) };
     if (Object.keys(state.places).length !== before) this.store.save();
     const focused = [...this.cards].find(([, card]) => card === document.activeElement)?.[0];
     for (const card of this.cards.values()) card.remove();
     for (const line of this.lines.values()) line.remove();
-    this.cards.clear(); this.lines.clear();
+    this.cards.clear(); this.lines.clear(); this.ways.clear(); this.final.clear();
     const matches = new Set(matching(log, state.filters, state.viewed).map(entry => entry.path));
     for (const edge of this.edges) this.line(edge, matches);
+    this.drawLines();
     for (const entry of this.entries) this.card(entry, matches.has(entry.path));
     if (focused) this.cards.get(focused)?.focus({ preventScroll: true });
     this.highlight();
@@ -107,17 +117,33 @@ export class Network {
     group.addEventListener('pointerleave', () => this.highlight());
     this.lines.set(edge.key, group);
     this.svg.appendChild(group);
-    this.drawLine(edge);
   }
 
-  private drawLine(edge: Edge): void {
-    const line = drawn(mainConnection(edge)), group = this.lines.get(edge.key);
-    if (!group) return;
-    const others = this.entries.filter(entry => entry.path !== edge.a && entry.path !== edge.b).map(entry => center(this.place(entry.path)));
-    const way = route(center(this.place(line.from)), center(this.place(line.to)), others), at = middle(way);
-    reshape(group, line.relation, way);
-    const label = group.querySelector('text');
-    label?.setAttribute('x', String(at.x)); label?.setAttribute('y', String(at.y - 11));
+  /** Puts the lines where the cards are. While a card moves, only its own find a new way. */
+  private drawLines(moved?: string): void {
+    for (const edge of this.edges) {
+      if (moved && edge.a !== moved && edge.b !== moved) continue;
+      const line = drawn(mainConnection(edge));
+      const others = this.entries.filter(entry => entry.path !== edge.a && entry.path !== edge.b).map(entry => center(this.place(entry.path)));
+      this.ways.set(edge.key, { ...line, way: route(center(this.place(line.from)), center(this.place(line.to)), others) });
+    }
+    const lines = [...this.ways];
+    const ways = spread(lines.map(([, { from, to, way }]) => ({ from: center(this.place(from)), to: center(this.place(to)), way })));
+    lines.forEach(([key, { relation }], index) => {
+      const group = this.lines.get(key);
+      if (group) reshape(group, relation, ways[index]);
+      this.final.set(key, ways[index]);
+    });
+    this.placeLabels();
+  }
+
+  /** Only emphasized lines show their label, so only those make room for each other. */
+  private placeLabels(): void {
+    const shown = [...this.lines].filter(([key, line]) => line.classList.contains('is-near') && this.final.has(key));
+    labels(shown.map(([key]) => this.final.get(key)!)).forEach((at, index) => {
+      const label = shown[index][1].querySelector('text');
+      label?.setAttribute('x', String(at.x)); label?.setAttribute('y', String(at.y - 11));
+    });
   }
 
   /** Emphasizes a card with its lines, or a line with its cards: what is pointed at, or else selected. */
@@ -129,6 +155,12 @@ export class Network {
       this.lines.get(item.key)?.classList.toggle('is-near', on);
       if (on) { near.add(item.a); near.add(item.b); }
     }
+    this.svg.classList.toggle('has-focus', near.size > 0);
+    this.placeLabels();
+    // Emphasized lines go on top; one that is already there is not moved under the pointer.
+    const raised = [...this.lines.values()].filter(line => line.classList.contains('is-near'));
+    const top = new Set<Element>(Array.from(this.svg.children).slice(-raised.length || Infinity));
+    if (raised.some(line => !top.has(line))) for (const line of raised) this.svg.appendChild(line);
     for (const [path, card] of this.cards) {
       card.classList.toggle('is-selected', !this.selectedEdge() && path === this.store.state.selected);
       card.classList.toggle('is-near', near.has(path));
@@ -150,12 +182,12 @@ export class Network {
         // A card put somewhere by hand stays there, also when the others are rearranged.
         this.store.state.places[entry.path] = { x: origin.x + dx / zoom, y: origin.y + dy / zoom, pinned: true };
         this.move(card, this.place(entry.path));
-        for (const edge of this.edges) if (edge.a === entry.path || edge.b === entry.path) this.drawLine(edge);
+        this.drawLines(entry.path);
       };
       const end = (last: PointerEvent) => {
         card.removeEventListener('pointermove', move);
         card.removeEventListener('pointerup', end); card.removeEventListener('pointercancel', end);
-        if (moved) { this.store.save(); for (const edge of this.edges) this.drawLine(edge); } else if (last.type === 'pointerup') this.select(entry.path);
+        if (moved) { this.store.save(); this.drawLines(); } else if (last.type === 'pointerup') this.select(entry.path);
       };
       card.addEventListener('pointermove', move);
       card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);
@@ -229,7 +261,7 @@ export class Network {
   }
 
   private rearrange(): void {
-    this.store.state.places = { ...this.store.state.places, ...arrange(this.store.state.places, this.groups(), this.edges) };
+    this.store.state.places = { ...this.store.state.places, ...arrange(this.store.state.places, this.groups(), this.ties) };
     this.store.state.camera = undefined;
     this.store.save(); this.draw();
   }

@@ -1429,6 +1429,183 @@ function arrange(existing, cards, ties) {
   return result;
 }
 
+// src/log/lines.ts
+var SVG = "http://www.w3.org/2000/svg";
+var LINES = [
+  ["applies", "applies"],
+  ["special case of", "special case of"],
+  ["supports", "supports"],
+  ["contradicts", "contradicts"],
+  ["same idea as", "same idea as"],
+  ["", "mentions"]
+];
+function drawn({ source, target, relation }) {
+  return relation === "generalizes" ? { from: target, to: source, relation: "special case of" } : { from: source, to: target, relation };
+}
+var midway = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+var direct = (start, end) => ({ start, pull: midway(start, end), end });
+var along = ({ start, pull, end }, t) => ({
+  x: (1 - t) ** 2 * start.x + 2 * t * (1 - t) * pull.x + t ** 2 * end.x,
+  y: (1 - t) ** 2 * start.y + 2 * t * (1 - t) * pull.y + t ** 2 * end.y
+});
+var middle = (route2) => along(route2, 0.5);
+function border(from, to) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  if (!dx && !dy) return from;
+  const scale = Math.min(dx ? (CARD.width / 2 + 4) / Math.abs(dx) : Infinity, dy ? (CARD.height / 2 + 4) / Math.abs(dy) : Infinity, 0.5);
+  return { x: from.x + dx * scale, y: from.y + dy * scale };
+}
+function route(from, to, others) {
+  const length = Math.hypot(to.x - from.x, to.y - from.y);
+  const straight = direct(border(from, to), border(to, from));
+  if (!length) return straight;
+  const side = { x: -(to.y - from.y) / length, y: (to.x - from.x) / length };
+  const crossed = (way) => others.filter((card) => {
+    for (let step = 1; step < 32; step++) {
+      const point = along(way, step / 32);
+      if (Math.abs(point.x - card.x) < CARD.width / 2 + 6 && Math.abs(point.y - card.y) < CARD.height / 2 + 6) return true;
+    }
+    return false;
+  }).length;
+  let best = straight, fewest = crossed(straight);
+  const bend = CARD.width * Math.abs(side.x) + CARD.height * Math.abs(side.y) + 50;
+  for (const size of [bend, -bend, 1.6 * bend, -1.6 * bend]) {
+    if (!fewest) break;
+    const center2 = midway(from, to), pull = { x: center2.x + side.x * size, y: center2.y + side.y * size };
+    const way = { start: border(from, pull), pull, end: border(to, pull) }, count = crossed(way);
+    if (count < fewest) {
+      best = way;
+      fewest = count;
+    }
+  }
+  return best;
+}
+function apart(wanted, gap, half) {
+  const blocks = [];
+  wanted.forEach((value, index) => {
+    let block = { sum: value - index * gap, count: 1 };
+    for (let last = blocks.at(-1); last && last.sum / last.count > block.sum / block.count; last = blocks.at(-1)) {
+      block = { sum: block.sum + last.sum, count: block.count + last.count };
+      blocks.pop();
+    }
+    blocks.push(block);
+  });
+  const first = blocks.flatMap(({ sum, count }) => Array(count).fill(sum / count));
+  return first.map((value, index) => Math.min(half - (wanted.length - 1) * gap, Math.max(-half, value)) + index * gap);
+}
+function spread(lines) {
+  const sides = /* @__PURE__ */ new Map();
+  const ways = lines.map(({ way }) => ({ ...way }));
+  lines.forEach(({ from, to, way }, line2) => {
+    for (const [end, card] of [["start", from], ["end", to]]) {
+      const dx = (way[end].x - card.x) / (CARD.width / 2 + 4), dy = (way[end].y - card.y) / (CARD.height / 2 + 4);
+      const axis = Math.abs(dy) >= Math.abs(dx) ? "x" : "y";
+      const key = `${card.x} ${card.y} ${axis} ${Math.sign(axis === "x" ? dy : dx)}`;
+      sides.set(key, [...sides.get(key) ?? [], { line: line2, end, card, axis }]);
+    }
+  });
+  for (const side of sides.values()) {
+    if (side.length < 2) continue;
+    const { card, axis } = side[0], half = (axis === "x" ? CARD.width : CARD.height) / 2 - 8;
+    const at = ({ line: line2, end }) => lines[line2].way[end][axis] - card[axis];
+    side.sort((a, b) => at(a) - at(b) || a.line - b.line);
+    apart(side.map(at), Math.min(22, 2 * half / (side.length - 1)), half).forEach((value, index) => {
+      const { line: line2, end } = side[index];
+      ways[line2][end] = { ...ways[line2][end], [axis]: card[axis] + value };
+    });
+  }
+  return ways.map((way, line2) => {
+    const { start, pull, end } = lines[line2].way, center2 = midway(start, end);
+    return pull.x === center2.x && pull.y === center2.y ? direct(way.start, way.end) : way;
+  });
+}
+function labels2(ways) {
+  const placed = [];
+  for (const way of ways) {
+    const spots = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8].map((part) => along(way, part));
+    placed.push(spots.find((spot) => placed.every((other) => Math.abs(spot.x - other.x) > 110 || Math.abs(spot.y - other.y) > 18)) ?? spots[0]);
+  }
+  return placed;
+}
+function shape(relation, way) {
+  const { start, pull, end } = way, center2 = middle(way);
+  const from = (a, b) => {
+    const angle = Math.atan2(b.y - a.y, b.x - a.x), cos = Math.cos(angle), sin = Math.sin(angle);
+    return (origin, ahead, aside) => `${round(origin.x + ahead * cos - aside * sin)} ${round(origin.y + ahead * sin + aside * cos)}`;
+  };
+  const whole = from(start, end), tip = from(pull, end);
+  const line2 = (aside = 0) => `M ${whole(start, 0, aside)} Q ${whole(pull, 0, aside)} ${whole(end, 0, aside)}`;
+  switch (relation) {
+    case "applies":
+      return { line: line2(), head: `M ${tip(end, -12, 7)} L ${tip(end, 0, 0)} L ${tip(end, -12, -7)}` };
+    case "special case of":
+    case "supports":
+      return { line: line2(), head: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z` };
+    case "contradicts":
+      return { line: line2(), head: `M ${whole(center2, -6, -6)} L ${whole(center2, 6, 6)} M ${whole(center2, -6, 6)} L ${whole(center2, 6, -6)}` };
+    case "same idea as":
+      return { line: `${line2(-3)} ${line2(3)}`, head: "" };
+    default:
+      return { line: line2(), head: "" };
+  }
+}
+var round = (value) => Math.round(value * 100) / 100;
+function lineGroup(relation) {
+  const group = document.createElementNS(SVG, "g");
+  group.classList.add("research-log-line", relation ? `is-${relation.replace(/ /g, "-")}` : "is-mention");
+  for (const part of ["hit", "shown", "head"]) {
+    const path3 = document.createElementNS(SVG, "path");
+    path3.classList.add(`research-log-line-${part}`);
+    group.appendChild(path3);
+  }
+  return group;
+}
+function reshape(group, relation, way) {
+  const { line: line2, head } = shape(relation, way);
+  const [hit, shown, tip] = Array.from(group.querySelectorAll("path"));
+  hit?.setAttribute("d", shape("", way).line);
+  shown?.setAttribute("d", line2);
+  tip?.setAttribute("d", head);
+}
+function legend(parent, state, folded, chosen) {
+  const box = parent.createEl("details", { cls: "research-log-legend" });
+  box.open = state.legend;
+  const summary = box.createEl("summary");
+  const title = () => summary.setText(state.hidden.length ? `Legend \xB7 ${state.hidden.length} hidden` : "Legend");
+  title();
+  box.addEventListener("toggle", () => {
+    if (state.legend !== box.open) {
+      state.legend = box.open;
+      folded();
+    }
+  });
+  for (const [relation, meaning] of LINES) {
+    const row = box.createEl("label", { cls: "research-log-legend-row" });
+    const input = row.createEl("input", { type: "checkbox" });
+    input.checked = !state.hidden.includes(relation);
+    input.setAttribute("aria-label", `Show lines: ${meaning}`);
+    input.addEventListener("change", () => {
+      state.hidden = LINES.map(([key]) => key).filter((key) => key === relation ? !input.checked : state.hidden.includes(key));
+      title();
+      chosen();
+    });
+    const svg = document.createElementNS(SVG, "svg");
+    for (const [name, value] of [["width", "56"], ["height", "18"], ["viewBox", "0 0 56 18"], ["aria-hidden", "true"]]) svg.setAttribute(name, value);
+    const group = lineGroup(relation);
+    reshape(group, relation, direct({ x: 2, y: 9 }, { x: 54, y: 9 }));
+    svg.appendChild(group);
+    row.appendChild(svg);
+    row.createEl("span", { text: meaning });
+  }
+  box.createEl("small", { text: "Read along the arrow: A \u2192 B means \u201CA applies B\u201D." });
+  const marks = box.createDiv({ cls: "research-log-legend-marks" });
+  for (const [cls, text3, meaning] of [["research-log-new", "", "new or changed since you opened it"], ["research-log-badge", "? 2", "open questions"]]) {
+    const row = marks.createDiv({ cls: "research-log-legend-row" });
+    row.createEl("span", { cls, text: text3 });
+    row.createEl("span", { text: meaning });
+  }
+}
+
 // src/log/index.ts
 var emptyState = () => ({
   mode: "catalogue",
@@ -1439,6 +1616,7 @@ var emptyState = () => ({
   places: {},
   cell: { ...CELL },
   legend: true,
+  hidden: [],
   viewed: {},
   colors: {}
 });
@@ -1462,6 +1640,10 @@ function readState(value) {
     state.camera = { x: Number(camera.x), y: Number(camera.y), zoom: Math.min(2, Math.max(0.15, Number(camera.zoom))) };
   }
   if (value.legend === false) state.legend = false;
+  if (Array.isArray(value.hidden)) {
+    const hidden = value.hidden;
+    state.hidden = LINES.map(([relation]) => relation).filter((relation) => hidden.includes(relation));
+  }
   const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every((n) => Number.isFinite(n) && Number(n) > 0);
   const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;
   const scale = { x: CELL.x / cell.x, y: CELL.y / cell.y };
@@ -1669,117 +1851,6 @@ function catalogue(el, store, select) {
 
 // src/log/network.ts
 var import_obsidian6 = require("obsidian");
-
-// src/log/lines.ts
-var SVG = "http://www.w3.org/2000/svg";
-var LINES = [
-  ["applies", "applies"],
-  ["special case of", "special case of"],
-  ["supports", "supports"],
-  ["contradicts", "contradicts"],
-  ["same idea as", "same idea as"],
-  ["", "mentions"]
-];
-function drawn({ source, target, relation }) {
-  return relation === "generalizes" ? { from: target, to: source, relation: "special case of" } : { from: source, to: target, relation };
-}
-var midway = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-var direct = (start, end) => ({ start, pull: midway(start, end), end });
-var along = ({ start, pull, end }, t) => ({
-  x: (1 - t) ** 2 * start.x + 2 * t * (1 - t) * pull.x + t ** 2 * end.x,
-  y: (1 - t) ** 2 * start.y + 2 * t * (1 - t) * pull.y + t ** 2 * end.y
-});
-var middle = (route2) => along(route2, 0.5);
-function border(from, to) {
-  const dx = to.x - from.x, dy = to.y - from.y;
-  if (!dx && !dy) return from;
-  const scale = Math.min(dx ? (CARD.width / 2 + 4) / Math.abs(dx) : Infinity, dy ? (CARD.height / 2 + 4) / Math.abs(dy) : Infinity, 0.5);
-  return { x: from.x + dx * scale, y: from.y + dy * scale };
-}
-function route(from, to, others) {
-  const length = Math.hypot(to.x - from.x, to.y - from.y);
-  const straight = direct(border(from, to), border(to, from));
-  if (!length) return straight;
-  const side = { x: -(to.y - from.y) / length, y: (to.x - from.x) / length };
-  const crossed = (way) => others.filter((card) => {
-    for (let step = 1; step < 32; step++) {
-      const point = along(way, step / 32);
-      if (Math.abs(point.x - card.x) < CARD.width / 2 + 6 && Math.abs(point.y - card.y) < CARD.height / 2 + 6) return true;
-    }
-    return false;
-  }).length;
-  let best = straight, fewest = crossed(straight);
-  const bend = CARD.width * Math.abs(side.x) + CARD.height * Math.abs(side.y) + 50;
-  for (const size of [bend, -bend, 1.6 * bend, -1.6 * bend]) {
-    if (!fewest) break;
-    const center2 = midway(from, to), pull = { x: center2.x + side.x * size, y: center2.y + side.y * size };
-    const way = { start: border(from, pull), pull, end: border(to, pull) }, count = crossed(way);
-    if (count < fewest) {
-      best = way;
-      fewest = count;
-    }
-  }
-  return best;
-}
-function shape(relation, way) {
-  const { start, pull, end } = way, center2 = middle(way);
-  const from = (a, b) => {
-    const angle = Math.atan2(b.y - a.y, b.x - a.x), cos = Math.cos(angle), sin = Math.sin(angle);
-    return (origin, ahead, aside) => `${round(origin.x + ahead * cos - aside * sin)} ${round(origin.y + ahead * sin + aside * cos)}`;
-  };
-  const whole = from(start, end), tip = from(pull, end);
-  const line2 = (aside = 0) => `M ${whole(start, 0, aside)} Q ${whole(pull, 0, aside)} ${whole(end, 0, aside)}`;
-  switch (relation) {
-    case "applies":
-      return { line: line2(), head: `M ${tip(end, -12, 7)} L ${tip(end, 0, 0)} L ${tip(end, -12, -7)}` };
-    case "special case of":
-    case "supports":
-      return { line: line2(), head: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z` };
-    case "contradicts":
-      return { line: line2(), head: `M ${whole(center2, -6, -6)} L ${whole(center2, 6, 6)} M ${whole(center2, -6, 6)} L ${whole(center2, 6, -6)}` };
-    case "same idea as":
-      return { line: `${line2(-3)} ${line2(3)}`, head: "" };
-    default:
-      return { line: line2(), head: "" };
-  }
-}
-var round = (value) => Math.round(value * 100) / 100;
-function lineGroup(relation) {
-  const group = document.createElementNS(SVG, "g");
-  group.classList.add("research-log-line", relation ? `is-${relation.replace(/ /g, "-")}` : "is-mention");
-  for (const part of ["hit", "shown", "head"]) {
-    const path3 = document.createElementNS(SVG, "path");
-    path3.classList.add(`research-log-line-${part}`);
-    group.appendChild(path3);
-  }
-  return group;
-}
-function reshape(group, relation, way) {
-  const { line: line2, head } = shape(relation, way);
-  const [hit, shown, tip] = Array.from(group.querySelectorAll("path"));
-  hit?.setAttribute("d", shape("", way).line);
-  shown?.setAttribute("d", line2);
-  tip?.setAttribute("d", head);
-}
-function legend(parent, open, toggled) {
-  const box = parent.createEl("details", { cls: "research-log-legend" });
-  box.open = open;
-  box.createEl("summary", { text: "Legend" });
-  box.addEventListener("toggle", () => toggled(box.open));
-  for (const [relation, meaning] of LINES) {
-    const row = box.createDiv({ cls: "research-log-legend-row" });
-    const svg = document.createElementNS(SVG, "svg");
-    for (const [name, value] of [["width", "56"], ["height", "18"], ["viewBox", "0 0 56 18"], ["aria-hidden", "true"]]) svg.setAttribute(name, value);
-    const group = lineGroup(relation);
-    reshape(group, relation, direct({ x: 2, y: 9 }, { x: 54, y: 9 }));
-    svg.appendChild(group);
-    row.appendChild(svg);
-    row.createEl("span", { text: meaning });
-  }
-  box.createEl("small", { text: "Read along the arrow: A \u2192 B means \u201CA applies B\u201D." });
-}
-
-// src/log/network.ts
 var SVG2 = "http://www.w3.org/2000/svg";
 var zooms = { min: 0.15, max: 2 };
 var center = (place) => ({ x: place.x + CARD.width / 2, y: place.y + CARD.height / 2 });
@@ -1792,7 +1863,12 @@ var Network = class {
     this.clear = clear;
     this.cards = /* @__PURE__ */ new Map();
     this.lines = /* @__PURE__ */ new Map();
+    // Every edge, and those with a drawn relation; places never depend on what is hidden.
+    this.ties = [];
     this.edges = [];
+    this.ways = /* @__PURE__ */ new Map();
+    // The same ways as drawn, with ends apart.
+    this.final = /* @__PURE__ */ new Map();
     this.entries = [];
     this.stage = el.createDiv({ cls: "research-log-stage" });
     this.world = this.stage.createDiv({ cls: "research-log-world" });
@@ -1811,11 +1887,9 @@ var Network = class {
       (0, import_obsidian6.setIcon)(button2, icon);
       button2.addEventListener("click", action);
     }
-    legend(el, store.state.legend, (open) => {
-      if (store.state.legend !== open) {
-        store.state.legend = open;
-        store.save();
-      }
+    legend(el, store.state, () => store.save(), () => {
+      store.save();
+      this.draw();
     });
     this.pan();
     this.draw();
@@ -1825,17 +1899,24 @@ var Network = class {
     const { state, log } = this.store;
     this.entries = [...log.entries.values()].filter((entry) => entry.kind !== "question");
     const shown = new Set(this.entries.map((entry) => entry.path));
-    this.edges = log.edges.filter((edge) => shown.has(edge.a) && shown.has(edge.b));
+    this.ties = log.edges.filter((edge) => shown.has(edge.a) && shown.has(edge.b));
+    this.edges = this.ties.flatMap((edge) => {
+      const connections = edge.connections.filter((connection) => !state.hidden.includes(drawn(connection).relation));
+      return connections.length ? [{ ...edge, connections }] : [];
+    });
     const before = Object.keys(state.places).length;
-    state.places = { ...state.places, ...placeNew(state.places, this.groups(), this.edges) };
+    state.places = { ...state.places, ...placeNew(state.places, this.groups(), this.ties) };
     if (Object.keys(state.places).length !== before) this.store.save();
     const focused = [...this.cards].find(([, card]) => card === document.activeElement)?.[0];
     for (const card of this.cards.values()) card.remove();
     for (const line2 of this.lines.values()) line2.remove();
     this.cards.clear();
     this.lines.clear();
+    this.ways.clear();
+    this.final.clear();
     const matches = new Set(matching(log, state.filters, state.viewed).map((entry) => entry.path));
     for (const edge of this.edges) this.line(edge, matches);
+    this.drawLines();
     for (const entry of this.entries) this.card(entry, matches.has(entry.path));
     if (focused) this.cards.get(focused)?.focus({ preventScroll: true });
     this.highlight();
@@ -1886,17 +1967,32 @@ var Network = class {
     group.addEventListener("pointerleave", () => this.highlight());
     this.lines.set(edge.key, group);
     this.svg.appendChild(group);
-    this.drawLine(edge);
   }
-  drawLine(edge) {
-    const line2 = drawn(mainConnection(edge)), group = this.lines.get(edge.key);
-    if (!group) return;
-    const others = this.entries.filter((entry) => entry.path !== edge.a && entry.path !== edge.b).map((entry) => center(this.place(entry.path)));
-    const way = route(center(this.place(line2.from)), center(this.place(line2.to)), others), at = middle(way);
-    reshape(group, line2.relation, way);
-    const label = group.querySelector("text");
-    label?.setAttribute("x", String(at.x));
-    label?.setAttribute("y", String(at.y - 11));
+  /** Puts the lines where the cards are. While a card moves, only its own find a new way. */
+  drawLines(moved) {
+    for (const edge of this.edges) {
+      if (moved && edge.a !== moved && edge.b !== moved) continue;
+      const line2 = drawn(mainConnection(edge));
+      const others = this.entries.filter((entry) => entry.path !== edge.a && entry.path !== edge.b).map((entry) => center(this.place(entry.path)));
+      this.ways.set(edge.key, { ...line2, way: route(center(this.place(line2.from)), center(this.place(line2.to)), others) });
+    }
+    const lines = [...this.ways];
+    const ways = spread(lines.map(([, { from, to, way }]) => ({ from: center(this.place(from)), to: center(this.place(to)), way })));
+    lines.forEach(([key, { relation }], index) => {
+      const group = this.lines.get(key);
+      if (group) reshape(group, relation, ways[index]);
+      this.final.set(key, ways[index]);
+    });
+    this.placeLabels();
+  }
+  /** Only emphasized lines show their label, so only those make room for each other. */
+  placeLabels() {
+    const shown = [...this.lines].filter(([key, line2]) => line2.classList.contains("is-near") && this.final.has(key));
+    labels2(shown.map(([key]) => this.final.get(key))).forEach((at, index) => {
+      const label = shown[index][1].querySelector("text");
+      label?.setAttribute("x", String(at.x));
+      label?.setAttribute("y", String(at.y - 11));
+    });
   }
   /** Emphasizes a card with its lines, or a line with its cards: what is pointed at, or else selected. */
   highlight(hovered) {
@@ -1910,6 +2006,11 @@ var Network = class {
         near.add(item.b);
       }
     }
+    this.svg.classList.toggle("has-focus", near.size > 0);
+    this.placeLabels();
+    const raised = [...this.lines.values()].filter((line2) => line2.classList.contains("is-near"));
+    const top = new Set(Array.from(this.svg.children).slice(-raised.length || Infinity));
+    if (raised.some((line2) => !top.has(line2))) for (const line2 of raised) this.svg.appendChild(line2);
     for (const [path3, card] of this.cards) {
       card.classList.toggle("is-selected", !this.selectedEdge() && path3 === this.store.state.selected);
       card.classList.toggle("is-near", near.has(path3));
@@ -1929,7 +2030,7 @@ var Network = class {
         moved = true;
         this.store.state.places[entry.path] = { x: origin.x + dx / zoom, y: origin.y + dy / zoom, pinned: true };
         this.move(card, this.place(entry.path));
-        for (const edge of this.edges) if (edge.a === entry.path || edge.b === entry.path) this.drawLine(edge);
+        this.drawLines(entry.path);
       };
       const end = (last) => {
         card.removeEventListener("pointermove", move);
@@ -1937,7 +2038,7 @@ var Network = class {
         card.removeEventListener("pointercancel", end);
         if (moved) {
           this.store.save();
-          for (const edge of this.edges) this.drawLine(edge);
+          this.drawLines();
         } else if (last.type === "pointerup") this.select(entry.path);
       };
       card.addEventListener("pointermove", move);
@@ -2016,7 +2117,7 @@ var Network = class {
     this.store.save();
   }
   rearrange() {
-    this.store.state.places = { ...this.store.state.places, ...arrange(this.store.state.places, this.groups(), this.edges) };
+    this.store.state.places = { ...this.store.state.places, ...arrange(this.store.state.places, this.groups(), this.ties) };
     this.store.state.camera = void 0;
     this.store.save();
     this.draw();

@@ -1,6 +1,7 @@
 import { App, TAbstractFile, TFile, parseYaml } from 'obsidian';
 import { isRecord } from '../protocol';
 import { Filters, Group, Log, Parsed, Sort, buildLog, kindOf, noFilters, parseNote, splitNote } from './model';
+import { LINES } from './lines';
 import { CELL, FIRST_CELL, Places, Point } from './layout';
 
 /** What the plugin remembers about the Research Log. Everything else is in the notes. */
@@ -15,6 +16,8 @@ export interface LogState {
   // The grid the places were made for.
   cell: Point;
   legend: boolean;
+  // The relations whose lines are not drawn.
+  hidden: string[];
   camera?: { x: number; y: number; zoom: number };
   // The version of each entry when it was last opened.
   viewed: Record<string, string>;
@@ -22,7 +25,7 @@ export interface LogState {
   colors: Record<string, number>;
 }
 export const emptyState = (): LogState => ({
-  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, cell: { ...CELL }, legend: true, viewed: {}, colors: {},
+  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, cell: { ...CELL }, legend: true, hidden: [], viewed: {}, colors: {},
 });
 export const COLORS = ['blue', 'orange', 'green', 'purple', 'red', 'cyan', 'yellow', 'pink'];
 
@@ -46,6 +49,7 @@ export function readState(value: unknown): LogState {
     state.camera = { x: Number(camera.x), y: Number(camera.y), zoom: Math.min(2, Math.max(0.15, Number(camera.zoom))) };
   }
   if (value.legend === false) state.legend = false;
+  if (Array.isArray(value.hidden)) { const hidden: unknown[] = value.hidden; state.hidden = LINES.map(([relation]) => relation).filter(relation => hidden.includes(relation)); }
   // Places made for another grid are spread to this one: the same picture with other gaps.
   const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every(n => Number.isFinite(n) && Number(n) > 0);
   const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;

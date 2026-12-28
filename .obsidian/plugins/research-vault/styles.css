@@ -96,6 +96,7 @@
 .research-log-line.is-contradicts .research-log-line-shown { stroke-dasharray: 7 4; }
 .research-log-line text { display: none; fill: currentColor; font-size: 12px; text-anchor: middle; paint-order: stroke; stroke: var(--background-primary); stroke-width: 4px; }
 .research-log-line.is-near text { display: block; }
+.research-log-lines.has-focus .research-log-line:not(.is-near) { opacity: 0.25; }
 .research-log-line.is-near :is(.research-log-line-shown, .research-log-line-head) { stroke-width: 3; }
 .research-log-line:focus-visible { outline: none; }
 .research-log-line:focus-visible .research-log-line-shown { stroke: var(--interactive-accent); stroke-width: 3; }
@@ -103,6 +104,10 @@
 .research-log-legend summary { cursor: pointer; font-weight: var(--font-semibold); }
 .research-log-legend-row { display: flex; align-items: center; gap: 8px; }
 .research-log-legend-row svg { flex: none; }
+.research-log-legend-row input { margin: 0; }
+.research-log-legend label { cursor: pointer; }
+.research-log-legend label:has(input:not(:checked)) > :not(input) { opacity: 0.4; }
+.research-log-legend-marks { border-block-start: 1px solid var(--background-modifier-border); padding-block-start: 4px; }
 .research-log-legend .research-log-line { cursor: default; }
 .research-log-legend :is(.research-log-line-shown, .research-log-line-head) { stroke-width: 1.5; }
 .research-log-legend .research-log-line-hit { pointer-events: none; }

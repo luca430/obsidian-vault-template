@@ -60,6 +60,60 @@ export function route(from: Point, to: Point, others: Point[]): Route {
   return best;
 }
 
+/** Values in order, moved as little as possible to stand `gap` apart within ±half. */
+function apart(wanted: number[], gap: number, half: number): number[] {
+  // Neighbours that would stand too close share the mean of what they want.
+  const blocks: { sum: number; count: number }[] = [];
+  wanted.forEach((value, index) => {
+    let block = { sum: value - index * gap, count: 1 };
+    for (let last = blocks.at(-1); last && last.sum / last.count > block.sum / block.count; last = blocks.at(-1)) {
+      block = { sum: block.sum + last.sum, count: block.count + last.count }; blocks.pop();
+    }
+    blocks.push(block);
+  });
+  const first = blocks.flatMap(({ sum, count }) => Array<number>(count).fill(sum / count));
+  return first.map((value, index) => Math.min(half - (wanted.length - 1) * gap, Math.max(-half, value)) + index * gap);
+}
+
+/** Lines that reach the same side of a card get places of their own there, in the order in
+ * which they arrive, so that their arrows can be told apart. Cards are given by their centers. */
+export function spread(lines: { from: Point; to: Point; way: Route }[]): Route[] {
+  const sides = new Map<string, { line: number; end: 'start' | 'end'; card: Point; axis: 'x' | 'y' }[]>();
+  const ways = lines.map(({ way }) => ({ ...way }));
+  lines.forEach(({ from, to, way }, line) => {
+    for (const [end, card] of [['start', from], ['end', to]] as const) {
+      const dx = (way[end].x - card.x) / (CARD.width / 2 + 4), dy = (way[end].y - card.y) / (CARD.height / 2 + 4);
+      const axis = Math.abs(dy) >= Math.abs(dx) ? 'x' : 'y';
+      const key = `${card.x} ${card.y} ${axis} ${Math.sign(axis === 'x' ? dy : dx)}`;
+      sides.set(key, [...sides.get(key) ?? [], { line, end, card, axis }]);
+    }
+  });
+  for (const side of sides.values()) {
+    if (side.length < 2) continue;
+    const { card, axis } = side[0], half = (axis === 'x' ? CARD.width : CARD.height) / 2 - 8;
+    const at = ({ line, end }: { line: number; end: 'start' | 'end' }) => lines[line].way[end][axis] - card[axis];
+    side.sort((a, b) => at(a) - at(b) || a.line - b.line);
+    apart(side.map(at), Math.min(22, 2 * half / (side.length - 1)), half).forEach((value, index) => {
+      const { line, end } = side[index];
+      ways[line][end] = { ...ways[line][end], [axis]: card[axis] + value };
+    });
+  }
+  return ways.map((way, line) => {
+    const { start, pull, end } = lines[line].way, center = midway(start, end);
+    return pull.x === center.x && pull.y === center.y ? direct(way.start, way.end) : way;
+  });
+}
+
+/** Where the labels of lines shown together stand: at the middle, or beside it when another is there. */
+export function labels(ways: Route[]): Point[] {
+  const placed: Point[] = [];
+  for (const way of ways) {
+    const spots = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8].map(part => along(way, part));
+    placed.push(spots.find(spot => placed.every(other => Math.abs(spot.x - other.x) > 110 || Math.abs(spot.y - other.y) > 18)) ?? spots[0]);
+  }
+  return placed;
+}
+
 export interface Shape { line: string; head: string }
 /** The paths of one line. The head is separate, so that dashes do not break it up. */
 export function shape(relation: string, way: Route): Shape {
@@ -100,14 +154,26 @@ export function reshape(group: SVGGElement, relation: string, way: Route): void 
   shown?.setAttribute('d', line); tip?.setAttribute('d', head);
 }
 
-/** Explains the lines; it folds away and stays as the user left it. */
-export function legend(parent: HTMLElement, open: boolean, toggled: (open: boolean) => void): void {
+/** What the legend remembers: whether it is unfolded, and the relations not drawn. */
+export interface LegendState { legend: boolean; hidden: string[] }
+
+/** Explains lines and marks, and chooses which lines are drawn. It stays as the user left it. */
+export function legend(parent: HTMLElement, state: LegendState, folded: () => void, chosen: () => void): void {
   const box = parent.createEl('details', { cls: 'research-log-legend' });
-  box.open = open;
-  box.createEl('summary', { text: 'Legend' });
-  box.addEventListener('toggle', () => toggled(box.open));
+  box.open = state.legend;
+  const summary = box.createEl('summary');
+  // Also said when folded: a missing line must not look like a missing link.
+  const title = () => summary.setText(state.hidden.length ? `Legend · ${state.hidden.length} hidden` : 'Legend');
+  title();
+  box.addEventListener('toggle', () => { if (state.legend !== box.open) { state.legend = box.open; folded(); } });
   for (const [relation, meaning] of LINES) {
-    const row = box.createDiv({ cls: 'research-log-legend-row' });
+    const row = box.createEl('label', { cls: 'research-log-legend-row' });
+    const input = row.createEl('input', { type: 'checkbox' });
+    input.checked = !state.hidden.includes(relation); input.setAttribute('aria-label', `Show lines: ${meaning}`);
+    input.addEventListener('change', () => {
+      state.hidden = LINES.map(([key]) => key).filter(key => key === relation ? !input.checked : state.hidden.includes(key));
+      title(); chosen();
+    });
     const svg = document.createElementNS(SVG, 'svg');
     for (const [name, value] of [['width', '56'], ['height', '18'], ['viewBox', '0 0 56 18'], ['aria-hidden', 'true']]) svg.setAttribute(name, value);
     const group = lineGroup(relation);
@@ -116,4 +182,9 @@ export function legend(parent: HTMLElement, open: boolean, toggled: (open: boole
     row.createEl('span', { text: meaning });
   }
   box.createEl('small', { text: 'Read along the arrow: A → B means “A applies B”.' });
+  const marks = box.createDiv({ cls: 'research-log-legend-marks' });
+  for (const [cls, text, meaning] of [['research-log-new', '', 'new or changed since you opened it'], ['research-log-badge', '? 2', 'open questions']]) {
+    const row = marks.createDiv({ cls: 'research-log-legend-row' });
+    row.createEl('span', { cls, text }); row.createEl('span', { text: meaning });
+  }
 }

@@ -32,7 +32,7 @@ export class Element {
     const child = new Element(tag); Object.assign(child, options); child.parentElement = this; this.children.push(child); return child;
   }
   createDiv(options?: Options): Element { return this.createEl('div', options); }
-  appendChild(child: Element): Element { child.parentElement = this; this.children.push(child); return child; }
+  appendChild(child: Element): Element { child.remove(); child.parentElement = this; this.children.push(child); return child; }
   remove(): void { if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(child => child !== this); }
   addClass(cls: string): void { this.classList.add(cls); }
   setAttribute(name: string, value: string): void { this.attributes[name] = value; }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { App, Element, TFile, WorkspaceLeaf } from 'obsidian';
 import { LogStore, emptyState, readState } from '../src/log/index';
 import { CARD, CELL, FIRST_CELL, Places, arrange, freeNear, placeNew } from '../src/log/layout';
-import { LINES, border, direct, drawn, middle, route, shape } from '../src/log/lines';
+import { LINES, border, direct, drawn, labels, middle, route, shape, spread } from '../src/log/lines';
 import { RELATIONS, buildLog, grouped, mainConnection, matching, noFilters, parseNote, plainText } from '../src/log/model';
 import { readable } from '../src/log/panel';
 import { LogHost, LogView } from '../src/log/view';
@@ -140,6 +140,7 @@ test('places saved for a closer grid are spread once, in the same arrangement', 
   assert.deepEqual(state.places, { a: { x: 0, y: 0 }, b: { x: 2 * CELL.x, y: -CELL.y, pinned: true } });
   assert.deepEqual([state.camera, state.legend, emptyState().legend], [undefined, false, true], 'the wider picture is shown whole');
   assert.deepEqual(readState(JSON.parse(JSON.stringify(state))).places, state.places);
+  assert.deepEqual(readState({ hidden: ['applies', 'x', 3, ''] }).hidden, ['applies', '']);
   assert.deepEqual(readState({ ...old, cell: { x: 0, y: 'no' } }).places, state.places);
 });
 
@@ -186,6 +187,12 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   press(0); assert.equal(log.state.selected, undefined); assert.ok(!texts(el).includes('Open note'));
   const legend = tree(el).find(node => node.classList.contains('research-log-legend'))!;
   assert.deepEqual(texts(legend).filter(text => LINES.some(([, meaning]) => meaning === text)), LINES.map(([, meaning]) => meaning));
+  const lines = () => tree(el).filter(node => node.classList.contains('research-log-line') && !legend.contains(node));
+  const all = lines().length, before = JSON.stringify(log.state.places), show = (label: string, on: boolean) => { const box = labelled(`Show lines: ${label}`); box.checked = on; box.events.get('change')!(); };
+  show('contradicts', false); assert.equal(lines().length, all - 1); assert.ok(texts(legend).includes('Legend · 1 hidden'));
+  show('applies', false); assert.ok(labelled('Balance mentions Author 1998'), 'the next kind of link between the two is shown instead');
+  assert.deepEqual([log.state.hidden, JSON.stringify(log.state.places)], [['applies', 'contradicts'], before]);
+  show('applies', true); show('contradicts', true); assert.deepEqual([lines().length, log.state.hidden], [all, []]);
   const places = JSON.stringify(log.state.places), search = labelled('Search entries');
   search.value = 'noise'; search.events.get('input')!();
   assert.equal(card().filter(node => node.classList.contains('is-dimmed')).length, 2, 'three notes mention it'); assert.equal(JSON.stringify(log.state.places), places);
@@ -217,6 +224,20 @@ test('a line bends around a card in its way, and only then', () => {
   for (const card of [left, between, right]) assert.ok(passes(card, [left, between, right]), 'between two columns');
   const row = route(from, { x: 2 * CELL.x, y: 0 }, [{ x: CELL.x, y: 0 }]); assert.ok(Math.abs(middle(row).y) > CARD.height / 2);
   assert.deepEqual(route(from, from, []).start, from);
+});
+
+test('lines that reach the same side of a card end apart, in order, and on the card', () => {
+  const to = { x: 0, y: 0 }, tied = (from: { x: number; y: number }) => ({ from, to, way: route(from, to, []) });
+  const below = [-1, 0, 1].map(column => tied({ x: column * 60, y: 3 * CELL.y })), ends = spread(below).map(way => way.end);
+  assert.ok(ends[1].x - ends[0].x >= 21.9 && ends[2].x - ends[1].x >= 21.9); assert.equal(new Set(ends.map(end => end.y)).size, 1);
+  const many = spread(Array.from({ length: 30 }, (_, i) => tied({ x: (i - 15) * 5, y: 3 * CELL.y }))).map(way => way.end.x);
+  assert.ok(many.every((x, i) => Math.abs(x) <= CARD.width / 2 && (!i || x > many[i - 1])));
+  assert.deepEqual(spread([tied({ x: 0, y: CELL.y })])[0], tied({ x: 0, y: CELL.y }).way, 'a single line stays centered');
+});
+
+test('labels of crossing lines do not cover each other', () => {
+  const [a, b] = labels([direct({ x: 0, y: 0 }, { x: 400, y: 400 }), direct({ x: 400, y: 0 }, { x: 0, y: 400 })]);
+  assert.deepEqual(a, { x: 200, y: 200 }); assert.ok(Math.abs(a.x - b.x) > 110 || Math.abs(a.y - b.y) > 18);
 });
 
 test('a line ends at the border of a card', () => {

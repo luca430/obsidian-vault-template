@@ -346,6 +346,8 @@ formulas and the notes that link to it.
   | *same idea as* | Pink, double line |
   | mentions (no stated relationship) | Gray, dotted |
 
+  Untick a relationship in the legend to hide its lines. Cards stay where they are.
+
   Two entries share one line. With several links it shows a contradiction first, then
   another stated relationship; `+1` counts the others.
 - Click a line to read the two statements it connects. A curved line only avoids a card
