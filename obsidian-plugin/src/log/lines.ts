@@ -169,7 +169,7 @@ export function legend(parent: HTMLElement, state: LegendState, folded: () => vo
   for (const [relation, meaning] of LINES) {
     const row = box.createEl('label', { cls: 'research-log-legend-row' });
     const input = row.createEl('input', { type: 'checkbox' });
-    input.checked = !state.hidden.includes(relation); input.setAttribute('aria-label', `Show lines: ${meaning}`);
+    input.checked = !state.hidden.includes(relation);
     input.addEventListener('change', () => {
       state.hidden = LINES.map(([key]) => key).filter(key => key === relation ? !input.checked : state.hidden.includes(key));
       title(); chosen();

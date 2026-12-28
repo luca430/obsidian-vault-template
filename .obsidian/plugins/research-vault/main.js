@@ -80,10 +80,19 @@ function markdown(app, text3, el, source, component, open) {
   }
   void import_obsidian.MarkdownRenderer.render(app, text3, el, source, component);
 }
+var names = 0;
+function named(el, name) {
+  const text3 = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+  text3.textContent = name;
+  text3.setAttribute("id", `research-vault-name-${++names}`);
+  text3.setAttribute("hidden", "");
+  el.appendChild(text3);
+  el.setAttribute("aria-labelledby", `research-vault-name-${names}`);
+}
 function activate(el, label, action) {
   el.setAttribute("role", "button");
   el.setAttribute("tabindex", "0");
-  el.setAttribute("aria-label", label);
+  named(el, label);
   el.addEventListener("click", action);
   el.addEventListener("keydown", (event) => {
     const key = event.key;
@@ -596,11 +605,11 @@ var StartOverModal = class extends import_obsidian3.Modal {
   details(el, plan) {
     const notes = strings(plan.generated_notes), additions = strings(plan.notes_with_your_additions), linked = strings(plan.personal_notes_with_links);
     el.createEl("p", { text: `${String(plan.files)} files will be deleted: ${notes.length} generated notes and ${String(plan.pipeline_files)} internal files.` });
-    const files = (title, text3, names) => {
-      if (!names.length) return;
+    const files = (title, text3, names2) => {
+      if (!names2.length) return;
       el.createEl("h3", { text: title });
       if (text3) el.createEl("p", { text: text3 });
-      el.createEl("pre", { text: redact(names.join("\n")), cls: "research-vault-diagnostic" });
+      el.createEl("pre", { text: redact(names2.join("\n")), cls: "research-vault-diagnostic" });
     };
     files("Generated notes you added to", "Your additions are deleted with them; they remain in the backup.", additions);
     files("Your notes with approved links", "The links stay and may point to notes that no longer exist.", linked);
@@ -1583,7 +1592,6 @@ function legend(parent, state, folded, chosen) {
     const row = box.createEl("label", { cls: "research-log-legend-row" });
     const input = row.createEl("input", { type: "checkbox" });
     input.checked = !state.hidden.includes(relation);
-    input.setAttribute("aria-label", `Show lines: ${meaning}`);
     input.addEventListener("change", () => {
       state.hidden = LINES.map(([key]) => key).filter((key) => key === relation ? !input.checked : state.hidden.includes(key));
       title();
@@ -1805,8 +1813,8 @@ var import_obsidian8 = require("obsidian");
 var import_obsidian5 = require("obsidian");
 function badges(el, store, entry) {
   if (entry.status && entry.status !== "in-progress") el.createEl("span", { text: STATUSES[entry.status], cls: `research-log-badge is-${entry.status}` });
-  if (entry.questions) el.createEl("span", { text: `? ${entry.questions}`, cls: "research-log-badge", title: "Open questions" });
-  if (store.isNew(entry.path)) el.createEl("span", { cls: "research-log-new", title: "New or changed since you last opened it" });
+  if (entry.questions) el.createEl("span", { text: `? ${entry.questions}`, cls: "research-log-badge" });
+  if (store.isNew(entry.path)) el.createEl("span", { cls: "research-log-new" });
 }
 function catalogue(el, store, select) {
   const { state, log } = store;
@@ -1837,7 +1845,7 @@ function catalogue(el, store, select) {
     for (const entry of branch.entries) {
       const row = details.createDiv({ cls: `research-log-row is-${entry.status ?? entry.kind}${state.selected === entry.path ? " is-selected" : ""}` });
       row.style.setProperty("--entry-color", store.color(entry.investigations[0]));
-      (0, import_obsidian5.setIcon)(row.createEl("span", { cls: "research-log-icon", title: KINDS[entry.kind].label }), KINDS[entry.kind].icon);
+      (0, import_obsidian5.setIcon)(row.createEl("span", { cls: "research-log-icon" }), KINDS[entry.kind].icon);
       const body = row.createDiv({ cls: "research-log-row-text" });
       body.createEl("span", { text: entry.label });
       if (entry.title !== entry.label) body.createEl("small", { text: entry.title });
@@ -1935,7 +1943,7 @@ var Network = class {
     card.style.width = `${CARD.width}px`;
     card.style.height = `${CARD.height}px`;
     const head = card.createDiv({ cls: "research-log-card-head" });
-    (0, import_obsidian6.setIcon)(head.createEl("span", { cls: "research-log-icon", title: KINDS[entry.kind].label }), KINDS[entry.kind].icon);
+    (0, import_obsidian6.setIcon)(head.createEl("span", { cls: "research-log-icon" }), KINDS[entry.kind].icon);
     head.createEl("span", { text: entry.label, cls: "research-log-card-label" });
     badges(head, this.store, entry);
     card.createDiv({ cls: "research-log-card-title", text: entry.title === entry.label ? KINDS[entry.kind].label : entry.title });
@@ -1944,7 +1952,7 @@ var Network = class {
     this.drag(card, entry);
     card.setAttribute("role", "button");
     card.setAttribute("tabindex", "0");
-    card.setAttribute("aria-label", `${KINDS[entry.kind].label}: ${entry.title}`);
+    named(card, `${KINDS[entry.kind].label}: ${entry.title}`);
     card.addEventListener("keydown", (event) => {
       if (event.key === "Enter") this.select(entry.path);
     });
@@ -1961,8 +1969,8 @@ var Network = class {
     const label = document.createElementNS(SVG2, "text");
     label.textContent = `${relation || "mentions"}${edge.connections.length > 1 ? ` +${edge.connections.length - 1}` : ""}`;
     group.appendChild(label);
-    const names = [from, to].map((path3) => this.store.log.entries.get(path3)?.label ?? path3);
-    activate(group, `${names[0]} ${relation || "mentions"} ${names[1]}`, () => this.selectEdge(edge));
+    const names2 = [from, to].map((path3) => this.store.log.entries.get(path3)?.label ?? path3);
+    activate(group, `${names2[0]} ${relation || "mentions"} ${names2[1]}`, () => this.selectEdge(edge));
     group.addEventListener("pointerenter", () => this.highlight({ edge: edge.key }));
     group.addEventListener("pointerleave", () => this.highlight());
     this.lines.set(edge.key, group);
@@ -2006,7 +2014,8 @@ var Network = class {
         near.add(item.b);
       }
     }
-    this.svg.classList.toggle("has-focus", near.size > 0);
+    if (!edge && focus && this.cards.has(focus)) near.add(focus);
+    this.world.classList.toggle("has-focus", near.size > 0);
     this.placeLabels();
     const raised = [...this.lines.values()].filter((line2) => line2.classList.contains("is-near"));
     const top = new Set(Array.from(this.svg.children).slice(-raised.length || Infinity));

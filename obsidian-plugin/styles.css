@@ -96,7 +96,9 @@
 .research-log-line.is-contradicts .research-log-line-shown { stroke-dasharray: 7 4; }
 .research-log-line text { display: none; fill: currentColor; font-size: 12px; text-anchor: middle; paint-order: stroke; stroke: var(--background-primary); stroke-width: 4px; }
 .research-log-line.is-near text { display: block; }
-.research-log-lines.has-focus .research-log-line:not(.is-near) { opacity: 0.25; }
+.research-log-world.has-focus .research-log-line:not(.is-near) { opacity: 0.25; }
+.research-log-world.has-focus .research-log-card:not(.is-near, .is-dimmed) { opacity: 0.35; }
+.research-log-card, .research-log-line { transition: opacity 120ms; }
 .research-log-line.is-near :is(.research-log-line-shown, .research-log-line-head) { stroke-width: 3; }
 .research-log-line:focus-visible { outline: none; }
 .research-log-line:focus-visible .research-log-line-shown { stroke: var(--interactive-accent); stroke-width: 3; }

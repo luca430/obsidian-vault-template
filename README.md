@@ -352,7 +352,7 @@ formulas and the notes that link to it.
   another stated relationship; `+1` counts the others.
 - Click a line to read the two statements it connects. A curved line only avoids a card
   that stands in between.
-- Point at a card or a line to highlight what it connects. Click an empty place to clear
+- Point at a card or a line to highlight what it connects; the rest fades. Click an empty place to clear
   the selection.
 - Cards never move by themselves. A new card appears next to what it connects to. A card
   you drag is pinned; **Rearrange all cards** moves only the others.

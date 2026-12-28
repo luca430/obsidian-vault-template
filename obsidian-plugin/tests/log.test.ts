@@ -158,7 +158,8 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   const host: LogHost = { openNote: path => { calls.push(path); }, setStatus: (path, status) => { calls.push([path, status]); }, newLead: () => {}, newQuestion: () => {}, confirm: (_t, _m, _l, proceed) => proceed() };
   const view = new LogView(new WorkspaceLeaf(vault), log as never, host); await view.onOpen(); await view.ready;
   const el = view.contentEl as unknown as Element;
-  const labelled = (label: string) => tree(el).find(node => node.attributes['aria-label'] === label)!;
+  const labelled = (label: string) => tree(el).find(node => node.attributes['aria-label'] === label
+    || (node.attributes['aria-labelledby'] && node.children.some(child => child.attributes.id === node.attributes['aria-labelledby'] && child.text === label)))!;
   labelled('Paper: First paper').events.get('click')!(); await settle();
   assert.ok(texts(el).includes('Linked from (3)')); assert.equal(log.isNew('Literature/First.md'), false);
   const status = labelled('Status of this entry'); status.value = 'reviewed'; status.events.get('change')!();
@@ -175,6 +176,9 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   assert.equal(near(), 1, 'the selected line');
   noise.events.get('pointerenter')!(); assert.ok(near() >= 1 && !other.classList.contains('is-near'), 'the lines of the card pointed at');
   other.events.get('pointerenter')!(); assert.ok(near() === 1 && labelled('Paper: Second paper').classList.contains('is-near'), 'a line with its cards');
+  const world = tree(el).find(node => node.classList.contains('research-log-world'))!, bright = () => card().filter(node => node.classList.contains('is-near')).length;
+  assert.deepEqual([world.classList.contains('has-focus'), bright()], [true, 2], 'the other cards fade');
+  const popups = tree(world).filter(node => node.attributes['aria-label'] || node.title); assert.deepEqual(popups, [], 'nothing pops up under the pointer');
   other.events.get('pointerleave')!();
   const stage = tree(el).find(node => node.classList.contains('research-log-stage'))!;
   const press = (x: number) => {
@@ -182,13 +186,13 @@ test('both modes share selection and filters; cards, lines and the panel follow 
     stage.events.get('pointermove')!({ clientX: x, clientY: 0 }); stage.events.get('pointerup')!({ type: 'pointerup' });
   };
   press(80); assert.equal(near(), 1, 'moving the view keeps the selection');
-  press(2); assert.equal(near(), 0); assert.ok(!texts(el).includes('↓ contradicts'));
+  press(2); assert.equal(near(), 0); assert.ok(!world.classList.contains('has-focus')); assert.ok(!texts(el).includes('↓ contradicts'));
   labelled('Paper: First paper').events.get('keydown')!({ key: 'Enter' }); assert.equal(log.state.selected, 'Literature/First.md');
   press(0); assert.equal(log.state.selected, undefined); assert.ok(!texts(el).includes('Open note'));
   const legend = tree(el).find(node => node.classList.contains('research-log-legend'))!;
   assert.deepEqual(texts(legend).filter(text => LINES.some(([, meaning]) => meaning === text)), LINES.map(([, meaning]) => meaning));
   const lines = () => tree(el).filter(node => node.classList.contains('research-log-line') && !legend.contains(node));
-  const all = lines().length, before = JSON.stringify(log.state.places), show = (label: string, on: boolean) => { const box = labelled(`Show lines: ${label}`); box.checked = on; box.events.get('change')!(); };
+  const all = lines().length, before = JSON.stringify(log.state.places), show = (label: string, on: boolean) => { const box = tree(legend).find(node => node.tag === 'label' && texts(node).includes(label))!.children[0]; box.checked = on; box.events.get('change')!(); };
   show('contradicts', false); assert.equal(lines().length, all - 1); assert.ok(texts(legend).includes('Legend · 1 hidden'));
   show('applies', false); assert.ok(labelled('Balance mentions Author 1998'), 'the next kind of link between the two is shown instead');
   assert.deepEqual([log.state.hidden, JSON.stringify(log.state.places)], [['applies', 'contradicts'], before]);

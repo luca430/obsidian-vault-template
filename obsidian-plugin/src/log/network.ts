@@ -1,5 +1,5 @@
 import { setIcon } from 'obsidian';
-import { activate } from '../dom';
+import { activate, named } from '../dom';
 import { badges } from './catalogue';
 import { LogStore } from './index';
 import { CARD, Place, Point, arrange, placeNew } from './layout';
@@ -88,7 +88,7 @@ export class Network {
     card.style.setProperty('--entry-color', this.store.color(entry.investigations[0]));
     card.style.width = `${CARD.width}px`; card.style.height = `${CARD.height}px`;
     const head = card.createDiv({ cls: 'research-log-card-head' });
-    setIcon(head.createEl('span', { cls: 'research-log-icon', title: KINDS[entry.kind].label }), KINDS[entry.kind].icon);
+    setIcon(head.createEl('span', { cls: 'research-log-icon' }), KINDS[entry.kind].icon);
     head.createEl('span', { text: entry.label, cls: 'research-log-card-label' });
     badges(head, this.store, entry);
     card.createDiv({ cls: 'research-log-card-title', text: entry.title === entry.label ? KINDS[entry.kind].label : entry.title });
@@ -96,7 +96,7 @@ export class Network {
     this.cards.set(entry.path, card);
     this.drag(card, entry);
     card.setAttribute('role', 'button'); card.setAttribute('tabindex', '0');
-    card.setAttribute('aria-label', `${KINDS[entry.kind].label}: ${entry.title}`);
+    named(card, `${KINDS[entry.kind].label}: ${entry.title}`);
     card.addEventListener('keydown', event => { if (event.key === 'Enter') this.select(entry.path); });
     card.addEventListener('pointerenter', () => this.highlight({ path: entry.path }));
     card.addEventListener('pointerleave', () => this.highlight());
@@ -155,7 +155,9 @@ export class Network {
       this.lines.get(item.key)?.classList.toggle('is-near', on);
       if (on) { near.add(item.a); near.add(item.b); }
     }
-    this.svg.classList.toggle('has-focus', near.size > 0);
+    // A card without lines stands out alone.
+    if (!edge && focus && this.cards.has(focus)) near.add(focus);
+    this.world.classList.toggle('has-focus', near.size > 0);
     this.placeLabels();
     // Emphasized lines go on top; one that is already there is not moved under the pointer.
     const raised = [...this.lines.values()].filter(line => line.classList.contains('is-near'));

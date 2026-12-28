@@ -38,9 +38,17 @@ export function markdown(app: App, text: string, el: HTMLElement, source: string
   void MarkdownRenderer.render(app, text, el, source, component);
 }
 
+let names = 0;
+/** A name for screen readers only: Obsidian shows an aria-label as a popup under the pointer. */
+export function named(el: HTMLElement | SVGElement, name: string): void {
+  const text = document.createElementNS('http://www.w3.org/1999/xhtml', 'span');
+  text.textContent = name; text.setAttribute('id', `research-vault-name-${++names}`); text.setAttribute('hidden', '');
+  el.appendChild(text); el.setAttribute('aria-labelledby', `research-vault-name-${names}`);
+}
+
 /** A keyboard-reachable control that is not a plain button, such as a card or a row. */
 export function activate(el: HTMLElement | SVGElement, label: string, action: () => void): void {
-  el.setAttribute('role', 'button'); el.setAttribute('tabindex', '0'); el.setAttribute('aria-label', label);
+  el.setAttribute('role', 'button'); el.setAttribute('tabindex', '0'); named(el, label);
   el.addEventListener('click', action as EventListener);
   el.addEventListener('keydown', event => {
     const key = (event as KeyboardEvent).key;
