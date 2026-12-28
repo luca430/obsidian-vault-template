@@ -2,7 +2,7 @@ import { setIcon } from 'obsidian';
 import { activate, named } from '../dom';
 import { badges } from './catalogue';
 import { LogStore } from './index';
-import { CARD, Place, Point, arrange, placeNew } from './layout';
+import { CARD, CELL, Place, Places, Point, arrange, arrangeGroups, placeGrouped, placeNew } from './layout';
 import { Drawn, Route, drawn, legend, labels, lineGroup, reshape, route, spread } from './lines';
 import { Edge, Entry, KINDS, mainConnection, matching } from './model';
 
@@ -14,6 +14,9 @@ const center = (place: Point): Point => ({ x: place.x + CARD.width / 2, y: place
 export class Network {
   private stage: HTMLElement;
   private world: HTMLElement;
+  // The tinted areas of the questions, behind everything, and their titles.
+  private ground: SVGSVGElement;
+  private areas: (HTMLElement | SVGElement)[] = [];
   private svg: SVGSVGElement;
   private cards = new Map<string, HTMLElement>();
   private lines = new Map<string, SVGGElement>();
@@ -33,9 +36,8 @@ export class Network {
     this.stage = el.createDiv({ cls: 'research-log-stage' });
     this.world = this.stage.createDiv({ cls: 'research-log-world' });
     this.world.style.setProperty('--research-log-line-width', `${store.look.sizes.thickness}px`);
-    this.svg = document.createElementNS(SVG, 'svg');
-    this.svg.classList.add('research-log-lines');
-    this.world.appendChild(this.svg);
+    this.ground = document.createElementNS(SVG, 'svg'); this.svg = document.createElementNS(SVG, 'svg');
+    for (const layer of [this.ground, this.svg]) { layer.classList.add('research-log-lines'); this.world.appendChild(layer); }
     const tools = el.createDiv({ cls: 'research-log-zoom' });
     for (const [icon, label, action] of [
       ['plus', 'Zoom in', () => this.zoom(1.25)], ['minus', 'Zoom out', () => this.zoom(0.8)],
@@ -61,10 +63,9 @@ export class Network {
       const connections = edge.connections.filter(connection => !state.hidden.includes(drawn(connection).relation));
       return connections.length ? [{ ...edge, connections }] : [];
     });
-    const before = Object.keys(state.places).length;
     // Places of notes that are absent for a moment, as while syncing, are kept.
-    state.places = { ...state.places, ...placeNew(state.places, this.groups(), this.ties) };
-    if (Object.keys(state.places).length !== before) this.store.save();
+    const before = this.places, placed = (this.byQuestion ? placeGrouped : placeNew)(before, this.groups(), this.ties);
+    if (Object.keys(placed).some(path => placed[path] !== before[path])) { this.places = { ...before, ...placed }; this.store.save(); }
     const focused = [...this.cards].find(([, card]) => card === document.activeElement)?.[0];
     for (const card of this.cards.values()) card.remove();
     for (const line of this.lines.values()) line.remove();
@@ -72,6 +73,7 @@ export class Network {
     const matches = new Set(matching(log, state.filters, state.viewed).map(entry => entry.path));
     for (const edge of this.edges) this.line(edge, matches);
     this.drawLines();
+    this.drawAreas();
     for (const entry of this.entries) this.card(entry, matches.has(entry.path));
     if (focused) this.cards.get(focused)?.focus({ preventScroll: true });
     this.highlight();
@@ -82,7 +84,51 @@ export class Network {
     return this.entries.map(entry => ({ path: entry.path, group: entry.investigations[0] ?? '' }));
   }
 
-  private place(path: string): Place { return this.store.state.places[path]; }
+  private get byQuestion(): boolean { return this.store.state.arrange === 'question'; }
+  // Each arrangement has its own places, so that trying the other one loses nothing.
+  private get places(): Places { return this.byQuestion ? this.store.state.areas : this.store.state.places; }
+  private set places(places: Places) { if (this.byQuestion) this.store.state.areas = places; else this.store.state.places = places; }
+  private place(path: string): Place { return this.places[path]; }
+
+  /** The ground around the cards of each question; that of neighbouring cards joins into one area. */
+  private drawAreas(): void {
+    for (const part of this.areas) part.remove();
+    this.areas = [];
+    if (!this.byQuestion) return;
+    const groups = new Map<string, Point[]>();
+    for (const { path, group } of this.groups()) groups.set(group, [...groups.get(group) ?? [], this.place(path)]);
+    const round = Math.min(24, CELL.x - CARD.width, CELL.y - CARD.height), edge = { x: (CELL.x - CARD.width - round) / 2, y: (CELL.y - CARD.height - round) / 2 };
+    for (const [question, places] of groups) {
+      const color = this.store.color(question || undefined), area = document.createElementNS(SVG, 'path');
+      area.classList.add('research-log-area');
+      area.style.setProperty('--entry-color', color); area.setAttribute('stroke-width', String(round));
+      const at = (x: number, y: number) => `${Math.round(x)} ${Math.round(y)}`, taken = new Set(places.map(({ x, y }) => at(x, y)));
+      // Each card has its ground, and one that reaches over to the next cards closes the gaps.
+      area.setAttribute('d', places.flatMap(({ x, y }) => {
+        const right = taken.has(at(x + CELL.x, y)), below = taken.has(at(x, y + CELL.y)), across = right && below && taken.has(at(x + CELL.x, y + CELL.y));
+        const ground = (wide: boolean, high: boolean) => {
+          const width = CARD.width + 2 * edge.x + (wide ? CELL.x : 0), height = CARD.height + 2 * edge.y + (high ? CELL.y : 0);
+          return `M ${x - edge.x} ${y - edge.y} h ${width} v ${height} h ${-width} Z`;
+        };
+        return across ? [ground(true, true)] : [ground(right, false), ...(below ? [ground(false, true)] : [])];
+      }).join(' '));
+      this.ground.appendChild(area);
+      // The title stands above the first card, as wide as the cards beside it allow.
+      const top = Math.min(...places.map(place => place.y)), first = places.filter(place => place.y === top).sort((a, b) => a.x - b.x);
+      let width = CARD.width;
+      for (let next = 1; next < first.length && first[next].x - first[next - 1].x <= CELL.x; next++) width = first[next].x - first[0].x + CARD.width;
+      const title = this.world.createDiv({ cls: 'research-log-area-title' }), text = this.store.log.entries.get(question)?.title ?? 'No central question';
+      title.createEl('span', { text });
+      title.style.setProperty('--entry-color', color); title.style.width = `${width}px`;
+      title.style.transform = `translate(${first[0].x}px, ${top - 8}px) translateY(-100%)`;
+      if (question) {
+        activate(title, `Central question: ${text}`, () => this.select(question));
+        title.addEventListener('pointerenter', () => this.highlight({ path: question }));
+        title.addEventListener('pointerleave', () => this.highlight());
+      }
+      this.areas.push(area, title);
+    }
+  }
 
   private card(entry: Entry, matches: boolean): void {
     const card = this.world.createDiv({ cls: `research-log-card is-${entry.status ?? entry.kind}${matches ? '' : ' is-dimmed'}` });
@@ -158,6 +204,8 @@ export class Network {
       this.lines.get(item.key)?.classList.toggle('is-near', on);
       if (on) { near.add(item.a); near.add(item.b); }
     }
+    // A question stands out with its cards.
+    if (!edge && focus && this.byQuestion) for (const { path, group } of this.groups()) if (group === focus) near.add(path);
     // A card without lines stands out alone.
     if (!edge && focus && this.cards.has(focus)) near.add(focus);
     this.world.classList.toggle('has-focus', near.size > 0);
@@ -185,9 +233,10 @@ export class Network {
         if (!moved && Math.hypot(dx, dy) < 5) return;
         moved = true;
         // A card put somewhere by hand stays there, also when the others are rearranged.
-        this.store.state.places[entry.path] = { x: origin.x + dx / zoom, y: origin.y + dy / zoom, pinned: true };
+        this.places[entry.path] = { ...origin, x: origin.x + dx / zoom, y: origin.y + dy / zoom, pinned: true };
         this.move(card, this.place(entry.path));
         this.drawLines(entry.path);
+        this.drawAreas();
       };
       const end = (last: PointerEvent) => {
         card.removeEventListener('pointermove', move);
@@ -201,7 +250,8 @@ export class Network {
 
   private pan(): void {
     this.stage.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || (event.target as Element).closest?.('.research-log-line')) return;
+      const on = event.target as Element;
+      if (event.button !== 0 || on.closest?.('.research-log-line') || on.closest?.('.research-log-area-title')) return;
       const start = { x: event.clientX, y: event.clientY }, camera = { ...this.camera() };
       let moved = false;
       this.stage.setPointerCapture(event.pointerId);
@@ -247,8 +297,10 @@ export class Network {
     const places = this.entries.map(entry => this.place(entry.path));
     const { clientWidth: width, clientHeight: height } = this.stage;
     if (!places.length || !width || !height) { this.apply(); return; }
-    const left = Math.min(...places.map(p => p.x)) - 40, right = Math.max(...places.map(p => p.x)) + CARD.width + 40;
-    const top = Math.min(...places.map(p => p.y)) - 40, bottom = Math.max(...places.map(p => p.y)) + CARD.height + 40;
+    // Room for the areas and their titles.
+    const x = this.byQuestion ? Math.max(40, (CELL.x - CARD.width) / 2 + 10) : 40, y = this.byQuestion ? Math.max(60, (CELL.y - CARD.height) / 2 + 10) : 40;
+    const left = Math.min(...places.map(p => p.x)) - x, right = Math.max(...places.map(p => p.x)) + CARD.width + x;
+    const top = Math.min(...places.map(p => p.y)) - y, bottom = Math.max(...places.map(p => p.y)) + CARD.height + y;
     const zoom = Math.max(zooms.min, Math.min(1, width / (right - left), height / (bottom - top)));
     this.store.state.camera = { zoom, x: (width - (left + right) * zoom) / 2, y: (height - (top + bottom) * zoom) / 2 };
     this.apply(); this.store.save();
@@ -266,7 +318,7 @@ export class Network {
   }
 
   private rearrange(): void {
-    this.store.state.places = { ...this.store.state.places, ...arrange(this.store.state.places, this.groups(), this.ties) };
+    this.places = { ...this.places, ...(this.byQuestion ? arrangeGroups : arrange)(this.places, this.groups(), this.ties) };
     this.store.state.camera = undefined;
     this.store.save(); this.draw();
   }

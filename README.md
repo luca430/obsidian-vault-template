@@ -394,6 +394,12 @@ formulas and the notes that link to it.
 - Cards never move by themselves. A new card appears next to what it connects to. A card
   you drag is pinned; **Rearrange all cards** moves only the others.
 
+The last list above the network chooses how the cards stand. **Arranged by links** keeps
+connected cards together. **Grouped by question** gives each central question an area of its
+own, with the cards that have it as their main question; click its title to read the
+question. A card moves to another area only when you change its main question, the first one
+in its `investigations` property. Each arrangement remembers its own positions.
+
 **Settings → Research Vault → Research Log appearance** changes how it looks: color, line
 style and arrowhead of each relationship, line thickness, card size and spacing, the icon
 of each type, and the color of each central question. The lines above are the defaults,

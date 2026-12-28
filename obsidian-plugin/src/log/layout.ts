@@ -2,7 +2,8 @@
  * they connect to, and only an explicit rearrangement moves the others. */
 
 export interface Point { x: number; y: number }
-export interface Place extends Point { pinned?: boolean }
+// `group` only where cards stand by question: the question they were placed for.
+export interface Place extends Point { pinned?: boolean; group?: string }
 export type Places = Record<string, Place>;
 export interface Tie { a: string; b: string }
 
@@ -125,4 +126,85 @@ export function arrange(existing: Places, cards: { path: string; group: string }
     result[path] = freeNear(Object.values(result), points.get(path)!);
   }
   return result;
+}
+
+type Card = { path: string; group: string };
+
+/** The groups in an order that keeps strongly connected ones close; cards without a question last. */
+function groupOrder(groups: Map<string, string[]>, ties: Tie[], group: Map<string, string>): string[] {
+  const between = new Map<string, number>(), pair = (a: string, b: string) => [a, b].sort().join('\n');
+  for (const { a, b } of ties) {
+    const key = pair(group.get(a) ?? '', group.get(b) ?? '');
+    between.set(key, (between.get(key) ?? 0) + 1);
+  }
+  const left = [...groups.keys()].filter(Boolean).sort((a, b) => groups.get(b)!.length - groups.get(a)!.length || a.localeCompare(b));
+  const order: string[] = [];
+  while (left.length) {
+    const bonds = left.map(name => order.length ? between.get(pair(name, order[order.length - 1])) ?? 0 : 0);
+    order.push(...left.splice(bonds.indexOf(Math.max(...bonds)), 1));
+  }
+  return groups.has('') ? [...order, ''] : order;
+}
+
+/** One block of cards per group, side by side with a free row and column between them; pinned cards stay. */
+export function arrangeGroups(existing: Places, cards: Card[], ties: Tie[]): Places {
+  const result: Places = {}, group = new Map(cards.map(card => [card.path, card.group]));
+  for (const { path, group } of cards) if (existing[path]?.pinned) result[path] = { ...existing[path], group };
+  const links = ties.filter(tie => group.has(tie.a) && group.has(tie.b)), linked = neighbours(links);
+  const degree = (path: string) => linked.get(path)?.length ?? 0;
+  const groups = new Map<string, string[]>();
+  for (const { path, group } of cards) if (!result[path]) groups.set(group, [...groups.get(group) ?? [], path]);
+  // Blocks, and all of them together, are wider than high, as a window is.
+  const columns = (count: number) => Math.max(1, Math.round(Math.sqrt(count * 1.5 * CELL.y / CELL.x)));
+  const blocks = groupOrder(groups, links, group).map(name => {
+    const members = groups.get(name)!, width = columns(members.length);
+    return { name, members, width, height: Math.ceil(members.length / width) };
+  });
+  // Blocks of different heights leave some room unused, which the factor allows for.
+  const widest = Math.max(columns(1.4 * blocks.reduce((sum, block) => sum + (block.width + 1) * (block.height + 1), 0)), ...blocks.map(block => block.width + 1));
+  let column = 0, row = 0, tallest = 0;
+  for (const { name, members, width, height } of blocks) {
+    if (column && column + width > widest) { column = 0; row += tallest + 1; tallest = 0; }
+    const free = members.map((_, index): Point => ({ x: (column + index % width) * CELL.x, y: (row + Math.floor(index / width)) * CELL.y }));
+    // The best connected card first; each next one where it is closest to what it connects to.
+    for (const path of [...members].sort((a, b) => degree(b) - degree(a) || a.localeCompare(b))) {
+      const around = (linked.get(path) ?? []).flatMap(other => result[other] ?? []);
+      const far = (point: Point) => around.reduce((sum, other) => sum + Math.hypot(point.x - other.x, point.y - other.y), 0);
+      const best = free.reduce((best, point) => far(point) < far(best) ? point : best);
+      free.splice(free.indexOf(best), 1);
+      result[path] = { ...freeNear(Object.values(result), best), group: name };
+    }
+    column += width + 1; tallest = Math.max(tallest, height);
+  }
+  // Two cards of a block change places when that makes their lines shorter.
+  const length = (path: string) => (linked.get(path) ?? []).reduce((sum, other) => sum + Math.hypot(result[path].x - result[other].x, result[path].y - result[other].y), 0);
+  for (let round = 0, better = true; better && round < 5; round++) {
+    better = false;
+    for (const { members } of blocks) {
+      for (let i = 0; i < members.length; i++) {
+        for (let j = i + 1; j < members.length; j++) {
+          const [a, b] = [members[i], members[j]], before = length(a) + length(b);
+          [result[a], result[b]] = [result[b], result[a]];
+          if (length(a) + length(b) < before - 1) better = true; else [result[a], result[b]] = [result[b], result[a]];
+        }
+      }
+    }
+  }
+  return result;
+}
+
+/** Adds new cards to the area of their question, also those that got another question; no other card moves. */
+export function placeGrouped(existing: Places, cards: Card[], ties: Tie[]): Places {
+  const places: Places = {};
+  for (const { path, group } of cards) {
+    const place = existing[path];
+    if (place && (place.group === group || place.pinned)) places[path] = place.group === group ? place : { ...place, group };
+  }
+  if (!Object.keys(places).length) return arrangeGroups({}, cards, ties);
+  for (const { path, group } of cards.filter(card => !places[card.path]).sort((a, b) => a.path.localeCompare(b.path))) {
+    const all = Object.values(places), same = all.filter(place => place.group === group), loose = same.filter(place => !place.pinned);
+    const wanted = same.length ? mean(loose.length ? loose : same) : { x: Math.max(...all.map(p => p.x)) + 2 * CELL.x, y: Math.min(...all.map(p => p.y)) };
+    places[path] = { ...freeNear(all, wanted), group };
+  }
+  return places;
 }

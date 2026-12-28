@@ -1,7 +1,7 @@
 import { Component, ItemView, WorkspaceLeaf, setIcon } from 'obsidian';
 import { keepScroll } from '../dom';
 import { catalogue } from './catalogue';
-import { LogStore } from './index';
+import { LogState, LogStore } from './index';
 import { Edge, Filters, Group, KINDS, STATUSES, Sort, Status, matching } from './model';
 import { Network } from './network';
 import { entryPanel, edgePanel, PanelHost } from './panel';
@@ -90,6 +90,11 @@ export class LogView extends ItemView {
       choice('Group by', state.group, [['investigation', 'By question'], ['topic', 'By topic'], ['kind', 'By type']], value => { state.group = value as Group; });
       choice('Sort by', state.sort, [['title', 'A to Z'], ['newest', 'Newest first'], ['oldest', 'Oldest first'], ['connections', 'Most linked']], value => { state.sort = value as Sort; });
     }
+    else {
+      choice('Arrange cards', state.arrange, [['links', 'Arranged by links'], ['question', 'Grouped by question']], value => {
+        state.arrange = value as LogState['arrange']; state.camera = undefined;
+      });
+    }
     this.count = bar.createEl('small');
     const add = bar.createDiv({ cls: 'research-vault-controls' });
     add.createEl('button', { text: 'New lead' }).addEventListener('click', () => this.host.newLead());
@@ -98,7 +103,7 @@ export class LogView extends ItemView {
     this.main = body.createDiv({ cls: `research-log-main is-${state.mode}` });
     this.side = body.createDiv({ cls: 'research-log-panel' });
     this.network = state.mode === 'network' ? new Network(this.main, this.store, path => this.select(path), edge => this.selectEdge(edge), () => this.edge,
-      proceed => this.host.confirm('Rearrange all cards?', 'Cards get new places so that connected ones stand together. Pinned cards, the ones you moved yourself, stay.', 'Rearrange', proceed), () => this.deselect()) : undefined;
+      proceed => this.host.confirm('Rearrange all cards?', `${state.arrange === 'question' ? 'Cards go back to the area of their main central question.' : 'Cards get new places so that connected ones stand together.'} Pinned cards, the ones you moved yourself, stay.`, 'Rearrange', proceed), () => this.deselect()) : undefined;
     this.show(true); this.showPanel();
   }
 

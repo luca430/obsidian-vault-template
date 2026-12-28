@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { App, Element, TFile, WorkspaceLeaf } from 'obsidian';
 import { LogStore, emptyState, readState } from '../src/log/index';
-import { CARD, CELL, FIRST_CELL, Places, arrange, freeNear, placeNew, setSizes } from '../src/log/layout';
+import { CARD, CELL, FIRST_CELL, Places, arrange, arrangeGroups, freeNear, placeGrouped, placeNew, setSizes } from '../src/log/layout';
 import { LINES } from '../src/log/relations';
 import { defaultLook, readLook } from '../src/log/look';
 import { border, direct, drawn, labels, middle, route, shape, spread } from '../src/log/lines';
@@ -121,6 +121,25 @@ test('rearranging keeps pinned cards and never overlaps, also for a large projec
   assert.deepEqual(arrange(start, cards(...names), ties), result, 'the same project gives the same picture');
 });
 
+test('grouped cards stand in one block per question, and only a new question moves a card', () => {
+  const names = Array.from({ length: 40 }, (_, i) => `n${String(i).padStart(2, '0')}`), of = (i: number) => ['Q1', 'Q2', 'Q3', ''][i % 7 % 4];
+  const all = names.map((path, i) => ({ path, group: of(i) })), ties = names.slice(3).map((b, i) => ({ a: names[Math.floor(i / 2)], b }));
+  const places = placeGrouped({}, all, ties);
+  assert.ok(apart(places)); assert.deepEqual(placeGrouped({}, all, ties), places, 'the same project gives the same picture');
+  const box = (group: string) => { const own = Object.values(places).filter(place => place.group === group); return [Math.min(...own.map(p => p.x)), Math.max(...own.map(p => p.x)), Math.min(...own.map(p => p.y)), Math.max(...own.map(p => p.y))]; };
+  const boxes = ['Q1', 'Q2', 'Q3', ''].map(box);
+  boxes.forEach((a, i) => boxes.slice(i + 1).forEach(b => assert.ok(a[1] < b[0] - CELL.x || b[1] < a[0] - CELL.x || a[3] < b[2] - CELL.y || b[3] < a[2] - CELL.y, 'a free row or column between two questions')));
+  const near = (path: string, group: string, now: Places) => Object.entries(now).some(([other, p]) => other !== path && p.group === group && Math.hypot(p.x - now[path].x, p.y - now[path].y) <= Math.hypot(CELL.x, CELL.y) + 1);
+  const later = [...all.map(card => card.path === 'n01' ? { ...card, group: 'Q3' } : card), { path: 'new', group: 'Q1' }], after = placeGrouped(places, later, ties);
+  for (const path of names) if (path !== 'n01') assert.equal(after[path], places[path]);
+  assert.ok(apart(after) && near('new', 'Q1', after) && near('n01', 'Q3', after) && after.n01.group === 'Q3');
+  const pinned = { ...places, n01: { ...places.n01, x: 9000, y: 9000, pinned: true } };
+  assert.deepEqual(placeGrouped(pinned, later, ties).n01, { x: 9000, y: 9000, pinned: true, group: 'Q3' }, 'a card the user moved stays');
+  const again = arrangeGroups(pinned, all, ties); assert.ok(apart(again)); assert.deepEqual(again.n01, pinned.n01);
+  const large = Array.from({ length: 400 }, (_, i) => ({ path: `m${i}`, group: `Q${i % 5}` })), began = Date.now();
+  assert.ok(apart(arrangeGroups({}, large, large.slice(1).map((card, i) => ({ a: `m${i >> 1}`, b: card.path }))))); assert.ok(Date.now() - began < 5000);
+});
+
 test('stored state is validated, survives renames and colors stay when questions are added', async () => {
   assert.deepEqual(readState('x'), emptyState());
   const odd = readState({ mode: 'bad', cell: CELL, places: { a: { x: 1, y: 'no' }, b: { x: 1, y: 2, pinned: true } }, camera: { x: 0, y: 0, zoom: 99 }, filters: { query: 3, kind: 'concept' } });
@@ -142,6 +161,8 @@ test('places saved for a closer grid are spread once, in the same arrangement', 
   assert.deepEqual(state.places, { a: { x: 0, y: 0 }, b: { x: 2 * CELL.x, y: -CELL.y, pinned: true } });
   assert.deepEqual([state.camera, state.legend, emptyState().legend], [undefined, false, true], 'the wider picture is shown whole');
   assert.deepEqual(readState(JSON.parse(JSON.stringify(state))).places, state.places);
+  const grouped = readState({ cell: CELL, arrange: 'question', areas: { a: { x: 1, y: 2, group: 'Q' }, b: { x: 'no', y: 2 } } });
+  assert.deepEqual([grouped.arrange, grouped.areas, readState({ arrange: 'x' }).arrange], ['question', { a: { x: 1, y: 2, group: 'Q' } }, 'links']);
   assert.deepEqual(readState({ hidden: ['applies', 'x', 3, ''] }).hidden, ['applies', '']);
   assert.deepEqual(readState({ ...old, cell: { x: 0, y: 'no' } }).places, state.places);
 });
@@ -236,6 +257,15 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   search.value = 'noise'; search.events.get('input')!();
   assert.equal(card().filter(node => node.classList.contains('is-dimmed')).length, 2, 'three notes mention it'); assert.equal(JSON.stringify(log.state.places), places);
   vault.files.push(new TFile('Concepts/Entropy.md', '# Entropy\n\n[[Concepts/Balance]]')); await log.rebuild();
+  const linked = JSON.stringify(log.state.places), by = (value: string) => { const input = labelled('Arrange cards'); input.value = value; input.events.get('change')!(); };
+  const areas = () => tree(el).filter(node => node.classList.contains('research-log-area')).length;
+  assert.equal(areas(), 0); by('question'); assert.deepEqual([areas(), card().length], [2, 6]);
+  assert.ok(texts(el).includes('No central question')); assert.equal(log.state.areas['Concepts/Balance.md'].group, 'Questions/Why.md');
+  labelled('Central question: Why is it balanced?').events.get('click')!(); assert.equal(log.state.selected, 'Questions/Why.md');
+  assert.deepEqual(card().filter(node => node.classList.contains('is-near')).length, 2, 'the cards of the question stand out');
+  const why = vault.files.find(file => file.path === 'Questions/Why.md')!, area = JSON.stringify(log.state.areas); why.path = 'Questions/Reason.md'; log.renamed(why as never, 'Questions/Why.md');
+  assert.equal(JSON.stringify(log.state.areas), area.replaceAll('Questions/Why.md', 'Questions/Reason.md'));
+  by('links'); assert.deepEqual([areas(), JSON.stringify(log.state.places)], [0, linked], 'the other arrangement is as it was');
   assert.equal(card().length, 6); for (const [path, place] of Object.entries(JSON.parse(places))) assert.deepEqual(log.state.places[path], place);
   await view.onClose();
 });

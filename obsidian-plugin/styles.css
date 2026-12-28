@@ -67,6 +67,12 @@
 .research-log-stage:active { cursor: grabbing; }
 .research-log-world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
 .research-log-lines { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; }
+.research-log-area { fill: var(--entry-color); stroke: var(--entry-color); stroke-linejoin: round; opacity: 0.1; pointer-events: none; }
+.research-log-area-title { position: absolute; top: 0; left: 0; font-size: 1.15em; line-height: 1.2; font-weight: var(--font-semibold); color: var(--entry-color); user-select: none; }
+.research-log-area-title > span:not([hidden]) { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.research-log-area-title[role='button'] { cursor: pointer; }
+.research-log-area-title[role='button']:hover { text-decoration: underline; }
+.research-log-stage.is-far .research-log-area-title { font-size: 2.2em; }
 .research-log-card { position: absolute; top: 0; left: 0; box-sizing: border-box; padding: 8px 10px; background: var(--background-secondary); border: 1px solid var(--background-modifier-border-hover); border-inline-start: 5px solid var(--entry-color); border-radius: var(--radius-m); cursor: pointer; user-select: none; touch-action: none; }
 .research-log-card:hover, .research-log-card.is-near { border-color: var(--entry-color); }
 .research-log-card.is-selected { box-shadow: 0 0 0 2px var(--interactive-accent); }

@@ -1518,6 +1518,81 @@ function arrange(existing, cards, ties) {
   }
   return result;
 }
+function groupOrder(groups2, ties, group) {
+  const between = /* @__PURE__ */ new Map(), pair = (a, b) => [a, b].sort().join("\n");
+  for (const { a, b } of ties) {
+    const key = pair(group.get(a) ?? "", group.get(b) ?? "");
+    between.set(key, (between.get(key) ?? 0) + 1);
+  }
+  const left = [...groups2.keys()].filter(Boolean).sort((a, b) => groups2.get(b).length - groups2.get(a).length || a.localeCompare(b));
+  const order = [];
+  while (left.length) {
+    const bonds = left.map((name) => order.length ? between.get(pair(name, order[order.length - 1])) ?? 0 : 0);
+    order.push(...left.splice(bonds.indexOf(Math.max(...bonds)), 1));
+  }
+  return groups2.has("") ? [...order, ""] : order;
+}
+function arrangeGroups(existing, cards, ties) {
+  const result = {}, group = new Map(cards.map((card) => [card.path, card.group]));
+  for (const { path: path3, group: group2 } of cards) if (existing[path3]?.pinned) result[path3] = { ...existing[path3], group: group2 };
+  const links = ties.filter((tie) => group.has(tie.a) && group.has(tie.b)), linked = neighbours(links);
+  const degree = (path3) => linked.get(path3)?.length ?? 0;
+  const groups2 = /* @__PURE__ */ new Map();
+  for (const { path: path3, group: group2 } of cards) if (!result[path3]) groups2.set(group2, [...groups2.get(group2) ?? [], path3]);
+  const columns = (count) => Math.max(1, Math.round(Math.sqrt(count * 1.5 * CELL.y / CELL.x)));
+  const blocks = groupOrder(groups2, links, group).map((name) => {
+    const members = groups2.get(name), width = columns(members.length);
+    return { name, members, width, height: Math.ceil(members.length / width) };
+  });
+  const widest = Math.max(columns(1.4 * blocks.reduce((sum, block) => sum + (block.width + 1) * (block.height + 1), 0)), ...blocks.map((block) => block.width + 1));
+  let column = 0, row = 0, tallest = 0;
+  for (const { name, members, width, height } of blocks) {
+    if (column && column + width > widest) {
+      column = 0;
+      row += tallest + 1;
+      tallest = 0;
+    }
+    const free = members.map((_, index) => ({ x: (column + index % width) * CELL.x, y: (row + Math.floor(index / width)) * CELL.y }));
+    for (const path3 of [...members].sort((a, b) => degree(b) - degree(a) || a.localeCompare(b))) {
+      const around = (linked.get(path3) ?? []).flatMap((other) => result[other] ?? []);
+      const far = (point) => around.reduce((sum, other) => sum + Math.hypot(point.x - other.x, point.y - other.y), 0);
+      const best = free.reduce((best2, point) => far(point) < far(best2) ? point : best2);
+      free.splice(free.indexOf(best), 1);
+      result[path3] = { ...freeNear(Object.values(result), best), group: name };
+    }
+    column += width + 1;
+    tallest = Math.max(tallest, height);
+  }
+  const length = (path3) => (linked.get(path3) ?? []).reduce((sum, other) => sum + Math.hypot(result[path3].x - result[other].x, result[path3].y - result[other].y), 0);
+  for (let round2 = 0, better = true; better && round2 < 5; round2++) {
+    better = false;
+    for (const { members } of blocks) {
+      for (let i = 0; i < members.length; i++) {
+        for (let j = i + 1; j < members.length; j++) {
+          const [a, b] = [members[i], members[j]], before = length(a) + length(b);
+          [result[a], result[b]] = [result[b], result[a]];
+          if (length(a) + length(b) < before - 1) better = true;
+          else [result[a], result[b]] = [result[b], result[a]];
+        }
+      }
+    }
+  }
+  return result;
+}
+function placeGrouped(existing, cards, ties) {
+  const places = {};
+  for (const { path: path3, group } of cards) {
+    const place = existing[path3];
+    if (place && (place.group === group || place.pinned)) places[path3] = place.group === group ? place : { ...place, group };
+  }
+  if (!Object.keys(places).length) return arrangeGroups({}, cards, ties);
+  for (const { path: path3, group } of cards.filter((card) => !places[card.path]).sort((a, b) => a.path.localeCompare(b.path))) {
+    const all = Object.values(places), same = all.filter((place) => place.group === group), loose = same.filter((place) => !place.pinned);
+    const wanted = same.length ? mean(loose.length ? loose : same) : { x: Math.max(...all.map((p) => p.x)) + 2 * CELL.x, y: Math.min(...all.map((p) => p.y)) };
+    places[path3] = { ...freeNear(all, wanted), group };
+  }
+  return places;
+}
 
 // src/log/lines.ts
 var SVG = "http://www.w3.org/2000/svg";
@@ -1805,6 +1880,8 @@ var emptyState = () => ({
   sort: "title",
   closed: [],
   places: {},
+  arrange: "links",
+  areas: {},
   cell: { ...CELL },
   legend: true,
   hidden: [],
@@ -1815,9 +1892,19 @@ var COLORS = Object.keys(PALETTE).filter((name) => name !== "gray");
 function regrid(state) {
   const x = CELL.x / state.cell.x, y = CELL.y / state.cell.y;
   if (x === 1 && y === 1) return;
-  state.places = Object.fromEntries(Object.entries(state.places).map(([path3, place]) => [path3, { ...place, x: place.x * x, y: place.y * y }]));
+  for (const key of ["places", "areas"]) {
+    state[key] = Object.fromEntries(Object.entries(state[key]).map(([path3, place]) => [path3, { ...place, x: place.x * x, y: place.y * y }]));
+  }
   state.cell = { ...CELL };
   state.camera = void 0;
+}
+function readPlaces(value) {
+  const places = {};
+  if (isRecord(value)) for (const [path3, place] of Object.entries(value)) {
+    if (!isRecord(place) || !Number.isFinite(place.x) || !Number.isFinite(place.y)) continue;
+    places[path3] = { x: Number(place.x), y: Number(place.y), ...place.pinned === true ? { pinned: true } : {}, ...typeof place.group === "string" ? { group: place.group } : {} };
+  }
+  return places;
 }
 function readState(value) {
   const state = emptyState();
@@ -1844,13 +1931,9 @@ function readState(value) {
   }
   const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every((n) => Number.isFinite(n) && Number(n) > 0);
   state.cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : { ...FIRST_CELL };
-  if (isRecord(value.places)) {
-    for (const [path3, place] of Object.entries(value.places)) {
-      if (isRecord(place) && Number.isFinite(place.x) && Number.isFinite(place.y)) {
-        state.places[path3] = { x: Number(place.x), y: Number(place.y), ...place.pinned === true ? { pinned: true } : {} };
-      }
-    }
-  }
+  state.places = readPlaces(value.places);
+  state.areas = readPlaces(value.areas);
+  if (value.arrange === "question") state.arrange = "question";
   if (isRecord(value.viewed)) {
     for (const [path3, version] of Object.entries(value.viewed)) if (typeof version === "string") state.viewed[path3] = version;
   }
@@ -1913,12 +1996,13 @@ var LogStore = class {
   }
   /** A renamed note keeps its place, its color and what was seen of it. */
   renamed(file, old) {
-    for (const table of [this.state.places, this.state.viewed, this.state.colors]) {
+    for (const table of [this.state.places, this.state.areas, this.state.viewed, this.state.colors]) {
       if (old in table) {
         table[file.path] = table[old];
         delete table[old];
       }
     }
+    for (const place of Object.values(this.state.areas)) if (place.group === old) place.group = file.path;
     if (this.state.selected === old) this.state.selected = file.path;
     if (this.state.filters.investigation === old) this.state.filters.investigation = file.path;
     if (this.loaded) this.save();
@@ -2080,6 +2164,7 @@ var Network = class {
     this.selectEdge = selectEdge;
     this.selectedEdge = selectedEdge;
     this.clear = clear;
+    this.areas = [];
     this.cards = /* @__PURE__ */ new Map();
     this.lines = /* @__PURE__ */ new Map();
     // Every edge, and those with a drawn relation; places never depend on what is hidden.
@@ -2092,9 +2177,12 @@ var Network = class {
     this.stage = el.createDiv({ cls: "research-log-stage" });
     this.world = this.stage.createDiv({ cls: "research-log-world" });
     this.world.style.setProperty("--research-log-line-width", `${store.look.sizes.thickness}px`);
+    this.ground = document.createElementNS(SVG2, "svg");
     this.svg = document.createElementNS(SVG2, "svg");
-    this.svg.classList.add("research-log-lines");
-    this.world.appendChild(this.svg);
+    for (const layer of [this.ground, this.svg]) {
+      layer.classList.add("research-log-lines");
+      this.world.appendChild(layer);
+    }
     const tools = el.createDiv({ cls: "research-log-zoom" });
     for (const [icon, label, action] of [
       ["plus", "Zoom in", () => this.zoom(1.25)],
@@ -2124,9 +2212,11 @@ var Network = class {
       const connections = edge.connections.filter((connection) => !state.hidden.includes(drawn(connection).relation));
       return connections.length ? [{ ...edge, connections }] : [];
     });
-    const before = Object.keys(state.places).length;
-    state.places = { ...state.places, ...placeNew(state.places, this.groups(), this.ties) };
-    if (Object.keys(state.places).length !== before) this.store.save();
+    const before = this.places, placed = (this.byQuestion ? placeGrouped : placeNew)(before, this.groups(), this.ties);
+    if (Object.keys(placed).some((path3) => placed[path3] !== before[path3])) {
+      this.places = { ...before, ...placed };
+      this.store.save();
+    }
     const focused = [...this.cards].find(([, card]) => card === document.activeElement)?.[0];
     for (const card of this.cards.values()) card.remove();
     for (const line2 of this.lines.values()) line2.remove();
@@ -2137,6 +2227,7 @@ var Network = class {
     const matches = new Set(matching(log, state.filters, state.viewed).map((entry) => entry.path));
     for (const edge of this.edges) this.line(edge, matches);
     this.drawLines();
+    this.drawAreas();
     for (const entry of this.entries) this.card(entry, matches.has(entry.path));
     if (focused) this.cards.get(focused)?.focus({ preventScroll: true });
     this.highlight();
@@ -2146,8 +2237,58 @@ var Network = class {
   groups() {
     return this.entries.map((entry) => ({ path: entry.path, group: entry.investigations[0] ?? "" }));
   }
+  get byQuestion() {
+    return this.store.state.arrange === "question";
+  }
+  // Each arrangement has its own places, so that trying the other one loses nothing.
+  get places() {
+    return this.byQuestion ? this.store.state.areas : this.store.state.places;
+  }
+  set places(places) {
+    if (this.byQuestion) this.store.state.areas = places;
+    else this.store.state.places = places;
+  }
   place(path3) {
-    return this.store.state.places[path3];
+    return this.places[path3];
+  }
+  /** The ground around the cards of each question; that of neighbouring cards joins into one area. */
+  drawAreas() {
+    for (const part of this.areas) part.remove();
+    this.areas = [];
+    if (!this.byQuestion) return;
+    const groups2 = /* @__PURE__ */ new Map();
+    for (const { path: path3, group } of this.groups()) groups2.set(group, [...groups2.get(group) ?? [], this.place(path3)]);
+    const round2 = Math.min(24, CELL.x - CARD.width, CELL.y - CARD.height), edge = { x: (CELL.x - CARD.width - round2) / 2, y: (CELL.y - CARD.height - round2) / 2 };
+    for (const [question, places] of groups2) {
+      const color = this.store.color(question || void 0), area = document.createElementNS(SVG2, "path");
+      area.classList.add("research-log-area");
+      area.style.setProperty("--entry-color", color);
+      area.setAttribute("stroke-width", String(round2));
+      const at = (x, y) => `${Math.round(x)} ${Math.round(y)}`, taken2 = new Set(places.map(({ x, y }) => at(x, y)));
+      area.setAttribute("d", places.flatMap(({ x, y }) => {
+        const right = taken2.has(at(x + CELL.x, y)), below = taken2.has(at(x, y + CELL.y)), across = right && below && taken2.has(at(x + CELL.x, y + CELL.y));
+        const ground = (wide, high) => {
+          const width2 = CARD.width + 2 * edge.x + (wide ? CELL.x : 0), height = CARD.height + 2 * edge.y + (high ? CELL.y : 0);
+          return `M ${x - edge.x} ${y - edge.y} h ${width2} v ${height} h ${-width2} Z`;
+        };
+        return across ? [ground(true, true)] : [ground(right, false), ...below ? [ground(false, true)] : []];
+      }).join(" "));
+      this.ground.appendChild(area);
+      const top = Math.min(...places.map((place) => place.y)), first = places.filter((place) => place.y === top).sort((a, b) => a.x - b.x);
+      let width = CARD.width;
+      for (let next = 1; next < first.length && first[next].x - first[next - 1].x <= CELL.x; next++) width = first[next].x - first[0].x + CARD.width;
+      const title = this.world.createDiv({ cls: "research-log-area-title" }), text3 = this.store.log.entries.get(question)?.title ?? "No central question";
+      title.createEl("span", { text: text3 });
+      title.style.setProperty("--entry-color", color);
+      title.style.width = `${width}px`;
+      title.style.transform = `translate(${first[0].x}px, ${top - 8}px) translateY(-100%)`;
+      if (question) {
+        activate(title, `Central question: ${text3}`, () => this.select(question));
+        title.addEventListener("pointerenter", () => this.highlight({ path: question }));
+        title.addEventListener("pointerleave", () => this.highlight());
+      }
+      this.areas.push(area, title);
+    }
   }
   card(entry, matches) {
     const card = this.world.createDiv({ cls: `research-log-card is-${entry.status ?? entry.kind}${matches ? "" : " is-dimmed"}` });
@@ -2227,6 +2368,9 @@ var Network = class {
         near.add(item.b);
       }
     }
+    if (!edge && focus && this.byQuestion) {
+      for (const { path: path3, group } of this.groups()) if (group === focus) near.add(path3);
+    }
     if (!edge && focus && this.cards.has(focus)) near.add(focus);
     this.world.classList.toggle("has-focus", near.size > 0);
     this.placeLabels();
@@ -2250,9 +2394,10 @@ var Network = class {
         const dx = next.clientX - start.x, dy = next.clientY - start.y;
         if (!moved && Math.hypot(dx, dy) < 5) return;
         moved = true;
-        this.store.state.places[entry.path] = { x: origin.x + dx / zoom, y: origin.y + dy / zoom, pinned: true };
+        this.places[entry.path] = { ...origin, x: origin.x + dx / zoom, y: origin.y + dy / zoom, pinned: true };
         this.move(card, this.place(entry.path));
         this.drawLines(entry.path);
+        this.drawAreas();
       };
       const end = (last) => {
         card.removeEventListener("pointermove", move);
@@ -2270,7 +2415,8 @@ var Network = class {
   }
   pan() {
     this.stage.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || event.target.closest?.(".research-log-line")) return;
+      const on = event.target;
+      if (event.button !== 0 || on.closest?.(".research-log-line") || on.closest?.(".research-log-area-title")) return;
       const start = { x: event.clientX, y: event.clientY }, camera = { ...this.camera() };
       let moved = false;
       this.stage.setPointerCapture(event.pointerId);
@@ -2320,8 +2466,9 @@ var Network = class {
       this.apply();
       return;
     }
-    const left = Math.min(...places.map((p) => p.x)) - 40, right = Math.max(...places.map((p) => p.x)) + CARD.width + 40;
-    const top = Math.min(...places.map((p) => p.y)) - 40, bottom = Math.max(...places.map((p) => p.y)) + CARD.height + 40;
+    const x = this.byQuestion ? Math.max(40, (CELL.x - CARD.width) / 2 + 10) : 40, y = this.byQuestion ? Math.max(60, (CELL.y - CARD.height) / 2 + 10) : 40;
+    const left = Math.min(...places.map((p) => p.x)) - x, right = Math.max(...places.map((p) => p.x)) + CARD.width + x;
+    const top = Math.min(...places.map((p) => p.y)) - y, bottom = Math.max(...places.map((p) => p.y)) + CARD.height + y;
     const zoom = Math.max(zooms.min, Math.min(1, width / (right - left), height / (bottom - top)));
     this.store.state.camera = { zoom, x: (width - (left + right) * zoom) / 2, y: (height - (top + bottom) * zoom) / 2 };
     this.apply();
@@ -2339,7 +2486,7 @@ var Network = class {
     this.store.save();
   }
   rearrange() {
-    this.store.state.places = { ...this.store.state.places, ...arrange(this.store.state.places, this.groups(), this.ties) };
+    this.places = { ...this.places, ...(this.byQuestion ? arrangeGroups : arrange)(this.places, this.groups(), this.ties) };
     this.store.state.camera = void 0;
     this.store.save();
     this.draw();
@@ -2542,6 +2689,11 @@ var LogView = class extends import_obsidian9.ItemView {
       choice("Sort by", state.sort, [["title", "A to Z"], ["newest", "Newest first"], ["oldest", "Oldest first"], ["connections", "Most linked"]], (value) => {
         state.sort = value;
       });
+    } else {
+      choice("Arrange cards", state.arrange, [["links", "Arranged by links"], ["question", "Grouped by question"]], (value) => {
+        state.arrange = value;
+        state.camera = void 0;
+      });
     }
     this.count = bar.createEl("small");
     const add = bar.createDiv({ cls: "research-vault-controls" });
@@ -2556,7 +2708,7 @@ var LogView = class extends import_obsidian9.ItemView {
       (path3) => this.select(path3),
       (edge) => this.selectEdge(edge),
       () => this.edge,
-      (proceed) => this.host.confirm("Rearrange all cards?", "Cards get new places so that connected ones stand together. Pinned cards, the ones you moved yourself, stay.", "Rearrange", proceed),
+      (proceed) => this.host.confirm("Rearrange all cards?", `${state.arrange === "question" ? "Cards go back to the area of their main central question." : "Cards get new places so that connected ones stand together."} Pinned cards, the ones you moved yourself, stay.`, "Rearrange", proceed),
       () => this.deselect()
     ) : void 0;
     this.show(true);

@@ -14,6 +14,9 @@ export interface LogState {
   sort: Sort;
   closed: string[];
   places: Places;
+  // How the network stands, and the places of the cards when grouped by question.
+  arrange: 'links' | 'question';
+  areas: Places;
   // The grid the places were made for.
   cell: Point;
   legend: boolean;
@@ -27,7 +30,7 @@ export interface LogState {
   colors: Record<string, number | string>;
 }
 export const emptyState = (): LogState => ({
-  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, cell: { ...CELL }, legend: true, hidden: [], viewed: {}, colors: {},
+  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, arrange: 'links', areas: {}, cell: { ...CELL }, legend: true, hidden: [], viewed: {}, colors: {},
 });
 export const COLORS = Object.keys(PALETTE).filter(name => name !== 'gray');
 
@@ -35,8 +38,19 @@ export const COLORS = Object.keys(PALETTE).filter(name => name !== 'gray');
 function regrid(state: LogState): void {
   const x = CELL.x / state.cell.x, y = CELL.y / state.cell.y;
   if (x === 1 && y === 1) return;
-  state.places = Object.fromEntries(Object.entries(state.places).map(([path, place]) => [path, { ...place, x: place.x * x, y: place.y * y }]));
+  for (const key of ['places', 'areas'] as const) {
+    state[key] = Object.fromEntries(Object.entries(state[key]).map(([path, place]) => [path, { ...place, x: place.x * x, y: place.y * y }]));
+  }
   state.cell = { ...CELL }; state.camera = undefined;
+}
+
+function readPlaces(value: unknown): Places {
+  const places: Places = {};
+  if (isRecord(value)) for (const [path, place] of Object.entries(value)) {
+    if (!isRecord(place) || !Number.isFinite(place.x) || !Number.isFinite(place.y)) continue;
+    places[path] = { x: Number(place.x), y: Number(place.y), ...(place.pinned === true ? { pinned: true } : {}), ...(typeof place.group === 'string' ? { group: place.group } : {}) };
+  }
+  return places;
 }
 
 /** Accepts only what the plugin itself would have written; anything else is forgotten. */
@@ -62,13 +76,8 @@ export function readState(value: unknown): LogState {
   if (Array.isArray(value.hidden)) { const hidden: unknown[] = value.hidden; state.hidden = LINES.map(([relation]) => relation).filter(relation => hidden.includes(relation)); }
   const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every(n => Number.isFinite(n) && Number(n) > 0);
   state.cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : { ...FIRST_CELL };
-  if (isRecord(value.places)) {
-    for (const [path, place] of Object.entries(value.places)) {
-      if (isRecord(place) && Number.isFinite(place.x) && Number.isFinite(place.y)) {
-        state.places[path] = { x: Number(place.x), y: Number(place.y), ...(place.pinned === true ? { pinned: true } : {}) };
-      }
-    }
-  }
+  state.places = readPlaces(value.places); state.areas = readPlaces(value.areas);
+  if (value.arrange === 'question') state.arrange = 'question';
   if (isRecord(value.viewed)) for (const [path, version] of Object.entries(value.viewed)) if (typeof version === 'string') state.viewed[path] = version;
   if (isRecord(value.colors)) for (const [path, color] of Object.entries(value.colors)) if (Number.isInteger(color)) state.colors[path] = Number(color); else if (isColor(color)) state.colors[path] = color;
   regrid(state);
@@ -123,9 +132,10 @@ export class LogStore {
 
   /** A renamed note keeps its place, its color and what was seen of it. */
   renamed(file: TAbstractFile, old: string): void {
-    for (const table of [this.state.places, this.state.viewed, this.state.colors] as Record<string, unknown>[]) {
+    for (const table of [this.state.places, this.state.areas, this.state.viewed, this.state.colors] as Record<string, unknown>[]) {
       if (old in table) { table[file.path] = table[old]; delete table[old]; }
     }
+    for (const place of Object.values(this.state.areas)) if (place.group === old) place.group = file.path;
     if (this.state.selected === old) this.state.selected = file.path;
     if (this.state.filters.investigation === old) this.state.filters.investigation = file.path;
     if (this.loaded) this.save();
