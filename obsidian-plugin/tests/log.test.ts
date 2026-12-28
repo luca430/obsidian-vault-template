@@ -169,6 +169,21 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   const line = labelled('Author 1998 contradicts Other 2001'); assert.ok(line.classList.contains('is-contradicts'));
   line.events.get('click')!(); await settle();
   assert.ok(texts(el).includes('↓ contradicts') && texts(el).includes('The balance fails.'));
+  const near = () => tree(el).filter(node => node.classList.contains('is-near') && node.classList.contains('research-log-line')).length;
+  const noise = labelled('Concept: Noise'), other = labelled('Author 1998 contradicts Other 2001');
+  assert.equal(near(), 1, 'the selected line');
+  noise.events.get('pointerenter')!(); assert.ok(near() >= 1 && !other.classList.contains('is-near'), 'the lines of the card pointed at');
+  other.events.get('pointerenter')!(); assert.ok(near() === 1 && labelled('Paper: Second paper').classList.contains('is-near'), 'a line with its cards');
+  other.events.get('pointerleave')!();
+  const stage = tree(el).find(node => node.classList.contains('research-log-stage'))!;
+  const press = (x: number) => {
+    stage.events.get('pointerdown')!({ button: 0, clientX: 0, clientY: 0, pointerId: 1, target: stage });
+    stage.events.get('pointermove')!({ clientX: x, clientY: 0 }); stage.events.get('pointerup')!({ type: 'pointerup' });
+  };
+  press(80); assert.equal(near(), 1, 'moving the view keeps the selection');
+  press(2); assert.equal(near(), 0); assert.ok(!texts(el).includes('↓ contradicts'));
+  labelled('Paper: First paper').events.get('keydown')!({ key: 'Enter' }); assert.equal(log.state.selected, 'Literature/First.md');
+  press(0); assert.equal(log.state.selected, undefined); assert.ok(!texts(el).includes('Open note'));
   const legend = tree(el).find(node => node.classList.contains('research-log-legend'))!;
   assert.deepEqual(texts(legend).filter(text => LINES.some(([, meaning]) => meaning === text)), LINES.map(([, meaning]) => meaning));
   const places = JSON.stringify(log.state.places), search = labelled('Search entries');

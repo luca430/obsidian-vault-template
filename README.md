@@ -339,17 +339,19 @@ formulas and the notes that link to it.
 
   | Relationship | Line |
   | --- | --- |
-  | *applies* | Open arrow |
-  | *special case of* | Hollow triangle, pointing to the more general entry; *generalizes* is drawn the same way |
-  | *supports* | Filled triangle |
-  | *contradicts* | Red and dashed, with a cross |
-  | *same idea as* | Double line |
-  | mentions (no stated relationship) | Dotted |
+  | *applies* | Cyan, open arrow |
+  | *special case of* | Purple, hollow triangle pointing to the more general entry; *generalizes* is drawn the same way |
+  | *supports* | Yellow, filled triangle |
+  | *contradicts* | Red, dashed, with a cross |
+  | *same idea as* | Pink, double line |
+  | mentions (no stated relationship) | Gray, dotted |
 
   Two entries share one line. With several links it shows a contradiction first, then
   another stated relationship; `+1` counts the others.
 - Click a line to read the two statements it connects. A curved line only avoids a card
   that stands in between.
+- Point at a card or a line to highlight what it connects. Click an empty place to clear
+  the selection.
 - Cards never move by themselves. A new card appears next to what it connects to. A card
   you drag is pinned; **Rearrange all cards** moves only the others.
 

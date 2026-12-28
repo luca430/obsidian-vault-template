@@ -1784,11 +1784,12 @@ var SVG2 = "http://www.w3.org/2000/svg";
 var zooms = { min: 0.15, max: 2 };
 var center = (place) => ({ x: place.x + CARD.width / 2, y: place.y + CARD.height / 2 });
 var Network = class {
-  constructor(el, store, select, selectEdge, selectedEdge, confirmArrange) {
+  constructor(el, store, select, selectEdge, selectedEdge, confirmArrange, clear) {
     this.store = store;
     this.select = select;
     this.selectEdge = selectEdge;
     this.selectedEdge = selectedEdge;
+    this.clear = clear;
     this.cards = /* @__PURE__ */ new Map();
     this.lines = /* @__PURE__ */ new Map();
     this.edges = [];
@@ -1866,7 +1867,7 @@ var Network = class {
     card.addEventListener("keydown", (event) => {
       if (event.key === "Enter") this.select(entry.path);
     });
-    card.addEventListener("pointerenter", () => this.highlight(entry.path));
+    card.addEventListener("pointerenter", () => this.highlight({ path: entry.path }));
     card.addEventListener("pointerleave", () => this.highlight());
   }
   move(card, place) {
@@ -1881,6 +1882,8 @@ var Network = class {
     group.appendChild(label);
     const names = [from, to].map((path3) => this.store.log.entries.get(path3)?.label ?? path3);
     activate(group, `${names[0]} ${relation || "mentions"} ${names[1]}`, () => this.selectEdge(edge));
+    group.addEventListener("pointerenter", () => this.highlight({ edge: edge.key }));
+    group.addEventListener("pointerleave", () => this.highlight());
     this.lines.set(edge.key, group);
     this.svg.appendChild(group);
     this.drawLine(edge);
@@ -1895,9 +1898,9 @@ var Network = class {
     label?.setAttribute("x", String(at.x));
     label?.setAttribute("y", String(at.y - 11));
   }
-  /** Emphasizes the selected or hovered entry with what it connects to. */
+  /** Emphasizes a card with its lines, or a line with its cards: what is pointed at, or else selected. */
   highlight(hovered) {
-    const focus = hovered ?? this.store.state.selected, edge = hovered ? void 0 : this.selectedEdge();
+    const edge = hovered ? hovered.edge : this.selectedEdge(), focus = hovered ? hovered.path : this.store.state.selected;
     const near = /* @__PURE__ */ new Set();
     for (const item of this.edges) {
       const on = edge ? item.key === edge : item.a === focus || item.b === focus;
@@ -1908,7 +1911,7 @@ var Network = class {
       }
     }
     for (const [path3, card] of this.cards) {
-      card.classList.toggle("is-selected", !edge && path3 === this.store.state.selected);
+      card.classList.toggle("is-selected", !this.selectedEdge() && path3 === this.store.state.selected);
       card.classList.toggle("is-near", near.has(path3));
     }
   }
@@ -1946,16 +1949,20 @@ var Network = class {
     this.stage.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || event.target.closest?.(".research-log-line")) return;
       const start = { x: event.clientX, y: event.clientY }, camera = { ...this.camera() };
+      let moved = false;
       this.stage.setPointerCapture(event.pointerId);
       const move = (next) => {
+        if (!moved && Math.hypot(next.clientX - start.x, next.clientY - start.y) < 5) return;
+        moved = true;
         this.store.state.camera = { ...camera, x: camera.x + next.clientX - start.x, y: camera.y + next.clientY - start.y };
         this.apply();
       };
-      const end = () => {
+      const end = (last) => {
         this.stage.removeEventListener("pointermove", move);
         this.stage.removeEventListener("pointerup", end);
         this.stage.removeEventListener("pointercancel", end);
-        this.store.save();
+        if (moved) this.store.save();
+        else if (last.type === "pointerup") this.clear();
       };
       this.stage.addEventListener("pointermove", move);
       this.stage.addEventListener("pointerup", end);
@@ -2226,7 +2233,8 @@ var LogView = class extends import_obsidian8.ItemView {
       (path3) => this.select(path3),
       (edge) => this.selectEdge(edge),
       () => this.edge,
-      (proceed) => this.host.confirm("Rearrange all cards?", "Cards get new places so that connected ones stand together. Pinned cards, the ones you moved yourself, stay.", "Rearrange", proceed)
+      (proceed) => this.host.confirm("Rearrange all cards?", "Cards get new places so that connected ones stand together. Pinned cards, the ones you moved yourself, stay.", "Rearrange", proceed),
+      () => this.deselect()
     ) : void 0;
     this.show(true);
     this.showPanel();
@@ -2264,6 +2272,14 @@ var LogView = class extends import_obsidian8.ItemView {
     this.show();
     this.showPanel(true);
     this.network?.reveal(path3);
+  }
+  deselect() {
+    if (!this.edge && !this.store.state.selected) return;
+    this.edge = void 0;
+    this.store.state.selected = void 0;
+    this.store.save();
+    this.show();
+    this.showPanel(true);
   }
   selectEdge(edge) {
     this.edge = edge.key;

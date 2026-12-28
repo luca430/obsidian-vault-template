@@ -98,7 +98,7 @@ export class LogView extends ItemView {
     this.main = body.createDiv({ cls: `research-log-main is-${state.mode}` });
     this.side = body.createDiv({ cls: 'research-log-panel' });
     this.network = state.mode === 'network' ? new Network(this.main, this.store, path => this.select(path), edge => this.selectEdge(edge), () => this.edge,
-      proceed => this.host.confirm('Rearrange all cards?', 'Cards get new places so that connected ones stand together. Pinned cards, the ones you moved yourself, stay.', 'Rearrange', proceed)) : undefined;
+      proceed => this.host.confirm('Rearrange all cards?', 'Cards get new places so that connected ones stand together. Pinned cards, the ones you moved yourself, stay.', 'Rearrange', proceed), () => this.deselect()) : undefined;
     this.show(true); this.showPanel();
   }
 
@@ -128,6 +128,12 @@ export class LogView extends ItemView {
     this.store.see(path); this.store.save();
     this.show(); this.showPanel(true);
     this.network?.reveal(path);
+  }
+
+  private deselect(): void {
+    if (!this.edge && !this.store.state.selected) return;
+    this.edge = undefined; this.store.state.selected = undefined;
+    this.store.save(); this.show(); this.showPanel(true);
   }
 
   private selectEdge(edge: Edge): void {
