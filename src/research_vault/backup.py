@@ -24,6 +24,7 @@ def checkpoint(root: Path, changes: dict[str, str | None], progress=None) -> str
             ["git", "rev-parse", "--show-toplevel"],
             cwd=root,
             text=True,
+            encoding="utf-8",
             capture_output=True,
             check=True,
         )
@@ -33,13 +34,19 @@ def checkpoint(root: Path, changes: dict[str, str | None], progress=None) -> str
             ["git", "status", "--porcelain", "--untracked-files=no"],
             cwd=root,
             text=True,
+            encoding="utf-8",
             capture_output=True,
             check=True,
         )
         if dirty.stdout.strip():
             raise VaultError("Commit or stash tracked changes before destructive execution")
         head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=root, text=True, capture_output=True, check=True
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            text=True,
+            encoding="utf-8",
+            capture_output=True,
+            check=True,
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError) as exc:
         raise VaultError("Deletion requires Git and a repository with an initial commit") from exc

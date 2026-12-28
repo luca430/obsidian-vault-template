@@ -50,7 +50,9 @@ def test_preview_changes_nothing_and_lists_what_would_go(vault):
 def test_reset_removes_sync_output_after_a_verified_backup(vault):
     root, pipeline = synced(vault)
     note = root / LITERATURE
-    note.write_text(note.read_text(encoding="utf-8").replace("Write here.", "My own remark."))
+    note.write_text(
+        note.read_text(encoding="utf-8").replace("Write here.", "My own remark."), encoding="utf-8"
+    )
     personal = (root / PERSONAL).read_bytes()
     home = root / "Home.md"
     home.write_text(home.read_text(encoding="utf-8") + "\nMY PROJECT PLAN\n", encoding="utf-8")

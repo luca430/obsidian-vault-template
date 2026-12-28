@@ -82,6 +82,8 @@ class ClaudeCode(CLIAdapter):
                 [*prefix, flag, os.devnull, self.probe_option],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=15,
                 cwd=self.config.root,
                 env=self.environment(),

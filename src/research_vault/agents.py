@@ -316,7 +316,7 @@ class CLIAdapter:
                 / "models_cache.json"
             )
             try:
-                models = json.loads(cache.read_text()).get("models", [])
+                models = json.loads(cache.read_text(encoding="utf-8")).get("models", [])
                 catalog = {
                     m["slug"]: {
                         "reasoning_efforts": [
@@ -376,14 +376,26 @@ class CLIAdapter:
     def probe(self) -> dict:
         prefix = self.command_prefix()
         version = subprocess.run(
-            [*prefix, "--version"], capture_output=True, text=True, timeout=15, cwd=self.config.root
+            [*prefix, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            cwd=self.config.root,
         )
         if version.returncode:
             raise VaultError(f"{self.label} CLI version check failed")
         self.cli_version = version.stdout.strip()
         help_command = [*prefix, *self.help_arguments]
         help_result = subprocess.run(
-            help_command, capture_output=True, text=True, timeout=15, cwd=self.config.root
+            help_command,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            cwd=self.config.root,
         )
         missing = [flag for flag in self.required_flags if flag not in help_result.stdout]
         if not help_result.returncode:
@@ -451,6 +463,8 @@ class Codex(CLIAdapter):
                 [*self.command_prefix(), "login", "status"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=15,
                 cwd=self.config.root,
             )
