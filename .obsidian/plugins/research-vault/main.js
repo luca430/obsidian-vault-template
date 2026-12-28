@@ -39,7 +39,7 @@ __export(main_exports, {
   nextStep: () => nextStep
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian11 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 var import_node_crypto2 = require("node:crypto");
 var import_node_fs2 = require("node:fs");
 var import_node_path2 = __toESM(require("node:path"));
@@ -713,6 +713,278 @@ var import_node_path = __toESM(require("node:path"));
 var import_node_string_decoder = require("node:string_decoder");
 var import_node_crypto = require("node:crypto");
 
+// src/log/relations.ts
+var LINES = [
+  ["applies", "applies"],
+  ["special case of", "special case of"],
+  ["supports", "supports"],
+  ["contradicts", "contradicts"],
+  ["same idea as", "same idea as"],
+  ["", "mentions"]
+];
+
+// src/log/model.ts
+var STATUSES = { lead: "Lead", "in-progress": "In progress", reviewed: "Reviewed" };
+var KINDS = {
+  literature: { label: "Paper", plural: "Papers", icon: "file-text" },
+  manuscript: { label: "My work", plural: "My works", icon: "pen-tool" },
+  personal: { label: "My note", plural: "My notes", icon: "sticky-note" },
+  concept: { label: "Concept", plural: "Concepts", icon: "lightbulb" },
+  question: { label: "Central question", plural: "Central questions", icon: "help-circle" }
+};
+var folders = [
+  ["Literature/", "literature"],
+  ["My Work/", "manuscript"],
+  ["My Notes/", "personal"],
+  ["Concepts/", "concept"],
+  ["Questions/", "question"]
+];
+var RELATIONS = {
+  applies: "applied by",
+  generalizes: "special case of",
+  "special case of": "generalizes",
+  supports: "supported by",
+  contradicts: "contradicts",
+  "same idea as": "same idea as"
+};
+var wikilink = /\[\[([^\]|#]*)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
+var texts = (value) => (Array.isArray(value) ? value : [value]).filter((v) => typeof v === "string" || typeof v === "number").map((v) => String(v).trim()).filter(Boolean);
+function kindOf(path3) {
+  return path3.endsWith(".md") ? folders.find(([folder]) => path3.startsWith(folder))?.[1] : void 0;
+}
+function hash(text3) {
+  let value = 5381;
+  for (let i = 0; i < text3.length; i++) value = (value * 33 ^ text3.charCodeAt(i)) >>> 0;
+  return value.toString(36);
+}
+function splitNote(text3) {
+  const clean = text3.replace(/\r\n/g, "\n");
+  const match = /^---\n([\s\S]*?\n)?---(?:\n|$)/.exec(clean);
+  return match ? { properties: match[1] ?? "", body: clean.slice(match[0].length) } : { properties: "", body: clean };
+}
+function plainText(markdown2) {
+  return markdown2.replace(wikilink, (_all, target, _block, label) => label || target.split("/").pop() || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s\^[A-Za-z0-9-]+\s*$/, "").replace(/\*\*?|__/g, "").replace(/\s+/g, " ").trim();
+}
+function statement(line2) {
+  let text3 = line2.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").replace(/\s\^[A-Za-z0-9-]+\s*$/, "");
+  const arrow = text3.search(/ → (?=\*[^*]+\* \[\[|\[\[)/);
+  if (arrow >= 0) text3 = text3.slice(0, arrow);
+  return text3.replace(/\s*\((?=\[\[|\[[^\]]*\]\(|[^()]*\.(?:tex|pdf)\b)(?:[^()]|\([^()]*\))*\)\s*$/, "").trim();
+}
+function parseNote(path3, text3, properties, resolve) {
+  const kind = kindOf(path3);
+  if (!kind) return void 0;
+  const { body } = splitNote(text3);
+  const facts = {};
+  const links = [];
+  let title = "", gist = "", section2 = "", questions = 0, fence = "";
+  for (const raw of body.split("\n")) {
+    const mark = /^\s*(```+|~~~+)/.exec(raw)?.[1];
+    if (mark) {
+      fence = fence ? mark.startsWith(fence) ? "" : fence : mark;
+      continue;
+    }
+    if (fence) continue;
+    const line2 = raw.replace(/<!--.*?-->/g, "").replace(/`[^`]*`/g, (code) => code.replace(/[[\]]/g, " "));
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line2);
+    if (heading) {
+      if (heading[1].length === 1 && !title) title = plainText(heading[2]);
+      else section2 = heading[2].trim().toLowerCase();
+      continue;
+    }
+    if (!line2.trim()) continue;
+    const bullet = /^\s*(?:[-*+]|\d+\.)\s/.test(line2);
+    if (/^\*\*Gist:\*\*/.test(line2)) gist = line2.replace(/^\*\*Gist:\*\*\s*/, "").trim();
+    if (bullet && section2 === "open questions") questions++;
+    const said = statement(line2);
+    const block = /\s\^([A-Za-z0-9-]+)\s*$/.exec(line2)?.[1];
+    if (block) facts[block] = said;
+    for (const match of line2.matchAll(wikilink)) {
+      const target = resolve(match[1].trim(), path3);
+      if (!target || target === path3 || !kindOf(target)) continue;
+      const before = /\*([^*]+)\*\s*$/.exec(line2.slice(0, match.index))?.[1].trim().toLowerCase() ?? "";
+      const relation = before in RELATIONS ? before : "";
+      const only = line2.slice(0, match.index).replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").replace(/\*[^*]+\*\s*$/, "").trim() === "";
+      const why = only ? /^\s*:\s*(.+)$/.exec(line2.slice(match.index + match[0].length))?.[1].trim() ?? "" : "";
+      links.push({
+        target,
+        block: match[2]?.startsWith("^") ? match[2].slice(1) : void 0,
+        label: match[3] ?? "",
+        relation,
+        text: only ? "" : said,
+        explanation: why
+      });
+    }
+  }
+  const name = path3.split("/").pop().replace(/\.md$/, "");
+  title ||= name;
+  if (!gist) gist = firstText(body);
+  const authors = texts(properties.authors), year = Number(texts(properties.year)[0]);
+  const status = texts(properties.status)[0]?.toLowerCase();
+  const investigations = texts(properties.investigations).flatMap((value) => {
+    const target = resolve(value.replace(/^\[\[|\]\]$/g, "").split(/[|#]/)[0].trim(), path3);
+    return target && kindOf(target) === "question" ? [target] : [];
+  });
+  const label = kind === "literature" ? texts(properties.aliases)[0] ?? title : title;
+  const topics = texts(properties.topics);
+  return {
+    links,
+    entry: {
+      path: path3,
+      kind,
+      title,
+      label,
+      gist,
+      topics,
+      questions,
+      facts,
+      status: kind === "question" ? void 0 : status && status in STATUSES ? status : "in-progress",
+      investigations: kind === "question" ? [path3] : [...new Set(investigations)],
+      year: Number.isFinite(year) && year ? year : void 0,
+      version: hash(body),
+      search: [title, label, ...authors, ...topics, plainText(body)].join(" ").toLocaleLowerCase()
+    }
+  };
+}
+function firstText(body) {
+  for (const line2 of body.split("\n")) {
+    const clean = line2.replace(/<!--.*?-->/g, "").trim();
+    if (!clean || /^(#|>|```|~~~|---|\|)/.test(clean)) continue;
+    return plainText(statement(clean)).slice(0, 300);
+  }
+  return "";
+}
+function buildLog(notes) {
+  const entries = new Map(notes.map((note) => [note.entry.path, note.entry]));
+  const byEntry = new Map([...entries.keys()].map((path3) => [path3, []]));
+  const edges = /* @__PURE__ */ new Map();
+  for (const { entry, links } of notes) {
+    for (const link of links) {
+      const target = entries.get(link.target);
+      if (!target) continue;
+      const connection = {
+        source: entry.path,
+        target: link.target,
+        relation: link.relation,
+        text: link.text,
+        explanation: link.explanation,
+        targetText: link.block ? target.facts[link.block] ?? "" : ""
+      };
+      byEntry.get(entry.path).push(connection);
+      byEntry.get(link.target).push(connection);
+      const [a, b] = [entry.path, link.target].sort();
+      const key = `${a}
+${b}`;
+      const edge = edges.get(key) ?? { key, a, b, connections: [] };
+      edge.connections.push(connection);
+      edges.set(key, edge);
+    }
+  }
+  return { entries, edges: [...edges.values()], byEntry };
+}
+function mainConnection(edge) {
+  return edge.connections.find((c) => c.relation === "contradicts") ?? edge.connections.find((c) => c.relation) ?? edge.connections[0];
+}
+var noFilters = () => ({ query: "", kind: "", status: "", investigation: "", only: "" });
+function matching(log, filters, viewed) {
+  const words = filters.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  return [...log.entries.values()].filter((entry) => (!filters.kind || entry.kind === filters.kind) && (!filters.status || entry.status === filters.status) && (!filters.investigation || (filters.investigation === "none" ? !entry.investigations.length : entry.investigations.includes(filters.investigation))) && (filters.only !== "new" || viewed[entry.path] !== entry.version) && (filters.only !== "questions" || entry.questions > 0) && (filters.only !== "unlinked" || !log.byEntry.get(entry.path)?.length) && words.every((word) => entry.search.includes(word)));
+}
+function grouped(log, entries, group, sort) {
+  const branches = /* @__PURE__ */ new Map();
+  const add = (key, title, entry, question) => {
+    const branch = branches.get(key) ?? { key, title, question, entries: [] };
+    if (entry) branch.entries.push(entry);
+    branches.set(key, branch);
+  };
+  const none = "\uFFFF";
+  for (const entry of entries) {
+    if (group === "kind") add(String(Object.keys(KINDS).indexOf(entry.kind)), KINDS[entry.kind].plural, entry);
+    else if (group === "topic") {
+      if (entry.kind === "question") continue;
+      for (const topic of entry.topics) add(topic.toLocaleLowerCase(), topic, entry);
+      if (!entry.topics.length) add(none, "No topic", entry);
+    } else if (entry.kind === "question") add(entry.path, entry.title, void 0, entry.path);
+    else {
+      for (const path3 of entry.investigations) add(path3, log.entries.get(path3)?.title ?? path3, entry, path3);
+      if (!entry.investigations.length) add(none, "No central question", entry);
+    }
+  }
+  const degree = (entry) => log.byEntry.get(entry.path)?.length ?? 0;
+  const byTitle = (a, b) => a.label.localeCompare(b.label) || a.path.localeCompare(b.path);
+  const order = {
+    title: byTitle,
+    newest: (a, b) => (b.year ?? 0) - (a.year ?? 0) || byTitle(a, b),
+    oldest: (a, b) => (a.year ?? 9999) - (b.year ?? 9999) || byTitle(a, b),
+    connections: (a, b) => degree(b) - degree(a) || byTitle(a, b)
+  };
+  for (const branch of branches.values()) branch.entries.sort(order[sort]);
+  return [...branches.values()].sort((a, b) => Number(a.key === none) - Number(b.key === none) || (group === "kind" ? a.key.localeCompare(b.key) : a.title.localeCompare(b.title)));
+}
+
+// src/log/look.ts
+var PALETTE = {
+  blue: "#086ddd",
+  orange: "#ec7500",
+  green: "#08b94e",
+  purple: "#7852ee",
+  red: "#e93147",
+  cyan: "#00bfbc",
+  yellow: "#e0ac00",
+  pink: "#d53984",
+  gray: "#8a8a8a"
+};
+var STROKES = { solid: "Solid", dashed: "Dashed", dotted: "Dotted", double: "Double" };
+var HEADS = { arrow: "Open arrow", hollow: "Hollow triangle", filled: "Filled triangle", cross: "Cross in the middle", none: "None" };
+var SIZES = {
+  cardWidth: { name: "Card width", min: 140, max: 360, step: 10, value: 200 },
+  cardHeight: { name: "Card height", min: 56, max: 180, step: 4, value: 76 },
+  gapX: { name: "Space between columns", min: 60, max: 400, step: 10, value: 160 },
+  gapY: { name: "Space between rows", min: 40, max: 300, step: 2, value: 114 },
+  thickness: { name: "Line thickness", min: 0.5, max: 4, step: 0.25, value: 1.25 }
+};
+var lines = {
+  applies: { color: "cyan", stroke: "solid", head: "arrow" },
+  "special case of": { color: "purple", stroke: "solid", head: "hollow" },
+  supports: { color: "yellow", stroke: "solid", head: "filled" },
+  contradicts: { color: "red", stroke: "dashed", head: "cross" },
+  "same idea as": { color: "pink", stroke: "double", head: "none" },
+  "": { color: "gray", stroke: "dotted", head: "none" }
+};
+var has = (table, key) => Object.keys(table).includes(key);
+var keys = (value) => Object.keys(value);
+var defaultLook = () => ({
+  lines: Object.fromEntries(LINES.map(([relation]) => [relation, { ...lines[relation] }])),
+  icons: Object.fromEntries(keys(KINDS).map((kind) => [kind, KINDS[kind].icon])),
+  sizes: Object.fromEntries(keys(SIZES).map((size) => [size, SIZES[size].value]))
+});
+var isColor = (value) => typeof value === "string" && (has(PALETTE, value) || /^#[0-9a-f]{6}$/i.test(value));
+var css = (color) => color === "gray" ? "var(--text-muted)" : color in PALETTE ? `var(--color-${color})` : color;
+function readLook(value) {
+  const look = defaultLook();
+  if (!isRecord(value)) return look;
+  const part = (key) => {
+    const item = value[key];
+    return isRecord(item) ? item : {};
+  };
+  for (const [relation, line2] of Object.entries(look.lines)) {
+    const saved = part("lines")[relation];
+    if (!isRecord(saved)) continue;
+    if (isColor(saved.color)) line2.color = saved.color;
+    if (typeof saved.stroke === "string" && has(STROKES, saved.stroke)) line2.stroke = saved.stroke;
+    if (typeof saved.head === "string" && has(HEADS, saved.head)) line2.head = saved.head;
+  }
+  for (const kind of keys(look.icons)) {
+    const icon = part("icons")[kind];
+    if (typeof icon === "string" && /^[a-z0-9-]{1,80}$/.test(icon)) look.icons[kind] = icon;
+  }
+  for (const size of keys(SIZES)) {
+    const saved = part("sizes")[size];
+    if (typeof saved === "number" && Number.isFinite(saved)) look.sizes[size] = Math.min(SIZES[size].max, Math.max(SIZES[size].min, saved));
+  }
+  return look;
+}
+
 // src/settings.ts
 function defaults(platform) {
   return {
@@ -723,7 +995,8 @@ function defaults(platform) {
     openSidebar: true,
     notifications: true,
     ribbon: true,
-    maxLogLines: 200
+    maxLogLines: 200,
+    look: defaultLook()
   };
 }
 function loadSettings(data, platform) {
@@ -740,6 +1013,7 @@ function loadSettings(data, platform) {
   if (typeof value.maxLogLines === "number" && Number.isFinite(value.maxLogLines)) {
     result.maxLogLines = Math.max(20, Math.min(2e3, Math.floor(value.maxLogLines)));
   }
+  result.look = readLook(value.look);
   return result;
 }
 function defaultPython(settings, platform) {
@@ -1124,211 +1398,18 @@ var Runner = class {
   }
 };
 
-// src/log/index.ts
+// src/log/appearance.ts
 var import_obsidian4 = require("obsidian");
-
-// src/log/model.ts
-var STATUSES = { lead: "Lead", "in-progress": "In progress", reviewed: "Reviewed" };
-var KINDS = {
-  literature: { label: "Paper", plural: "Papers", icon: "file-text" },
-  manuscript: { label: "My work", plural: "My works", icon: "pen-tool" },
-  personal: { label: "My note", plural: "My notes", icon: "sticky-note" },
-  concept: { label: "Concept", plural: "Concepts", icon: "lightbulb" },
-  question: { label: "Central question", plural: "Central questions", icon: "help-circle" }
-};
-var folders = [
-  ["Literature/", "literature"],
-  ["My Work/", "manuscript"],
-  ["My Notes/", "personal"],
-  ["Concepts/", "concept"],
-  ["Questions/", "question"]
-];
-var RELATIONS = {
-  applies: "applied by",
-  generalizes: "special case of",
-  "special case of": "generalizes",
-  supports: "supported by",
-  contradicts: "contradicts",
-  "same idea as": "same idea as"
-};
-var wikilink = /\[\[([^\]|#]*)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
-var texts = (value) => (Array.isArray(value) ? value : [value]).filter((v) => typeof v === "string" || typeof v === "number").map((v) => String(v).trim()).filter(Boolean);
-function kindOf(path3) {
-  return path3.endsWith(".md") ? folders.find(([folder]) => path3.startsWith(folder))?.[1] : void 0;
-}
-function hash(text3) {
-  let value = 5381;
-  for (let i = 0; i < text3.length; i++) value = (value * 33 ^ text3.charCodeAt(i)) >>> 0;
-  return value.toString(36);
-}
-function splitNote(text3) {
-  const clean = text3.replace(/\r\n/g, "\n");
-  const match = /^---\n([\s\S]*?\n)?---(?:\n|$)/.exec(clean);
-  return match ? { properties: match[1] ?? "", body: clean.slice(match[0].length) } : { properties: "", body: clean };
-}
-function plainText(markdown2) {
-  return markdown2.replace(wikilink, (_all, target, _block, label) => label || target.split("/").pop() || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s\^[A-Za-z0-9-]+\s*$/, "").replace(/\*\*?|__/g, "").replace(/\s+/g, " ").trim();
-}
-function statement(line2) {
-  let text3 = line2.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").replace(/\s\^[A-Za-z0-9-]+\s*$/, "");
-  const arrow = text3.search(/ → (?=\*[^*]+\* \[\[|\[\[)/);
-  if (arrow >= 0) text3 = text3.slice(0, arrow);
-  return text3.replace(/\s*\((?=\[\[|\[[^\]]*\]\(|[^()]*\.(?:tex|pdf)\b)(?:[^()]|\([^()]*\))*\)\s*$/, "").trim();
-}
-function parseNote(path3, text3, properties, resolve) {
-  const kind = kindOf(path3);
-  if (!kind) return void 0;
-  const { body } = splitNote(text3);
-  const facts = {};
-  const links = [];
-  let title = "", gist = "", section2 = "", questions = 0, fence = "";
-  for (const raw of body.split("\n")) {
-    const mark = /^\s*(```+|~~~+)/.exec(raw)?.[1];
-    if (mark) {
-      fence = fence ? mark.startsWith(fence) ? "" : fence : mark;
-      continue;
-    }
-    if (fence) continue;
-    const line2 = raw.replace(/<!--.*?-->/g, "").replace(/`[^`]*`/g, (code) => code.replace(/[[\]]/g, " "));
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line2);
-    if (heading) {
-      if (heading[1].length === 1 && !title) title = plainText(heading[2]);
-      else section2 = heading[2].trim().toLowerCase();
-      continue;
-    }
-    if (!line2.trim()) continue;
-    const bullet = /^\s*(?:[-*+]|\d+\.)\s/.test(line2);
-    if (/^\*\*Gist:\*\*/.test(line2)) gist = line2.replace(/^\*\*Gist:\*\*\s*/, "").trim();
-    if (bullet && section2 === "open questions") questions++;
-    const said = statement(line2);
-    const block = /\s\^([A-Za-z0-9-]+)\s*$/.exec(line2)?.[1];
-    if (block) facts[block] = said;
-    for (const match of line2.matchAll(wikilink)) {
-      const target = resolve(match[1].trim(), path3);
-      if (!target || target === path3 || !kindOf(target)) continue;
-      const before = /\*([^*]+)\*\s*$/.exec(line2.slice(0, match.index))?.[1].trim().toLowerCase() ?? "";
-      const relation = before in RELATIONS ? before : "";
-      const only = line2.slice(0, match.index).replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").replace(/\*[^*]+\*\s*$/, "").trim() === "";
-      const why = only ? /^\s*:\s*(.+)$/.exec(line2.slice(match.index + match[0].length))?.[1].trim() ?? "" : "";
-      links.push({
-        target,
-        block: match[2]?.startsWith("^") ? match[2].slice(1) : void 0,
-        label: match[3] ?? "",
-        relation,
-        text: only ? "" : said,
-        explanation: why
-      });
-    }
-  }
-  const name = path3.split("/").pop().replace(/\.md$/, "");
-  title ||= name;
-  if (!gist) gist = firstText(body);
-  const authors = texts(properties.authors), year = Number(texts(properties.year)[0]);
-  const status = texts(properties.status)[0]?.toLowerCase();
-  const investigations = texts(properties.investigations).flatMap((value) => {
-    const target = resolve(value.replace(/^\[\[|\]\]$/g, "").split(/[|#]/)[0].trim(), path3);
-    return target && kindOf(target) === "question" ? [target] : [];
-  });
-  const label = kind === "literature" ? texts(properties.aliases)[0] ?? title : title;
-  const topics = texts(properties.topics);
-  return {
-    links,
-    entry: {
-      path: path3,
-      kind,
-      title,
-      label,
-      gist,
-      topics,
-      questions,
-      facts,
-      status: kind === "question" ? void 0 : status && status in STATUSES ? status : "in-progress",
-      investigations: kind === "question" ? [path3] : [...new Set(investigations)],
-      year: Number.isFinite(year) && year ? year : void 0,
-      version: hash(body),
-      search: [title, label, ...authors, ...topics, plainText(body)].join(" ").toLocaleLowerCase()
-    }
-  };
-}
-function firstText(body) {
-  for (const line2 of body.split("\n")) {
-    const clean = line2.replace(/<!--.*?-->/g, "").trim();
-    if (!clean || /^(#|>|```|~~~|---|\|)/.test(clean)) continue;
-    return plainText(statement(clean)).slice(0, 300);
-  }
-  return "";
-}
-function buildLog(notes) {
-  const entries = new Map(notes.map((note) => [note.entry.path, note.entry]));
-  const byEntry = new Map([...entries.keys()].map((path3) => [path3, []]));
-  const edges = /* @__PURE__ */ new Map();
-  for (const { entry, links } of notes) {
-    for (const link of links) {
-      const target = entries.get(link.target);
-      if (!target) continue;
-      const connection = {
-        source: entry.path,
-        target: link.target,
-        relation: link.relation,
-        text: link.text,
-        explanation: link.explanation,
-        targetText: link.block ? target.facts[link.block] ?? "" : ""
-      };
-      byEntry.get(entry.path).push(connection);
-      byEntry.get(link.target).push(connection);
-      const [a, b] = [entry.path, link.target].sort();
-      const key = `${a}
-${b}`;
-      const edge = edges.get(key) ?? { key, a, b, connections: [] };
-      edge.connections.push(connection);
-      edges.set(key, edge);
-    }
-  }
-  return { entries, edges: [...edges.values()], byEntry };
-}
-function mainConnection(edge) {
-  return edge.connections.find((c) => c.relation === "contradicts") ?? edge.connections.find((c) => c.relation) ?? edge.connections[0];
-}
-var noFilters = () => ({ query: "", kind: "", status: "", investigation: "", only: "" });
-function matching(log, filters, viewed) {
-  const words = filters.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return [...log.entries.values()].filter((entry) => (!filters.kind || entry.kind === filters.kind) && (!filters.status || entry.status === filters.status) && (!filters.investigation || (filters.investigation === "none" ? !entry.investigations.length : entry.investigations.includes(filters.investigation))) && (filters.only !== "new" || viewed[entry.path] !== entry.version) && (filters.only !== "questions" || entry.questions > 0) && (filters.only !== "unlinked" || !log.byEntry.get(entry.path)?.length) && words.every((word) => entry.search.includes(word)));
-}
-function grouped(log, entries, group, sort) {
-  const branches = /* @__PURE__ */ new Map();
-  const add = (key, title, entry, question) => {
-    const branch = branches.get(key) ?? { key, title, question, entries: [] };
-    if (entry) branch.entries.push(entry);
-    branches.set(key, branch);
-  };
-  const none = "\uFFFF";
-  for (const entry of entries) {
-    if (group === "kind") add(String(Object.keys(KINDS).indexOf(entry.kind)), KINDS[entry.kind].plural, entry);
-    else if (group === "topic") {
-      if (entry.kind === "question") continue;
-      for (const topic of entry.topics) add(topic.toLocaleLowerCase(), topic, entry);
-      if (!entry.topics.length) add(none, "No topic", entry);
-    } else if (entry.kind === "question") add(entry.path, entry.title, void 0, entry.path);
-    else {
-      for (const path3 of entry.investigations) add(path3, log.entries.get(path3)?.title ?? path3, entry, path3);
-      if (!entry.investigations.length) add(none, "No central question", entry);
-    }
-  }
-  const degree = (entry) => log.byEntry.get(entry.path)?.length ?? 0;
-  const byTitle = (a, b) => a.label.localeCompare(b.label) || a.path.localeCompare(b.path);
-  const order = {
-    title: byTitle,
-    newest: (a, b) => (b.year ?? 0) - (a.year ?? 0) || byTitle(a, b),
-    oldest: (a, b) => (a.year ?? 9999) - (b.year ?? 9999) || byTitle(a, b),
-    connections: (a, b) => degree(b) - degree(a) || byTitle(a, b)
-  };
-  for (const branch of branches.values()) branch.entries.sort(order[sort]);
-  return [...branches.values()].sort((a, b) => Number(a.key === none) - Number(b.key === none) || (group === "kind" ? a.key.localeCompare(b.key) : a.title.localeCompare(b.title)));
-}
 
 // src/log/layout.ts
 var CARD = { width: 200, height: 76 };
 var CELL = { x: 360, y: 190 };
+function setSizes(sizes) {
+  CARD.width = sizes.cardWidth;
+  CARD.height = sizes.cardHeight;
+  CELL.x = sizes.cardWidth + sizes.gapX;
+  CELL.y = sizes.cardHeight + sizes.gapY;
+}
 var FIRST_CELL = { x: 250, y: 126 };
 var taken = (places, point) => {
   for (const other of places) {
@@ -1440,14 +1521,6 @@ function arrange(existing, cards, ties) {
 
 // src/log/lines.ts
 var SVG = "http://www.w3.org/2000/svg";
-var LINES = [
-  ["applies", "applies"],
-  ["special case of", "special case of"],
-  ["supports", "supports"],
-  ["contradicts", "contradicts"],
-  ["same idea as", "same idea as"],
-  ["", "mentions"]
-];
 function drawn({ source, target, relation }) {
   return relation === "generalizes" ? { from: target, to: source, relation: "special case of" } : { from: source, to: target, relation };
 }
@@ -1502,10 +1575,10 @@ function apart(wanted, gap, half) {
   const first = blocks.flatMap(({ sum, count }) => Array(count).fill(sum / count));
   return first.map((value, index) => Math.min(half - (wanted.length - 1) * gap, Math.max(-half, value)) + index * gap);
 }
-function spread(lines) {
+function spread(lines2) {
   const sides = /* @__PURE__ */ new Map();
-  const ways = lines.map(({ way }) => ({ ...way }));
-  lines.forEach(({ from, to, way }, line2) => {
+  const ways = lines2.map(({ way }) => ({ ...way }));
+  lines2.forEach(({ from, to, way }, line2) => {
     for (const [end, card] of [["start", from], ["end", to]]) {
       const dx = (way[end].x - card.x) / (CARD.width / 2 + 4), dy = (way[end].y - card.y) / (CARD.height / 2 + 4);
       const axis = Math.abs(dy) >= Math.abs(dx) ? "x" : "y";
@@ -1516,7 +1589,7 @@ function spread(lines) {
   for (const side of sides.values()) {
     if (side.length < 2) continue;
     const { card, axis } = side[0], half = (axis === "x" ? CARD.width : CARD.height) / 2 - 8;
-    const at = ({ line: line2, end }) => lines[line2].way[end][axis] - card[axis];
+    const at = ({ line: line2, end }) => lines2[line2].way[end][axis] - card[axis];
     side.sort((a, b) => at(a) - at(b) || a.line - b.line);
     apart(side.map(at), Math.min(22, 2 * half / (side.length - 1)), half).forEach((value, index) => {
       const { line: line2, end } = side[index];
@@ -1524,7 +1597,7 @@ function spread(lines) {
     });
   }
   return ways.map((way, line2) => {
-    const { start, pull, end } = lines[line2].way, center2 = midway(start, end);
+    const { start, pull, end } = lines2[line2].way, center2 = midway(start, end);
     return pull.x === center2.x && pull.y === center2.y ? direct(way.start, way.end) : way;
   });
 }
@@ -1536,7 +1609,7 @@ function labels2(ways) {
   }
   return placed;
 }
-function shape(relation, way) {
+function shape({ stroke, head }, way) {
   const { start, pull, end } = way, center2 = middle(way);
   const from = (a, b) => {
     const angle = Math.atan2(b.y - a.y, b.x - a.x), cos = Math.cos(angle), sin = Math.sin(angle);
@@ -1544,24 +1617,20 @@ function shape(relation, way) {
   };
   const whole = from(start, end), tip = from(pull, end);
   const line2 = (aside = 0) => `M ${whole(start, 0, aside)} Q ${whole(pull, 0, aside)} ${whole(end, 0, aside)}`;
-  switch (relation) {
-    case "applies":
-      return { line: line2(), head: `M ${tip(end, -12, 7)} L ${tip(end, 0, 0)} L ${tip(end, -12, -7)}` };
-    case "special case of":
-    case "supports":
-      return { line: line2(), head: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z` };
-    case "contradicts":
-      return { line: line2(), head: `M ${whole(center2, -6, -6)} L ${whole(center2, 6, 6)} M ${whole(center2, -6, 6)} L ${whole(center2, 6, -6)}` };
-    case "same idea as":
-      return { line: `${line2(-3)} ${line2(3)}`, head: "" };
-    default:
-      return { line: line2(), head: "" };
-  }
+  const heads = {
+    arrow: `M ${tip(end, -12, 7)} L ${tip(end, 0, 0)} L ${tip(end, -12, -7)}`,
+    hollow: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z`,
+    filled: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z`,
+    cross: `M ${whole(center2, -6, -6)} L ${whole(center2, 6, 6)} M ${whole(center2, -6, 6)} L ${whole(center2, 6, -6)}`,
+    none: ""
+  };
+  return { line: stroke === "double" ? `${line2(-3)} ${line2(3)}` : line2(), head: heads[head] };
 }
 var round = (value) => Math.round(value * 100) / 100;
-function lineGroup(relation) {
+function lineGroup(relation, look) {
   const group = document.createElementNS(SVG, "g");
-  group.classList.add("research-log-line", relation ? `is-${relation.replace(/ /g, "-")}` : "is-mention");
+  group.classList.add("research-log-line", relation ? `is-${relation.replace(/ /g, "-")}` : "is-mention", `stroke-${look.stroke}`, `head-${look.head}`);
+  group.style.setProperty("color", css(look.color));
   for (const part of ["hit", "shown", "head"]) {
     const path3 = document.createElementNS(SVG, "path");
     path3.classList.add(`research-log-line-${part}`);
@@ -1569,14 +1638,23 @@ function lineGroup(relation) {
   }
   return group;
 }
-function reshape(group, relation, way) {
-  const { line: line2, head } = shape(relation, way);
+function reshape(group, look, way) {
+  const { line: line2, head } = shape(look, way);
   const [hit, shown, tip] = Array.from(group.querySelectorAll("path"));
-  hit?.setAttribute("d", shape("", way).line);
+  hit?.setAttribute("d", shape({ stroke: "solid", head: "none" }, way).line);
   shown?.setAttribute("d", line2);
   tip?.setAttribute("d", head);
 }
-function legend(parent, state, folded, chosen) {
+function sample(relation, look) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.classList.add("research-log-sample");
+  for (const [name, value] of [["width", "56"], ["height", "18"], ["viewBox", "0 0 56 18"], ["aria-hidden", "true"]]) svg.setAttribute(name, value);
+  const group = lineGroup(relation, look);
+  reshape(group, look, direct({ x: 2, y: 9 }, { x: 54, y: 9 }));
+  svg.appendChild(group);
+  return svg;
+}
+function legend(parent, look, state, folded, chosen) {
   const box = parent.createEl("details", { cls: "research-log-legend" });
   box.open = state.legend;
   const summary = box.createEl("summary");
@@ -1597,12 +1675,7 @@ function legend(parent, state, folded, chosen) {
       title();
       chosen();
     });
-    const svg = document.createElementNS(SVG, "svg");
-    for (const [name, value] of [["width", "56"], ["height", "18"], ["viewBox", "0 0 56 18"], ["aria-hidden", "true"]]) svg.setAttribute(name, value);
-    const group = lineGroup(relation);
-    reshape(group, relation, direct({ x: 2, y: 9 }, { x: 54, y: 9 }));
-    svg.appendChild(group);
-    row.appendChild(svg);
+    row.appendChild(sample(relation, look.lines[relation]));
     row.createEl("span", { text: meaning });
   }
   box.createEl("small", { text: "Read along the arrow: A \u2192 B means \u201CA applies B\u201D." });
@@ -1614,7 +1687,117 @@ function legend(parent, state, folded, chosen) {
   }
 }
 
+// src/log/appearance.ts
+var IconPicker = class extends import_obsidian4.SuggestModal {
+  constructor(app, choose) {
+    super(app);
+    this.choose = choose;
+    this.setPlaceholder("Search icons by their English name, such as book or flame");
+  }
+  getSuggestions(query) {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const names2 = (0, import_obsidian4.getIconIds)().map((id) => id.replace(/^lucide-/, "")).filter((id) => /^[a-z0-9-]{1,80}$/.test(id));
+    return [...new Set(names2)].filter((name) => words.every((word) => name.includes(word))).slice(0, 200);
+  }
+  renderSuggestion(icon, el) {
+    el.addClass("research-log-icon-choice");
+    (0, import_obsidian4.setIcon)(el.createEl("span"), icon);
+    el.createEl("span", { text: icon });
+  }
+  onChooseSuggestion(icon) {
+    this.choose(icon);
+  }
+};
+function appearance(parent, host) {
+  const el = parent.createDiv();
+  const build = () => keepScroll(el, () => {
+    el.empty();
+    content(el, host, build);
+  });
+  build();
+}
+function content(el, host, rebuild) {
+  const { look, store } = host;
+  const change = (apply) => {
+    apply();
+    host.changed();
+    rebuild();
+  };
+  const color = (setting, value, set) => {
+    const custom = value.startsWith("#");
+    setting.addDropdown((input) => {
+      for (const name of Object.keys(PALETTE)) input.addOption(name, name[0].toUpperCase() + name.slice(1));
+      input.addOption("custom", "Custom color").setValue(custom ? "custom" : value).onChange((next) => change(() => set(next === "custom" ? PALETTE[value] ?? value : next)));
+    });
+    if (custom) setting.addColorPicker((input) => input.setValue(value).onChange((next) => {
+      set(next);
+      host.changed();
+    }));
+  };
+  const slider = (parent, size) => {
+    const { name, min, max, step } = SIZES[size];
+    new import_obsidian4.Setting(parent).setName(name).addSlider((input) => input.setLimits(min, max, step).setValue(look.sizes[size]).setDynamicTooltip().onChange((value) => {
+      look.sizes[size] = value;
+      host.changed();
+    }));
+  };
+  const arrows = section(el, "Arrows", host.open);
+  for (const [relation, meaning] of LINES) {
+    const line2 = look.lines[relation], setting = new import_obsidian4.Setting(arrows).setName(meaning[0].toUpperCase() + meaning.slice(1));
+    setting.controlEl.appendChild(sample(relation, line2));
+    color(setting, line2.color, (value) => {
+      line2.color = value;
+    });
+    setting.addDropdown((input) => {
+      for (const [key, name] of Object.entries(STROKES)) input.addOption(key, name);
+      input.setValue(line2.stroke).onChange((value) => change(() => {
+        line2.stroke = value;
+      }));
+    });
+    setting.addDropdown((input) => {
+      for (const [key, name] of Object.entries(HEADS)) input.addOption(key, name);
+      input.setValue(line2.head).onChange((value) => change(() => {
+        line2.head = value;
+      }));
+    });
+  }
+  slider(arrows, "thickness");
+  const cards = section(el, "Cards and spacing", host.open);
+  cards.createEl("p", { text: "Cards keep their arrangement: it grows or shrinks as a whole.", cls: "setting-item-description" });
+  for (const size of ["cardWidth", "cardHeight", "gapX", "gapY"]) slider(cards, size);
+  const icons = section(el, "Icons", host.open);
+  for (const kind of Object.keys(KINDS)) {
+    const setting = new import_obsidian4.Setting(icons).setName(KINDS[kind].label).setDesc(look.icons[kind]);
+    (0, import_obsidian4.setIcon)(setting.controlEl.createEl("span", { cls: "research-log-icon" }), look.icons[kind]);
+    setting.addButton((button2) => button2.setButtonText("Choose").onClick(() => new IconPicker(host.app, (icon) => change(() => {
+      look.icons[kind] = icon;
+    })).open()));
+  }
+  const questions = section(el, "Colors of your central questions", host.open);
+  const list2 = questions.createDiv();
+  const rows = [...store.log.entries.values()].filter((entry) => entry.kind === "question");
+  if (!rows.length) list2.createEl("p", { text: "No central questions yet. Add one with New question in the Research Log.", cls: "setting-item-description" });
+  for (const entry of rows) {
+    const setting = new import_obsidian4.Setting(list2).setName(entry.title), dot = setting.controlEl.createEl("span", { cls: "research-log-swatch" });
+    const paint = () => dot.style.setProperty("--entry-color", store.color(entry.path));
+    paint();
+    color(setting, store.colorName(entry.path), (value) => {
+      store.paint(entry.path, value);
+      paint();
+    });
+  }
+  new import_obsidian4.Setting(el).setName("Default appearance").setDesc("Arrows, cards, spacing and icons. The colors of your central questions stay.").addButton((button2) => button2.setButtonText("Restore defaults").onClick(() => host.confirm(
+    "Restore the default appearance?",
+    "Your changes to arrows, cards, spacing and icons are lost. Notes and the arrangement of the cards stay.",
+    "Restore",
+    () => change(() => {
+      Object.assign(look, defaultLook());
+    })
+  )));
+}
+
 // src/log/index.ts
+var import_obsidian5 = require("obsidian");
 var emptyState = () => ({
   mode: "catalogue",
   filters: noFilters(),
@@ -1628,7 +1811,14 @@ var emptyState = () => ({
   viewed: {},
   colors: {}
 });
-var COLORS = ["blue", "orange", "green", "purple", "red", "cyan", "yellow", "pink"];
+var COLORS = Object.keys(PALETTE).filter((name) => name !== "gray");
+function regrid(state) {
+  const x = CELL.x / state.cell.x, y = CELL.y / state.cell.y;
+  if (x === 1 && y === 1) return;
+  state.places = Object.fromEntries(Object.entries(state.places).map(([path3, place]) => [path3, { ...place, x: place.x * x, y: place.y * y }]));
+  state.cell = { ...CELL };
+  state.camera = void 0;
+}
 function readState(value) {
   const state = emptyState();
   if (!isRecord(value)) return state;
@@ -1653,13 +1843,11 @@ function readState(value) {
     state.hidden = LINES.map(([relation]) => relation).filter((relation) => hidden.includes(relation));
   }
   const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every((n) => Number.isFinite(n) && Number(n) > 0);
-  const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;
-  const scale = { x: CELL.x / cell.x, y: CELL.y / cell.y };
-  if (scale.x !== 1 || scale.y !== 1) state.camera = void 0;
+  state.cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : { ...FIRST_CELL };
   if (isRecord(value.places)) {
     for (const [path3, place] of Object.entries(value.places)) {
       if (isRecord(place) && Number.isFinite(place.x) && Number.isFinite(place.y)) {
-        state.places[path3] = { x: Number(place.x) * scale.x, y: Number(place.y) * scale.y, ...place.pinned === true ? { pinned: true } : {} };
+        state.places[path3] = { x: Number(place.x), y: Number(place.y), ...place.pinned === true ? { pinned: true } : {} };
       }
     }
   }
@@ -1668,7 +1856,9 @@ function readState(value) {
   }
   if (isRecord(value.colors)) {
     for (const [path3, color] of Object.entries(value.colors)) if (Number.isInteger(color)) state.colors[path3] = Number(color);
+    else if (isColor(color)) state.colors[path3] = color;
   }
+  regrid(state);
   return state;
 }
 var LogStore = class {
@@ -1676,10 +1866,23 @@ var LogStore = class {
     this.app = app;
     this.file = file;
     this.state = emptyState();
+    this.look = defaultLook();
     this.log = buildLog([]);
     this.parsed = /* @__PURE__ */ new Map();
     this.listeners = /* @__PURE__ */ new Set();
     this.loaded = false;
+  }
+  /** Takes over another look and redraws; the cards keep their arrangement. */
+  restyle(look) {
+    this.look = look;
+    setSizes(look.sizes);
+    if (!this.loaded) return;
+    regrid(this.state);
+    this.save();
+    this.tell();
+  }
+  tell() {
+    for (const listener of this.listeners) listener();
   }
   /** Call `changed` whenever the notes do; the result stops it. */
   listen(changed) {
@@ -1729,7 +1932,7 @@ var LogStore = class {
     } finally {
       this.running = void 0;
     }
-    for (const listener of this.listeners) listener();
+    this.tell();
   }
   async read() {
     const files = this.app.vault.getMarkdownFiles().filter((file) => kindOf(file.path));
@@ -1759,16 +1962,24 @@ var LogStore = class {
     const colors = this.state.colors;
     for (const path3 of questions) {
       if (path3 in colors) continue;
-      const used = questions.filter((other) => other in colors).map((other) => colors[other]);
+      const used = questions.filter((other) => other in colors).map((other) => typeof colors[other] === "number" ? colors[other] : COLORS.indexOf(colors[other]));
       const free = COLORS.findIndex((_, index) => !used.includes(index));
       colors[path3] = free >= 0 ? free : used.length % COLORS.length;
       this.save();
     }
   }
+  /** The color of a central question: a name of the palette or a #rrggbb. */
+  colorName(path3) {
+    const color = this.state.colors[path3] ?? "gray";
+    return typeof color === "number" ? COLORS[color % COLORS.length] : color;
+  }
+  paint(path3, color) {
+    this.state.colors[path3] = color;
+    this.save();
+  }
   /** The CSS color of an entry: that of its main central question. */
   color(path3) {
-    const index = path3 === void 0 ? void 0 : this.state.colors[path3];
-    return index === void 0 ? "var(--text-faint)" : `var(--color-${COLORS[index % COLORS.length]})`;
+    return path3 === void 0 || !(path3 in this.state.colors) ? "var(--text-faint)" : css(this.colorName(path3));
   }
   isNew(path3) {
     const entry = this.log.entries.get(path3);
@@ -1794,12 +2005,12 @@ var LogStore = class {
   }
   note(path3) {
     const file = this.app.vault.getAbstractFileByPath(path3);
-    return file instanceof import_obsidian4.TFile ? file : void 0;
+    return file instanceof import_obsidian5.TFile ? file : void 0;
   }
 };
 function yaml(text3) {
   try {
-    const value = (0, import_obsidian4.parseYaml)(text3);
+    const value = (0, import_obsidian5.parseYaml)(text3);
     return isRecord(value) ? value : {};
   } catch {
     return {};
@@ -1807,10 +2018,10 @@ function yaml(text3) {
 }
 
 // src/log/view.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 
 // src/log/catalogue.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 function badges(el, store, entry) {
   if (entry.status && entry.status !== "in-progress") el.createEl("span", { text: STATUSES[entry.status], cls: `research-log-badge is-${entry.status}` });
   if (entry.questions) el.createEl("span", { text: `? ${entry.questions}`, cls: "research-log-badge" });
@@ -1845,7 +2056,7 @@ function catalogue(el, store, select) {
     for (const entry of branch.entries) {
       const row = details.createDiv({ cls: `research-log-row is-${entry.status ?? entry.kind}${state.selected === entry.path ? " is-selected" : ""}` });
       row.style.setProperty("--entry-color", store.color(entry.investigations[0]));
-      (0, import_obsidian5.setIcon)(row.createEl("span", { cls: "research-log-icon" }), KINDS[entry.kind].icon);
+      (0, import_obsidian6.setIcon)(row.createEl("span", { cls: "research-log-icon" }), store.look.icons[entry.kind]);
       const body = row.createDiv({ cls: "research-log-row-text" });
       body.createEl("span", { text: entry.label });
       if (entry.title !== entry.label) body.createEl("small", { text: entry.title });
@@ -1858,7 +2069,7 @@ function catalogue(el, store, select) {
 }
 
 // src/log/network.ts
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 var SVG2 = "http://www.w3.org/2000/svg";
 var zooms = { min: 0.15, max: 2 };
 var center = (place) => ({ x: place.x + CARD.width / 2, y: place.y + CARD.height / 2 });
@@ -1880,6 +2091,7 @@ var Network = class {
     this.entries = [];
     this.stage = el.createDiv({ cls: "research-log-stage" });
     this.world = this.stage.createDiv({ cls: "research-log-world" });
+    this.world.style.setProperty("--research-log-line-width", `${store.look.sizes.thickness}px`);
     this.svg = document.createElementNS(SVG2, "svg");
     this.svg.classList.add("research-log-lines");
     this.world.appendChild(this.svg);
@@ -1892,10 +2104,10 @@ var Network = class {
     ]) {
       const button2 = tools.createEl("button", { cls: "clickable-icon" });
       button2.setAttribute("aria-label", label);
-      (0, import_obsidian6.setIcon)(button2, icon);
+      (0, import_obsidian7.setIcon)(button2, icon);
       button2.addEventListener("click", action);
     }
-    legend(el, store.state, () => store.save(), () => {
+    legend(el, store.look, store.state, () => store.save(), () => {
       store.save();
       this.draw();
     });
@@ -1940,10 +2152,11 @@ var Network = class {
   card(entry, matches) {
     const card = this.world.createDiv({ cls: `research-log-card is-${entry.status ?? entry.kind}${matches ? "" : " is-dimmed"}` });
     card.style.setProperty("--entry-color", this.store.color(entry.investigations[0]));
+    card.style.setProperty("--research-log-title-lines", String(Math.max(1, Math.floor((CARD.height - 40) / 16))));
     card.style.width = `${CARD.width}px`;
     card.style.height = `${CARD.height}px`;
     const head = card.createDiv({ cls: "research-log-card-head" });
-    (0, import_obsidian6.setIcon)(head.createEl("span", { cls: "research-log-icon" }), KINDS[entry.kind].icon);
+    (0, import_obsidian7.setIcon)(head.createEl("span", { cls: "research-log-icon" }), this.store.look.icons[entry.kind]);
     head.createEl("span", { text: entry.label, cls: "research-log-card-label" });
     badges(head, this.store, entry);
     card.createDiv({ cls: "research-log-card-title", text: entry.title === entry.label ? KINDS[entry.kind].label : entry.title });
@@ -1964,7 +2177,7 @@ var Network = class {
   }
   line(edge, matches) {
     const { from, to, relation } = drawn(mainConnection(edge));
-    const group = lineGroup(relation);
+    const group = lineGroup(relation, this.store.look.lines[relation]);
     if (!matches.has(edge.a) || !matches.has(edge.b)) group.classList.add("is-dimmed");
     const label = document.createElementNS(SVG2, "text");
     label.textContent = `${relation || "mentions"}${edge.connections.length > 1 ? ` +${edge.connections.length - 1}` : ""}`;
@@ -1984,11 +2197,11 @@ var Network = class {
       const others = this.entries.filter((entry) => entry.path !== edge.a && entry.path !== edge.b).map((entry) => center(this.place(entry.path)));
       this.ways.set(edge.key, { ...line2, way: route(center(this.place(line2.from)), center(this.place(line2.to)), others) });
     }
-    const lines = [...this.ways];
-    const ways = spread(lines.map(([, { from, to, way }]) => ({ from: center(this.place(from)), to: center(this.place(to)), way })));
-    lines.forEach(([key, { relation }], index) => {
+    const lines2 = [...this.ways];
+    const ways = spread(lines2.map(([, { from, to, way }]) => ({ from: center(this.place(from)), to: center(this.place(to)), way })));
+    lines2.forEach(([key, { relation }], index) => {
       const group = this.lines.get(key);
-      if (group) reshape(group, relation, ways[index]);
+      if (group) reshape(group, this.store.look.lines[relation], ways[index]);
       this.final.set(key, ways[index]);
     });
     this.placeLabels();
@@ -2134,14 +2347,14 @@ var Network = class {
 };
 
 // src/log/panel.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 function button(el, label, action) {
   el.createEl("button", { text: label }).addEventListener("click", action);
 }
 function chip(el, host, entry) {
   const link = el.createEl("span", { cls: "research-log-chip" });
   link.style.setProperty("--entry-color", host.store.color(entry.investigations[0]));
-  (0, import_obsidian7.setIcon)(link.createEl("span", { cls: "research-log-icon" }), KINDS[entry.kind].icon);
+  (0, import_obsidian8.setIcon)(link.createEl("span", { cls: "research-log-icon" }), host.store.look.icons[entry.kind]);
   link.createEl("span", { text: entry.label });
   activate(link, `${KINDS[entry.kind].label}: ${entry.title}`, () => host.select(entry.path));
 }
@@ -2186,7 +2399,7 @@ function entryPanel(el, host, entry) {
   }
   const body = el.createDiv({ cls: "research-log-note" });
   const file = store.note(entry.path);
-  if (file instanceof import_obsidian7.TFile) {
+  if (file instanceof import_obsidian8.TFile) {
     void host.app.vault.cachedRead(file).then((text3) => say(body, host, readable(text3), entry.path));
   }
   const members = entry.kind === "question" ? [...store.log.entries.values()].filter((other) => other.kind !== "question" && other.investigations.includes(entry.path)) : [];
@@ -2229,7 +2442,7 @@ function edgePanel(el, host, edge) {
 
 // src/log/view.ts
 var LOG_VIEW = "research-vault-log";
-var LogView = class extends import_obsidian8.ItemView {
+var LogView = class extends import_obsidian9.ItemView {
   constructor(leaf, store, host) {
     super(leaf);
     this.store = store;
@@ -2285,7 +2498,7 @@ var LogView = class extends import_obsidian8.ItemView {
     const modes = bar.createDiv({ cls: "research-log-modes" });
     for (const [mode, icon, label] of [["catalogue", "list-tree", "Catalogue"], ["network", "waypoints", "Network"]]) {
       const button2 = modes.createEl("button", { cls: state.mode === mode ? "mod-cta" : "" });
-      (0, import_obsidian8.setIcon)(button2.createEl("span", { cls: "research-log-icon" }), icon);
+      (0, import_obsidian9.setIcon)(button2.createEl("span", { cls: "research-log-icon" }), icon);
       button2.createEl("span", { text: label });
       button2.setAttribute("aria-pressed", String(state.mode === mode));
       button2.addEventListener("click", () => {
@@ -2400,7 +2613,7 @@ var LogView = class extends import_obsidian8.ItemView {
     const side = this.side;
     if (!side) return;
     if (this.rendered) this.removeChild(this.rendered);
-    this.rendered = this.addChild(new import_obsidian8.Component());
+    this.rendered = this.addChild(new import_obsidian9.Component());
     const host = {
       app: this.app,
       store: this.store,
@@ -2435,7 +2648,7 @@ var LogView = class extends import_obsidian8.ItemView {
 };
 
 // src/project-settings.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 var text = (value) => typeof value === "string" ? value : "";
 var list = (value) => Array.isArray(value) ? value.map(text).filter(Boolean) : [];
 var records = (value) => Array.isArray(value) ? value.filter(isRecord) : [];
@@ -2463,7 +2676,7 @@ function workId(title, taken2) {
   for (let n = 2; taken2.includes(id); n++) id = `${base}-${n}`;
   return id;
 }
-var ProjectSettingsModal = class extends import_obsidian9.Modal {
+var ProjectSettingsModal = class extends import_obsidian10.Modal {
   constructor(app, report, browse, readPapers, save, saved) {
     super(app);
     this.report = report;
@@ -2562,7 +2775,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
     this.buildWorks(el);
     this.buildOcr(section(el, "Scanned PDFs (OCR)", this.expanded));
     const footer = el.createDiv({ cls: "research-vault-modal-footer" });
-    new import_obsidian9.Setting(footer).setDesc(this.busy ? "Working\u2026" : "").addButton((button2) => button2.setButtonText("Cancel").onClick(() => this.close())).addButton((button2) => button2.setButtonText("Save").setCta().setDisabled(this.busy).onClick(() => {
+    new import_obsidian10.Setting(footer).setDesc(this.busy ? "Working\u2026" : "").addButton((button2) => button2.setButtonText("Cancel").onClick(() => this.close())).addButton((button2) => button2.setButtonText("Save").setCta().setDisabled(this.busy).onClick(() => {
       void this.persist();
     }));
   }
@@ -2576,7 +2789,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
     const choices = records(this.catalog.collections);
     const sameLibrary = text(this.catalog.collection_library) === text(this.zotero.library);
     const selected = sameLibrary ? this.collection() : "";
-    new import_obsidian9.Setting(el).setName("Collection").setDesc("Zotero must be open, with \u201CAllow other applications to communicate with Zotero\u201D enabled in its advanced settings.").addDropdown((input) => {
+    new import_obsidian10.Setting(el).setName("Collection").setDesc("Zotero must be open, with \u201CAllow other applications to communicate with Zotero\u201D enabled in its advanced settings.").addDropdown((input) => {
       input.addOption("", "Choose a collection");
       if (selected && !choices.some((row) => row.key === selected)) input.addOption(selected, selected);
       for (const row of choices) input.addOption(text(row.key), text(row.name));
@@ -2594,13 +2807,13 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
     if (typeof this.catalog.collection_error === "string") {
       el.createEl("p", { text: `Zotero could not be reached: ${redact(this.catalog.collection_error)}`, cls: "research-vault-warning" });
     }
-    new import_obsidian9.Setting(el).setName("Include subcollections").addToggle((input) => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy).onChange((value) => {
+    new import_obsidian10.Setting(el).setName("Include subcollections").addToggle((input) => input.setValue(this.zotero.include_subcollections === true).setDisabled(locked || this.busy).onChange((value) => {
       this.zotero.include_subcollections = value;
       void this.loadPapers();
     }));
     if (!locked) {
       const group = section(el, "Group library", this.expanded);
-      new import_obsidian9.Setting(group).setName("Library").setDesc("users/0 is My Library; a group library is groups/<id>. Press Load after changing it.").addText((input) => input.setValue(this.library).setDisabled(this.busy).onChange((value) => {
+      new import_obsidian10.Setting(group).setName("Library").setDesc("users/0 is My Library; a group library is groups/<id>. Press Load after changing it.").addText((input) => input.setValue(this.library).setDisabled(this.busy).onChange((value) => {
         this.library = value.trim();
       })).addButton((button2) => button2.setButtonText("Load").setDisabled(this.busy).onClick(() => {
         void this.loadCollections(false);
@@ -2615,7 +2828,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
       el.createEl("p", { text: "Choose a collection first." });
       return;
     }
-    const tools = new import_obsidian9.Setting(el.createDiv());
+    const tools = new import_obsidian10.Setting(el.createDiv());
     const count = el.createEl("p");
     const rows = el.createDiv();
     const refresh = this.refreshRows = () => {
@@ -2640,7 +2853,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
       void this.loadPapers();
     }));
     refresh();
-    new import_obsidian9.Setting(el).setName("Also read papers added to the collection later").setDesc("Off: a paper added in Zotero waits here until you tick it. On: the next Update reads it, except the ones you untick now.").addToggle((input) => input.setValue(this.includeNew).setDisabled(this.busy).onChange((value) => {
+    new import_obsidian10.Setting(el).setName("Also read papers added to the collection later").setDesc("Off: a paper added in Zotero waits here until you tick it. On: the next Update reads it, except the ones you untick now.").addToggle((input) => input.setValue(this.includeNew).setDisabled(this.busy).onChange((value) => {
       this.includeNew = value;
     }));
   }
@@ -2665,7 +2878,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
     for (const row of matches.slice(0, this.limit)) {
       const key = text(row.key), reading = this.chosen.get(key);
       const state = row.read_as === "full" ? "read" : row.read_as === "summary_only" ? "opening pages read" : "";
-      const setting = new import_obsidian9.Setting(el).setName(text(row.title) || key).setDesc([text(row.byline), state, row.tagged === true ? "tagged for opening pages in Zotero" : ""].filter(Boolean).join(" \xB7 "));
+      const setting = new import_obsidian10.Setting(el).setName(text(row.title) || key).setDesc([text(row.byline), state, row.tagged === true ? "tagged for opening pages in Zotero" : ""].filter(Boolean).join(" \xB7 "));
       if (reading) {
         setting.addDropdown((input) => input.addOption("full", "Read completely").addOption("opening", "Only opening pages").setValue(reading).setDisabled(this.busy).onChange((value) => {
           this.chosen.set(key, value);
@@ -2679,7 +2892,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
     }
     if (!matches.length) el.createEl("p", { text: this.papers.length ? "No paper matches." : "No papers to show yet." });
     if (matches.length > this.limit) {
-      new import_obsidian9.Setting(el).setName(`${matches.length - this.limit} more`).addButton((button2) => button2.setButtonText("Show more").onClick(() => {
+      new import_obsidian10.Setting(el).setName(`${matches.length - this.limit} more`).addButton((button2) => button2.setButtonText("Show more").onClick(() => {
         this.limit += pageSize;
         this.refreshRows();
       }));
@@ -2689,13 +2902,13 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
     el.createEl("h3", { text: "3. Your own works (optional)" });
     el.createEl("p", { text: "Theses, drafts and papers of yours, as LaTeX or PDF. They are read like papers but count together as one work, and are never changed.", cls: "setting-item-description" });
     if (this.works.length) {
-      new import_obsidian9.Setting(el).setName("Folders that may be read").setDesc("One per line. Every file below, and what it includes, must be inside one of them.").addTextArea((input) => input.setValue(this.roots).setDisabled(this.busy).onChange((value) => {
+      new import_obsidian10.Setting(el).setName("Folders that may be read").setDesc("One per line. Every file below, and what it includes, must be inside one of them.").addTextArea((input) => input.setValue(this.roots).setDisabled(this.busy).onChange((value) => {
         this.roots = value;
       }));
     }
     for (const [index, work] of this.works.entries()) {
       const group = section(el, text(work.title) || `New work ${index + 1}`, this.expanded, `work ${index}`);
-      const field = (key, name, description = "") => new import_obsidian9.Setting(group).setName(name).setDesc(description).addText((input) => input.setValue(text(work[key])).setDisabled(this.busy).onChange((value) => {
+      const field = (key, name, description = "") => new import_obsidian10.Setting(group).setName(name).setDesc(description).addText((input) => input.setValue(text(work[key])).setDisabled(this.busy).onChange((value) => {
         if (value.trim() || key !== "macros_path") work[key] = value.trim();
         else delete work[key];
       }));
@@ -2704,13 +2917,13 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
       field("document_type", "Kind", "For example thesis, manuscript or report.");
       field("status", "State", "For example draft or submitted.");
       field("macros_path", "LaTeX macros file", "Only for a chapter registered on its own: the file that defines its commands.");
-      new import_obsidian9.Setting(group).setName("Remove").setDesc("It is no longer read. Its note and your file stay.").addButton((button2) => button2.setButtonText("Remove").setDisabled(this.busy).onClick(() => {
+      new import_obsidian10.Setting(group).setName("Remove").setDesc("It is no longer read. Its note and your file stay.").addButton((button2) => button2.setButtonText("Remove").setDisabled(this.busy).onClick(() => {
         this.works.splice(index, 1);
         this.expanded.delete(`work ${index}`);
         this.render();
       }));
     }
-    new import_obsidian9.Setting(el).addButton((button2) => button2.setButtonText("Add a work").setDisabled(this.busy).onClick(() => {
+    new import_obsidian10.Setting(el).addButton((button2) => button2.setButtonText("Add a work").setDisabled(this.busy).onClick(() => {
       this.works.push({ id: "", title: "", document_type: "manuscript", status: "draft", source_type: "latex", source_path: "" });
       this.expanded.add(`work ${this.works.length - 1}`);
       this.render();
@@ -2731,7 +2944,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
         rows.createEl("li", { text: `${text(row.title)}: ${[missing ? `${plural(missing, "page")} not read` : "", recognized ? `${recognized} read by OCR` : ""].filter(Boolean).join(", ")}` });
       }
     }
-    new import_obsidian9.Setting(el).setName("Use OCR").setDesc("A long scanned book can take many minutes the first time.").addToggle((input) => input.setValue(ocr.enabled === true).setDisabled(this.busy).onChange((value) => {
+    new import_obsidian10.Setting(el).setName("Use OCR").setDesc("A long scanned book can take many minutes the first time.").addToggle((input) => input.setValue(ocr.enabled === true).setDisabled(this.busy).onChange((value) => {
       ocr.enabled = value;
     }));
     for (const [key, name, description] of [
@@ -2740,7 +2953,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
       ["dpi", "Resolution (DPI)", "Up to 600; higher reads small print better and takes longer."],
       ["timeout_seconds", "Time limit per page (seconds)", ""]
     ]) {
-      new import_obsidian9.Setting(el).setName(name).setDesc(description).addText((input) => input.setValue(text(ocr[key])).setDisabled(this.busy).onChange((value) => {
+      new import_obsidian10.Setting(el).setName(name).setDesc(description).addText((input) => input.setValue(text(ocr[key])).setDisabled(this.busy).onChange((value) => {
         ocr[key] = value.trim();
       }));
     }
@@ -2789,7 +3002,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
     });
     if (!done) return;
     const count = this.papers.filter((row) => this.chosen.has(text(row.key))).length;
-    new import_obsidian9.Notice(this.collection() ? `Project saved: ${plural(count, "paper")} chosen.` : "Saved. Choose a Zotero collection to start reading papers.");
+    new import_obsidian10.Notice(this.collection() ? `Project saved: ${plural(count, "paper")} chosen.` : "Saved. Choose a Zotero collection to start reading papers.");
     this.close();
     this.saved?.();
   }
@@ -2800,7 +3013,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
     try {
       await operation();
     } catch (error) {
-      new import_obsidian9.Notice(redact(String(error)).slice(0, 500));
+      new import_obsidian10.Notice(redact(String(error)).slice(0, 500));
     } finally {
       this.busy = false;
       if (!this.closed) this.render();
@@ -2809,7 +3022,7 @@ var ProjectSettingsModal = class extends import_obsidian9.Modal {
 };
 
 // src/reviews.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 var REVIEW_VIEW = "research-vault-reviews";
 var text2 = (value) => typeof value === "string" ? value : "";
 var records2 = (value) => Array.isArray(value) ? value.filter(isRecord) : [];
@@ -2862,7 +3075,7 @@ var groups = [
   ["links", "New links", "Found later between notes you already have."],
   ["concept", "Concepts", "Notions used by several works, or leads you asked about."]
 ];
-var ReviewsView = class extends import_obsidian10.ItemView {
+var ReviewsView = class extends import_obsidian11.ItemView {
   constructor(leaf, host) {
     super(leaf);
     this.host = host;
@@ -2911,7 +3124,7 @@ var ReviewsView = class extends import_obsidian10.ItemView {
   }
   async decide(decisions) {
     if (this.host.busy()) {
-      new import_obsidian10.Notice("Wait for the running command to finish.");
+      new import_obsidian11.Notice("Wait for the running command to finish.");
       return;
     }
     this.message = "Saving\u2026";
@@ -2920,7 +3133,7 @@ var ReviewsView = class extends import_obsidian10.ItemView {
     try {
       result = await this.host.decide(decisions);
     } catch (error) {
-      new import_obsidian10.Notice(redact(String(error)).slice(0, 500));
+      new import_obsidian11.Notice(redact(String(error)).slice(0, 500));
     }
     this.message = result ? "" : "Nothing was saved. See the Research sidebar for the reason; your choices are still here.";
     if (result) this.show(result);
@@ -2934,7 +3147,7 @@ var ReviewsView = class extends import_obsidian10.ItemView {
     el.empty();
     el.addClass("research-vault-view");
     el.createEl("h2", { text: "Reviews" });
-    const top = new import_obsidian10.Setting(el).setDesc(this.reviews ? this.reviews.length ? `${plural2(this.reviews.length, "review")} waiting. Untick what you do not want; click a text to edit it.` : "Nothing to review. New drafts appear here after an Update." : "Load the drafts waiting for your decision.");
+    const top = new import_obsidian11.Setting(el).setDesc(this.reviews ? this.reviews.length ? `${plural2(this.reviews.length, "review")} waiting. Untick what you do not want; click a text to edit it.` : "Nothing to review. New drafts appear here after an Update." : "Load the drafts waiting for your decision.");
     top.addButton((button2) => button2.setButtonText(this.reviews ? "Reload" : "Load reviews").onClick(() => {
       void this.reload();
     }));
@@ -2942,7 +3155,7 @@ var ReviewsView = class extends import_obsidian10.ItemView {
     for (const [kind, title, description] of groups) {
       const rows = (this.reviews ?? []).filter((review) => review.kind === kind);
       if (!rows.length) continue;
-      const heading = new import_obsidian10.Setting(el).setName(`${title} (${rows.length})`).setDesc(description);
+      const heading = new import_obsidian11.Setting(el).setName(`${title} (${rows.length})`).setDesc(description);
       const ready = rows.filter((review) => !strings2(review.waiting_for).length);
       if (ready.length > 1) {
         heading.addButton((button2) => button2.setButtonText(`Approve all ${ready.length}`).onClick(() => this.host.confirm(
@@ -2972,7 +3185,7 @@ var ReviewsView = class extends import_obsidian10.ItemView {
     else this.paper(card, review);
     const waiting = strings2(review.waiting_for);
     if (waiting.length) card.createEl("p", { text: `Decide these drafts first: ${waiting.join(", ")}.`, cls: "research-vault-warning" });
-    new import_obsidian10.Setting(card.createDiv({ cls: "research-vault-modal-footer" })).addButton((button2) => button2.setButtonText("Reject").onClick(() => {
+    new import_obsidian11.Setting(card.createDiv({ cls: "research-vault-modal-footer" })).addButton((button2) => button2.setButtonText("Reject").onClick(() => {
       const reject = () => {
         void this.decide([{ id, decision: "rejected" }]);
       };
@@ -3091,7 +3304,7 @@ var ReviewsView = class extends import_obsidian10.ItemView {
     const central = records2(review.central_questions);
     if (central.length) {
       card.createEl("h4", { text: "Your central questions" });
-      new import_obsidian10.Setting(card).setName("Main question").setDesc("Gives this entry its color in the Research Log.").addDropdown((input) => {
+      new import_obsidian11.Setting(card).setName("Main question").setDesc("Gives this entry its color in the Research Log.").addDropdown((input) => {
         input.addOption("", "None");
         for (const question of central) input.addOption(text2(question.note), text2(question.title));
         input.setValue(draft.investigations[0] ?? "").onChange((value) => {
@@ -3110,14 +3323,14 @@ var ReviewsView = class extends import_obsidian10.ItemView {
         }
       }
     }
-    new import_obsidian10.Setting(card).setName("Topics").setDesc("Separated by commas.").addText((input) => input.setValue(draft.topics).onChange((value) => {
+    new import_obsidian11.Setting(card).setName("Topics").setDesc("Separated by commas.").addText((input) => input.setValue(draft.topics).onChange((value) => {
       draft.topics = value;
     }));
   }
   concept(card, review) {
     const id = text2(review.id), draft = this.draft(review);
     if (review.mode === "new") {
-      new import_obsidian10.Setting(card).setName("Name").addText((input) => input.setValue(draft.title).onChange((value) => {
+      new import_obsidian11.Setting(card).setName("Name").addText((input) => input.setValue(draft.title).onChange((value) => {
         draft.title = value;
       }));
     }
@@ -3193,7 +3406,7 @@ function nextStep(state) {
   if (state.counts?.reviews) return "reviews";
   return state.vaultStatus === "up_to_date" ? "log" : "update";
 }
-var ResearchView = class extends import_obsidian11.ItemView {
+var ResearchView = class extends import_obsidian12.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -3268,7 +3481,7 @@ var ResearchView = class extends import_obsidian11.ItemView {
     if (state.sourceChanged.length) {
       el.createEl("h3", { text: "Source changed since it was read" });
       el.createEl("p", { text: "The notes stay as they are. Reading again prepares a new draft for review.", cls: "setting-item-description" });
-      for (const row of state.sourceChanged) new import_obsidian11.Setting(el).setName(row.label).setDesc(row.title).addButton((button2) => button2.setButtonText("Read again").setDisabled(busy).onClick(() => plugin.readAgain(row.id, row.label)));
+      for (const row of state.sourceChanged) new import_obsidian12.Setting(el).setName(row.label).setDesc(row.title).addButton((button2) => button2.setButtonText("Read again").setDisabled(busy).onClick(() => plugin.readAgain(row.id, row.label)));
     }
     const more = section(el, "More", this.expanded).createDiv({ cls: "research-vault-controls" });
     for (const id of ["preview", "update-background", "reread", "new-lead", "new-question", "status", "doctor", "dashboard", "start-over"]) {
@@ -3288,7 +3501,7 @@ var ResearchView = class extends import_obsidian11.ItemView {
     control.addEventListener("click", click);
   }
 };
-var ResearchVaultPlugin = class extends import_obsidian11.Plugin {
+var ResearchVaultPlugin = class extends import_obsidian12.Plugin {
   constructor() {
     super(...arguments);
     this.runner = new Runner(() => this.scheduleRender());
@@ -3298,6 +3511,7 @@ var ResearchVaultPlugin = class extends import_obsidian11.Plugin {
     this.settings = loadSettings(await this.loadData(), process.platform);
     const { vault, workspace } = this.app;
     this.log = new LogStore(this.app, `${this.manifest.dir ?? `${vault.configDir}/plugins/${this.manifest.id}`}/log-state.json`);
+    this.log.restyle(this.settings.look);
     this.registerView(VIEW_TYPE, (leaf) => new ResearchView(leaf, this));
     this.registerView(REVIEW_VIEW, (leaf) => new ReviewsView(leaf, this.reviewHost()));
     this.registerView(LOG_VIEW, (leaf) => new LogView(leaf, this.log, {
@@ -3321,7 +3535,7 @@ var ResearchVaultPlugin = class extends import_obsidian11.Plugin {
     this.registerEvent(vault.on("rename", (file, old) => this.log.renamed(file, old)));
     workspace.onLayoutReady(() => {
       void this.ready().catch((error) => {
-        new import_obsidian11.Notice(`Research Vault startup: ${redact(String(error)).slice(0, 500)}`);
+        new import_obsidian12.Notice(`Research Vault startup: ${redact(String(error)).slice(0, 500)}`);
       });
     });
   }
@@ -3359,7 +3573,7 @@ var ResearchVaultPlugin = class extends import_obsidian11.Plugin {
       "new-question": () => this.newQuestion(),
       dashboard: () => this.openNote("Home.md"),
       interrupt: () => {
-        void this.runner.interrupt().catch((error) => new import_obsidian11.Notice(`Cannot stop the update: ${redact(String(error))}`));
+        void this.runner.interrupt().catch((error) => new import_obsidian12.Notice(`Cannot stop the update: ${redact(String(error))}`));
       }
     };
     const single = {
@@ -3380,7 +3594,7 @@ var ResearchVaultPlugin = class extends import_obsidian11.Plugin {
       return;
     }
     if (this.runner.busy) {
-      new import_obsidian11.Notice("Wait for the running command to finish.");
+      new import_obsidian12.Notice("Wait for the running command to finish.");
       return;
     }
     void single[id]?.();
@@ -3390,12 +3604,12 @@ var ResearchVaultPlugin = class extends import_obsidian11.Plugin {
     const report = await this.execute("update", true, { update: options });
     if (this.runner.disposed || !report) return;
     if (options.background) {
-      new import_obsidian11.Notice("The update runs in the background.");
+      new import_obsidian12.Notice("The update runs in the background.");
       return;
     }
     const read = Array.isArray(report.read) ? report.read.length : 0, pending = Number(report.pending_reviews) || 0;
     if (this.settings.notifications || this.runner.snapshot.status !== "completed") {
-      new import_obsidian11.Notice([
+      new import_obsidian12.Notice([
         this.runner.snapshot.status === "completed" ? "Update finished." : this.runner.snapshot.status === "incomplete" ? "The update stopped early; finished work is kept." : "The update failed. See the Research sidebar.",
         read ? `${plural3(read, "document")} read.` : "",
         pending ? `${plural3(pending, "review")} waiting.` : ""
@@ -3412,12 +3626,12 @@ var ResearchVaultPlugin = class extends import_obsidian11.Plugin {
     const report = await this.execute("doctor", true);
     if (!report || this.runner.disposed) return;
     const problems = [report.blocking_errors, report.warnings].flatMap((list2) => Array.isArray(list2) ? list2.map(String) : []);
-    new import_obsidian11.Notice(problems.length ? `Setup check: ${redact(problems.join("\n")).slice(0, 800)}` : "Everything needed is available.", problems.length ? 15e3 : void 0);
+    new import_obsidian12.Notice(problems.length ? `Setup check: ${redact(problems.join("\n")).slice(0, 800)}` : "Everything needed is available.", problems.length ? 15e3 : void 0);
   }
   chooseDocument() {
     const { documents, sourceChanged } = this.runner.snapshot;
     if (!documents.length) {
-      new import_obsidian11.Notice("No paper or work has been read yet.");
+      new import_obsidian12.Notice("No paper or work has been read yet.");
       return;
     }
     new DocumentPicker(this.app, documents, new Set(sourceChanged.map((row) => row.id)), (row) => this.readAgain(row.id, row.label)).open();
@@ -3464,7 +3678,7 @@ var ResearchVaultPlugin = class extends import_obsidian11.Plugin {
   showInLog() {
     const file = this.app.workspace.getActiveFile();
     if (!file || !kindOf(file.path)) {
-      new import_obsidian11.Notice("Open a paper, concept, question or note of yours first.");
+      new import_obsidian12.Notice("Open a paper, concept, question or note of yours first.");
       return;
     }
     void this.openLog().then(async (view) => {
@@ -3498,36 +3712,36 @@ ${about.trim()}
       if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
       const existing = vault.getMarkdownFiles().find((file) => file.path.toLowerCase() === note.toLowerCase());
       if (existing) {
-        new import_obsidian11.Notice(`${existing.path} already exists.`);
+        new import_obsidian12.Notice(`${existing.path} already exists.`);
         this.openNote(existing.path);
         return;
       }
       await vault.create(note, text3);
-      new import_obsidian11.Notice(`Added ${note}.`);
+      new import_obsidian12.Notice(`Added ${note}.`);
       const view = this.app.workspace.getLeavesOfType(LOG_VIEW)[0]?.view;
       if (view instanceof LogView) {
         await this.log.rebuild();
         view.select(note);
       } else this.openNote(note);
     } catch (error) {
-      new import_obsidian11.Notice(`Could not add the note: ${redact(String(error)).slice(0, 300)}`);
+      new import_obsidian12.Notice(`Could not add the note: ${redact(String(error)).slice(0, 300)}`);
     }
   }
   async setStatus(note, status) {
     const file = this.app.vault.getAbstractFileByPath(note);
-    if (!(file instanceof import_obsidian11.TFile)) return;
+    if (!(file instanceof import_obsidian12.TFile)) return;
     try {
       await this.app.fileManager.processFrontMatter(file, (properties) => {
         properties.status = status;
       });
     } catch (error) {
-      new import_obsidian11.Notice(`Could not change the status: ${redact(String(error)).slice(0, 300)}`);
+      new import_obsidian12.Notice(`Could not change the status: ${redact(String(error)).slice(0, 300)}`);
     }
   }
   // --- python ---------------------------------------------------------------------
   async execute(action, quiet = false, selection) {
     try {
-      if (!(this.app.vault.adapter instanceof import_obsidian11.FileSystemAdapter)) throw new Error("Research Vault requires a local desktop filesystem vault.");
+      if (!(this.app.vault.adapter instanceof import_obsidian12.FileSystemAdapter)) throw new Error("Research Vault requires a local desktop filesystem vault.");
       const vault = this.app.vault.adapter.getBasePath(), { runner } = this;
       const settings = { ...this.settings };
       const result = await runner.run(vault, settings, process.platform, action, selection);
@@ -3544,13 +3758,13 @@ ${about.trim()}
       }
       this.scheduleRender();
       if (!runner.disposed && (runner.snapshot.status === "failed" || !quiet && this.settings.notifications)) {
-        new import_obsidian11.Notice(runner.snapshot.status === "failed" ? `Research Vault: ${(runner.snapshot.diagnostics.at(-1) ?? "the command failed").slice(0, 400)}` : "Research Vault: done.");
+        new import_obsidian12.Notice(runner.snapshot.status === "failed" ? `Research Vault: ${(runner.snapshot.diagnostics.at(-1) ?? "the command failed").slice(0, 400)}` : "Research Vault: done.");
       }
       return result;
     } catch (error) {
       if (!this.runner.disposed) {
         this.scheduleRender();
-        new import_obsidian11.Notice(`Research Vault: ${redact(String(error)).slice(0, 500)}`);
+        new import_obsidian12.Notice(`Research Vault: ${redact(String(error)).slice(0, 500)}`);
       }
       return void 0;
     }
@@ -3558,7 +3772,7 @@ ${about.trim()}
   /** Pass a JSON request to Python through a one-time file in .pipeline, never on the command line. */
   async withRequest(prefix, request, run) {
     if (this.runner.busy) throw new Error("Wait for the running command to finish.");
-    if (!(this.app.vault.adapter instanceof import_obsidian11.FileSystemAdapter)) throw new Error("A local filesystem vault is required.");
+    if (!(this.app.vault.adapter instanceof import_obsidian12.FileSystemAdapter)) throw new Error("A local filesystem vault is required.");
     const directory = import_node_path2.default.join(this.app.vault.adapter.getBasePath(), ".pipeline");
     await import_node_fs2.promises.mkdir(directory).catch((error) => {
       if (error.code !== "EEXIST") throw error;
@@ -3598,9 +3812,9 @@ ${about.trim()}
   }
   openStartOver() {
     new StartOverModal(this.app, (keepCache) => this.planStartOver(keepCache), (plan, keepCache) => {
-      new import_obsidian11.Notice("Backing up, then deleting. This can take several minutes.");
+      new import_obsidian12.Notice("Backing up, then deleting. This can take several minutes.");
       void this.execute("reset", true, { planToken: String(plan.plan_token), keepCache }).then(async (result) => {
-        if (result && typeof result.backup === "string") new import_obsidian11.Notice(`Ready to start over. Backup: ${redact(result.backup)}`);
+        if (result && typeof result.backup === "string") new import_obsidian12.Notice(`Ready to start over. Backup: ${redact(result.backup)}`);
         await this.reviewsPane()?.reload();
       });
     }).open();
@@ -3612,8 +3826,8 @@ ${about.trim()}
   }
   openNote(note) {
     const file = this.app.vault.getAbstractFileByPath(note);
-    if (!(file instanceof import_obsidian11.TFile)) {
-      new import_obsidian11.Notice(`${note} is not in this vault.`);
+    if (!(file instanceof import_obsidian12.TFile)) {
+      new import_obsidian12.Notice(`${note} is not in this vault.`);
       return;
     }
     const { workspace } = this.app, leaf = workspace.getMostRecentLeaf(workspace.rootSplit);
@@ -3636,7 +3850,7 @@ ${about.trim()}
     if (!leaf) {
       leaf = workspace.getRightLeaf(false);
       if (!leaf) {
-        new import_obsidian11.Notice("Cannot open the Research sidebar.");
+        new import_obsidian12.Notice("Cannot open the Research sidebar.");
         return;
       }
       await leaf.setViewState({ type: VIEW_TYPE, active: true });
@@ -3647,10 +3861,11 @@ ${about.trim()}
     await this.saveData(this.settings);
   }
 };
-var ResearchSettingTab = class extends import_obsidian11.PluginSettingTab {
+var ResearchSettingTab = class extends import_obsidian12.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
+    this.unfolded = /* @__PURE__ */ new Set();
   }
   display() {
     const el = this.containerEl, { plugin } = this, { settings } = plugin;
@@ -3660,10 +3875,26 @@ var ResearchSettingTab = class extends import_obsidian11.PluginSettingTab {
       ["Agent Settings", "Sign-in status, models and limits of each agent.", "agent-settings"],
       ["Research sidebar", "Setup, updates and reviews, step by step.", "sidebar"]
     ]) {
-      new import_obsidian11.Setting(el).setName(name).setDesc(description).addButton((button2) => button2.setButtonText("Open").onClick(() => plugin.command(id)));
+      new import_obsidian12.Setting(el).setName(name).setDesc(description).addButton((button2) => button2.setButtonText("Open").onClick(() => plugin.command(id)));
     }
+    el.createEl("h3", { text: "Research Log appearance" });
+    const look = el.createDiv();
+    void plugin.log.load().then(() => {
+      look.empty();
+      appearance(look, {
+        app: this.app,
+        store: plugin.log,
+        look: settings.look,
+        open: this.unfolded,
+        confirm: (title, message, label, proceed) => new ConfirmModal(this.app, title, message, label, proceed).open(),
+        changed: () => {
+          plugin.log.restyle(settings.look);
+          void plugin.saveSettings();
+        }
+      });
+    });
     el.createEl("h3", { text: "How Python runs" });
-    new import_obsidian11.Setting(el).setName("Execution environment").setDesc("On Windows the tool normally runs inside WSL. The virtual environment must belong to the environment chosen here.").addDropdown((dropdown) => dropdown.addOption("native", "Native").addOption("wsl", "WSL").setValue(settings.mode).onChange(async (value) => {
+    new import_obsidian12.Setting(el).setName("Execution environment").setDesc("On Windows the tool normally runs inside WSL. The virtual environment must belong to the environment chosen here.").addDropdown((dropdown) => dropdown.addOption("native", "Native").addOption("wsl", "WSL").setValue(settings.mode).onChange(async (value) => {
       settings.mode = value === "wsl" ? "wsl" : "native";
       await plugin.saveSettings();
       this.display();
@@ -3673,7 +3904,7 @@ var ResearchSettingTab = class extends import_obsidian11.PluginSettingTab {
       ["python", "Python executable", "Blank uses the virtual environment of this vault. A path only, without arguments; in WSL a Linux path.", defaultPython(settings, process.platform)],
       ["script", "Command script", "Blank uses scripts/research.py.", "scripts/research.py"]
     ]) {
-      new import_obsidian11.Setting(el).setName(name).setDesc(description).addText((text3) => text3.setPlaceholder(placeholder).setValue(settings[key]).onChange(async (value) => {
+      new import_obsidian12.Setting(el).setName(name).setDesc(description).addText((text3) => text3.setPlaceholder(placeholder).setValue(settings[key]).onChange(async (value) => {
         settings[key] = value;
         await plugin.saveSettings();
       }));
@@ -3684,18 +3915,18 @@ var ResearchSettingTab = class extends import_obsidian11.PluginSettingTab {
       ["notifications", "Show completion notifications", "Errors are always reported."],
       ["ribbon", "Show ribbon icons", "Reload this plugin to apply."]
     ]) {
-      new import_obsidian11.Setting(el).setName(name).setDesc(description).addToggle((toggle) => toggle.setValue(settings[key]).onChange(async (value) => {
+      new import_obsidian12.Setting(el).setName(name).setDesc(description).addToggle((toggle) => toggle.setValue(settings[key]).onChange(async (value) => {
         settings[key] = value;
         await plugin.saveSettings();
       }));
     }
-    new import_obsidian11.Setting(el).setName("Lines of output kept in the sidebar").setDesc("20 to 2000. Complete reports stay in .pipeline/logs.").addText((text3) => text3.setValue(String(settings.maxLogLines)).onChange(async (value) => {
+    new import_obsidian12.Setting(el).setName("Lines of output kept in the sidebar").setDesc("20 to 2000. Complete reports stay in .pipeline/logs.").addText((text3) => text3.setValue(String(settings.maxLogLines)).onChange(async (value) => {
       const max = Number(value);
       if (Number.isInteger(max) && max >= 20 && max <= 2e3) {
         settings.maxLogLines = max;
         await plugin.saveSettings();
       }
     }));
-    new import_obsidian11.Setting(el).setName("Start over").setDesc("Deletes generated notes, reviews and stored state after a verified backup. Shows exactly what goes first.").addButton((button2) => button2.setButtonText("Start over").setWarning().onClick(() => plugin.command("start-over")));
+    new import_obsidian12.Setting(el).setName("Start over").setDesc("Deletes generated notes, reviews and stored state after a verified backup. Shows exactly what goes first.").addButton((button2) => button2.setButtonText("Start over").setWarning().onClick(() => plugin.command("start-over")));
   }
 };

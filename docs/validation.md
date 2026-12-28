@@ -11,7 +11,7 @@ Run on Linux (WSL2) with synthetic PDFs, a mocked Zotero and mocked agents:
   retry limits; re-reading; paper choice; OCR and unread pages; quotes that are not on the
   cited page; invented sources; settings; both agent command lines; transactions, locks,
   backup, start over and restore.
-- **Plugin: 76 tests** with a mocked Obsidian: command arguments, native and WSL execution,
+- **Plugin: 80 tests** with a mocked Obsidian: command arguments, native and WSL execution,
   the guided sidebar, project setup and paper choice, reviews and their decisions, reading
   notes into the Research Log, stable card positions, stored state, and both views.
 - Ruff, the strict TypeScript check and the plugin build.

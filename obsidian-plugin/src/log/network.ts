@@ -32,6 +32,7 @@ export class Network {
   ) {
     this.stage = el.createDiv({ cls: 'research-log-stage' });
     this.world = this.stage.createDiv({ cls: 'research-log-world' });
+    this.world.style.setProperty('--research-log-line-width', `${store.look.sizes.thickness}px`);
     this.svg = document.createElementNS(SVG, 'svg');
     this.svg.classList.add('research-log-lines');
     this.world.appendChild(this.svg);
@@ -45,7 +46,7 @@ export class Network {
       button.setAttribute('aria-label', label); setIcon(button, icon);
       button.addEventListener('click', action);
     }
-    legend(el, store.state, () => store.save(), () => { store.save(); this.draw(); });
+    legend(el, store.look, store.state, () => store.save(), () => { store.save(); this.draw(); });
     this.pan();
     this.draw();
   }
@@ -86,9 +87,11 @@ export class Network {
   private card(entry: Entry, matches: boolean): void {
     const card = this.world.createDiv({ cls: `research-log-card is-${entry.status ?? entry.kind}${matches ? '' : ' is-dimmed'}` });
     card.style.setProperty('--entry-color', this.store.color(entry.investigations[0]));
+    // As many lines of the title as the card has room for.
+    card.style.setProperty('--research-log-title-lines', String(Math.max(1, Math.floor((CARD.height - 40) / 16))));
     card.style.width = `${CARD.width}px`; card.style.height = `${CARD.height}px`;
     const head = card.createDiv({ cls: 'research-log-card-head' });
-    setIcon(head.createEl('span', { cls: 'research-log-icon' }), KINDS[entry.kind].icon);
+    setIcon(head.createEl('span', { cls: 'research-log-icon' }), this.store.look.icons[entry.kind]);
     head.createEl('span', { text: entry.label, cls: 'research-log-card-label' });
     badges(head, this.store, entry);
     card.createDiv({ cls: 'research-log-card-title', text: entry.title === entry.label ? KINDS[entry.kind].label : entry.title });
@@ -106,7 +109,7 @@ export class Network {
 
   private line(edge: Edge, matches: Set<string>): void {
     const { from, to, relation } = drawn(mainConnection(edge));
-    const group = lineGroup(relation);
+    const group = lineGroup(relation, this.store.look.lines[relation]);
     if (!matches.has(edge.a) || !matches.has(edge.b)) group.classList.add('is-dimmed');
     const label = document.createElementNS(SVG, 'text');
     label.textContent = `${relation || 'mentions'}${edge.connections.length > 1 ? ` +${edge.connections.length - 1}` : ''}`;
@@ -131,7 +134,7 @@ export class Network {
     const ways = spread(lines.map(([, { from, to, way }]) => ({ from: center(this.place(from)), to: center(this.place(to)), way })));
     lines.forEach(([key, { relation }], index) => {
       const group = this.lines.get(key);
-      if (group) reshape(group, relation, ways[index]);
+      if (group) reshape(group, this.store.look.lines[relation], ways[index]);
       this.final.set(key, ways[index]);
     });
     this.placeLabels();

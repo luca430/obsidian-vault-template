@@ -6,6 +6,7 @@ import { AgentSettingsModal } from './agent-settings';
 import { ConfirmModal, DocumentPicker, Lead, LeadModal, PreviewModal, QuestionModal, StartOverModal, leadNote, noteName } from './dialogs';
 import { keepScroll, section } from './dom';
 import { Action, Runner, Selection, UpdateOptions } from './execution';
+import { appearance } from './log/appearance';
 import { LogStore } from './log/index';
 import { Status, kindOf } from './log/model';
 import { LOG_VIEW, LogView } from './log/view';
@@ -127,6 +128,7 @@ export default class ResearchVaultPlugin extends Plugin {
     this.settings = loadSettings(await this.loadData(), process.platform);
     const { vault, workspace } = this.app;
     this.log = new LogStore(this.app, `${this.manifest.dir ?? `${vault.configDir}/plugins/${this.manifest.id}`}/log-state.json`);
+    this.log.restyle(this.settings.look);
     this.registerView(VIEW_TYPE, leaf => new ResearchView(leaf, this));
     this.registerView(REVIEW_VIEW, leaf => new ReviewsView(leaf, this.reviewHost()));
     this.registerView(LOG_VIEW, leaf => new LogView(leaf, this.log, {
@@ -431,6 +433,7 @@ export default class ResearchVaultPlugin extends Plugin {
 }
 
 export class ResearchSettingTab extends PluginSettingTab {
+  private unfolded = new Set<string>();
   constructor(app: App, private plugin: ResearchVaultPlugin) { super(app, plugin); }
   display(): void {
     const el = this.containerEl, { plugin } = this, { settings } = plugin; el.empty();
@@ -441,6 +444,17 @@ export class ResearchSettingTab extends PluginSettingTab {
     ] as const) {
       new Setting(el).setName(name).setDesc(description).addButton(button => button.setButtonText('Open').onClick(() => plugin.command(id)));
     }
+    el.createEl('h3', { text: 'Research Log appearance' });
+    const look = el.createDiv();
+    // The central questions are known once the notes are read.
+    void plugin.log.load().then(() => {
+      look.empty();
+      appearance(look, {
+        app: this.app, store: plugin.log, look: settings.look, open: this.unfolded,
+        confirm: (title, message, label, proceed) => new ConfirmModal(this.app, title, message, label, proceed).open(),
+        changed: () => { plugin.log.restyle(settings.look); void plugin.saveSettings(); },
+      });
+    });
     el.createEl('h3', { text: 'How Python runs' });
     new Setting(el).setName('Execution environment').setDesc('On Windows the tool normally runs inside WSL. The virtual environment must belong to the environment chosen here.')
       .addDropdown(dropdown => dropdown.addOption('native', 'Native').addOption('wsl', 'WSL')

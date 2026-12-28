@@ -20,7 +20,7 @@ function button(el: HTMLElement, label: string, action: () => void): void {
 function chip(el: HTMLElement, host: PanelHost, entry: Entry): void {
   const link = el.createEl('span', { cls: 'research-log-chip' });
   link.style.setProperty('--entry-color', host.store.color(entry.investigations[0]));
-  setIcon(link.createEl('span', { cls: 'research-log-icon' }), KINDS[entry.kind].icon);
+  setIcon(link.createEl('span', { cls: 'research-log-icon' }), host.store.look.icons[entry.kind]);
   link.createEl('span', { text: entry.label });
   activate(link, `${KINDS[entry.kind].label}: ${entry.title}`, () => host.select(entry.path));
 }

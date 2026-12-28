@@ -1,3 +1,5 @@
+import { Look, defaultLook, readLook } from './log/look';
+
 export interface ResearchSettings {
   mode: 'native' | 'wsl';
   distribution: string;
@@ -7,13 +9,15 @@ export interface ResearchSettings {
   notifications: boolean;
   ribbon: boolean;
   maxLogLines: number;
+  // How the Research Log looks.
+  look: Look;
 }
 
 export function defaults(platform: string): ResearchSettings {
   return {
     mode: platform === 'win32' ? 'wsl' : 'native',
     distribution: '', python: '', script: '',
-    openSidebar: true, notifications: true, ribbon: true, maxLogLines: 200,
+    openSidebar: true, notifications: true, ribbon: true, maxLogLines: 200, look: defaultLook(),
   };
 }
 
@@ -31,6 +35,7 @@ export function loadSettings(data: unknown, platform: string): ResearchSettings 
   if (typeof value.maxLogLines === 'number' && Number.isFinite(value.maxLogLines)) {
     result.maxLogLines = Math.max(20, Math.min(2000, Math.floor(value.maxLogLines)));
   }
+  result.look = readLook(value.look);
   return result;
 }
 

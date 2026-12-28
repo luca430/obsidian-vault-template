@@ -352,12 +352,17 @@ formulas and the notes that link to it.
   another stated relationship; `+1` counts the others.
 - Click a line to read the two statements it connects. A curved line only avoids a card
   that stands in between.
-- Point at a card or a line to highlight what it connects; the rest fades. Click an empty place to clear
-  the selection.
+- Point at a card or a line to highlight what it connects; the rest fades. Click an empty
+  place to clear the selection.
 - Cards never move by themselves. A new card appears next to what it connects to. A card
   you drag is pinned; **Rearrange all cards** moves only the others.
 
-Card positions, colors and what you have seen are stored in
+**Settings → Research Vault → Research Log appearance** changes how it looks: color, line
+style and arrowhead of each relationship, line thickness, card size and spacing, the icon
+of each type, and the color of each central question. The lines above are the defaults,
+and **Restore defaults** brings them back. Notes are never changed.
+
+Card positions, question colors and what you have seen are stored in
 `.obsidian/plugins/research-vault/log-state.json`; deleting it loses only those.
 
 Obsidian's own graph view works too. Its starter settings color notes by folder.

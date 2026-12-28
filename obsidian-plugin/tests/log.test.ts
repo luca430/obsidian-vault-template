@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { App, Element, TFile, WorkspaceLeaf } from 'obsidian';
 import { LogStore, emptyState, readState } from '../src/log/index';
-import { CARD, CELL, FIRST_CELL, Places, arrange, freeNear, placeNew } from '../src/log/layout';
-import { LINES, border, direct, drawn, labels, middle, route, shape, spread } from '../src/log/lines';
+import { CARD, CELL, FIRST_CELL, Places, arrange, freeNear, placeNew, setSizes } from '../src/log/layout';
+import { LINES } from '../src/log/relations';
+import { defaultLook, readLook } from '../src/log/look';
+import { border, direct, drawn, labels, middle, route, shape, spread } from '../src/log/lines';
 import { RELATIONS, buildLog, grouped, mainConnection, matching, noFilters, parseNote, plainText } from '../src/log/model';
 import { readable } from '../src/log/panel';
 import { LogHost, LogView } from '../src/log/view';
@@ -144,6 +146,39 @@ test('places saved for a closer grid are spread once, in the same arrangement', 
   assert.deepEqual(readState({ ...old, cell: { x: 0, y: 'no' } }).places, state.places);
 });
 
+test('a stored look keeps valid choices and forgets the rest', () => {
+  assert.deepEqual(readLook('x'), defaultLook()); assert.deepEqual(readLook(JSON.parse(JSON.stringify(defaultLook()))), defaultLook());
+  const look = readLook({
+    lines: { applies: { color: '#12abEF', stroke: 'double', head: 'none' }, supports: { color: 'red;}', stroke: 'constructor', head: 3 }, other: { color: 'red' } },
+    icons: { concept: 'flame', literature: '<b>' }, sizes: { cardWidth: 9999, cardHeight: 'big', gapX: 100 },
+  });
+  assert.deepEqual(look.lines.applies, { color: '#12abEF', stroke: 'double', head: 'none' }); assert.deepEqual(look.lines.supports, defaultLook().lines.supports);
+  assert.deepEqual([look.icons.concept, look.icons.literature, 'other' in look.lines], ['flame', 'file-text', false]);
+  assert.deepEqual([look.sizes.cardWidth, look.sizes.cardHeight, look.sizes.gapX], [360, 76, 100]);
+});
+
+test('another card size spreads the cards, and going back restores them', async () => {
+  const log = await store(); log.state.places = { a: { x: 360, y: 190, pinned: true } }; log.state.camera = { x: 1, y: 1, zoom: 1 };
+  const look = defaultLook(); look.sizes.cardWidth = 300; look.sizes.gapY = 40; let told = 0; const stop = log.listen(() => { told++; });
+  try {
+    log.restyle(look); assert.deepEqual([CARD.width, CELL.x, CELL.y, told], [300, 460, 116, 1]);
+    const at = () => { const { x, y, pinned } = log.state.places.a; return [Math.round(x), Math.round(y), pinned]; };
+    assert.deepEqual([at(), log.state.cell, log.state.camera], [[460, 116, true], { x: 460, y: 116 }, undefined]);
+    log.restyle(defaultLook()); assert.deepEqual(at(), [360, 190, true]);
+  } finally { setSizes(defaultLook().sizes); stop(); await log.flush(); }
+});
+
+test('a chosen question color is kept, and new questions take another', async () => {
+  const vault = app(), log = await store(vault); log.paint('Questions/Why.md', 'orange');
+  assert.equal(log.color('Questions/Why.md'), 'var(--color-orange)');
+  for (const name of ['A', 'B']) vault.files.push(new TFile(`Questions/${name}.md`, `# ${name}?`));
+  await log.rebuild(); assert.deepEqual([log.colorName('Questions/A.md'), log.colorName('Questions/B.md')], ['blue', 'green']);
+  log.paint('Questions/A.md', '#123456'); await log.flush();
+  const saved = readState(JSON.parse(await vault.vault.adapter.read('state.json')));
+  assert.deepEqual([saved.colors['Questions/Why.md'], saved.colors['Questions/A.md']], ['orange', '#123456']);
+  assert.deepEqual(readState({ colors: { a: 'url(x)', b: 1.5 } }).colors, {}); assert.equal(log.color(undefined), 'var(--text-faint)');
+});
+
 test('an entry is new until opened, and again after its text changes', async () => {
   const vault = app(), log = await store(vault);
   assert.equal(log.isNew('Literature/Second.md'), true); log.see('Literature/Second.md'); assert.equal(log.isNew('Literature/Second.md'), false);
@@ -211,7 +246,7 @@ test('every relation has its own shape, and inverse relations look the same', ()
   assert.deepEqual(drawn(connection('special case of')), { from: 'A', to: 'B', relation: 'special case of' });
   const known = LINES.map(([relation]) => relation);
   for (const relation of [...Object.keys(RELATIONS), '']) assert.ok(known.includes(drawn(connection(relation)).relation), relation);
-  const at = (relation: string) => shape(relation, direct({ x: 0, y: 0 }, { x: 100, y: 0 }));
+  const look = defaultLook().lines, at = (relation: string) => shape(look[relation], direct({ x: 0, y: 0 }, { x: 100, y: 0 }));
   assert.deepEqual(at('applies'), { line: 'M 0 0 Q 50 0 100 0', head: 'M 88 7 L 100 0 L 88 -7' });
   assert.ok(at('supports').head.endsWith('Z') && at('special case of').head.endsWith('Z'), 'closed heads, told apart by their filling');
   assert.equal(at('contradicts').head, 'M 44 -6 L 56 6 M 44 6 L 56 -6', 'no direction: a cross in the middle');

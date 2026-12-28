@@ -187,6 +187,7 @@ export class Modal {
   onOpen(): void {}
   onClose(): void {}
 }
+export const getIconIds = (): string[] => ['lucide-book', 'lucide-book-open', 'lucide-flame', 'Odd Icon'];
 export class SuggestModal<T> extends Modal {
   setPlaceholder(_text: string): void {}
   onChooseSuggestion(_value: T): void {}
@@ -219,13 +220,21 @@ class DropdownControl extends TextControl {
   addOption(value: string,label: string): this { this.element.options[value]=label; return this; }
   get selectEl() { const element = this.element; return { options: Object.entries(element.options).map(([value,text]) => ({value,text,get disabled() { return element.optionDisabled[value] ?? false; },set disabled(disabled: boolean) { element.optionDisabled[value] = disabled; }})) }; }
 }
+class Slider extends TextControl {
+  constructor(private slider: Element) { super(slider); }
+  setLimits(min: number, max: number, step: number): this { Object.assign(this.slider.attributes, { min, max, step }); return this; }
+  setDynamicTooltip(): this { return this; }
+}
 export class Setting {
+  get controlEl(): Element { return this.el; }
   constructor(private el: Element) {}
   setName(value: string): this { this.el.createEl('label',{text:value}); return this; }
   setDesc(value: string): this { this.el.createEl('p',{text:value}); return this; }
   addText(callback:(control:TextControl)=>void):this { callback(new TextControl(this.el.createEl('input'))); return this; }
   addTextArea(callback:(control:TextControl)=>void):this { callback(new TextControl(this.el.createEl('textarea'))); return this; }
   addDropdown(callback:(control:DropdownControl)=>void):this { callback(new DropdownControl(this.el.createEl('select'))); return this; }
+  addSlider(callback:(control:Slider)=>void):this { callback(new Slider(this.el.createEl('input'))); return this; }
+  addColorPicker(callback:(control:TextControl)=>void):this { callback(new TextControl(this.el.createEl('input'))); return this; }
   addButton(callback: (button: Button) => void): this { callback(new Button(this.el.createEl('button'))); return this; }
   addToggle(callback: (toggle: Toggle) => void): this { callback(new Toggle(this.el.createEl('input'))); return this; }
 }

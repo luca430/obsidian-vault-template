@@ -6,9 +6,14 @@ export interface Place extends Point { pinned?: boolean }
 export type Places = Record<string, Place>;
 export interface Tie { a: string; b: string }
 
+// The size of a card, and the grid of cards: the gaps show a line with its arrow and its label.
+// Both follow the settings, through `setSizes`.
 export const CARD = { width: 200, height: 76 };
-// The grid of cards. The gaps show a line with its arrow and its label.
 export const CELL = { x: 360, y: 190 };
+export function setSizes(sizes: { cardWidth: number; cardHeight: number; gapX: number; gapY: number }): void {
+  CARD.width = sizes.cardWidth; CARD.height = sizes.cardHeight;
+  CELL.x = sizes.cardWidth + sizes.gapX; CELL.y = sizes.cardHeight + sizes.gapY;
+}
 // The grid of states saved before the grid itself was saved with them.
 export const FIRST_CELL = { x: 250, y: 126 };
 

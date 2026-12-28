@@ -1,14 +1,10 @@
-/** How each relation is drawn. The network and its legend both use these shapes. */
+/** How each relation is drawn. The network, its legend and the settings all use these shapes. */
 import { CARD, Point } from './layout';
+import { LineLook, Look, css } from './look';
 import { Connection } from './model';
+import { LINES } from './relations';
 
 const SVG = 'http://www.w3.org/2000/svg';
-
-// In the order of the legend; '' is a link without a stated relation.
-export const LINES: [relation: string, meaning: string][] = [
-  ['applies', 'applies'], ['special case of', 'special case of'], ['supports', 'supports'],
-  ['contradicts', 'contradicts'], ['same idea as', 'same idea as'], ['', 'mentions'],
-];
 
 export interface Drawn { from: string; to: string; relation: string }
 /** A connection in the direction it is drawn. “A generalizes B” and “B special case of A”
@@ -116,7 +112,7 @@ export function labels(ways: Route[]): Point[] {
 
 export interface Shape { line: string; head: string }
 /** The paths of one line. The head is separate, so that dashes do not break it up. */
-export function shape(relation: string, way: Route): Shape {
+export function shape({ stroke, head }: Pick<LineLook, 'stroke' | 'head'>, way: Route): Shape {
   const { start, pull, end } = way, center = middle(way);
   // A point `ahead` of an origin in the direction a → b, and `aside` from it.
   const from = (a: Point, b: Point) => {
@@ -125,20 +121,22 @@ export function shape(relation: string, way: Route): Shape {
   };
   const whole = from(start, end), tip = from(pull, end);
   const line = (aside = 0) => `M ${whole(start, 0, aside)} Q ${whole(pull, 0, aside)} ${whole(end, 0, aside)}`;
-  switch (relation) {
-    case 'applies': return { line: line(), head: `M ${tip(end, -12, 7)} L ${tip(end, 0, 0)} L ${tip(end, -12, -7)}` };
-    case 'special case of': case 'supports': return { line: line(), head: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z` };
-    case 'contradicts': return { line: line(), head: `M ${whole(center, -6, -6)} L ${whole(center, 6, 6)} M ${whole(center, -6, 6)} L ${whole(center, 6, -6)}` };
-    case 'same idea as': return { line: `${line(-3)} ${line(3)}`, head: '' };
-    default: return { line: line(), head: '' };
-  }
+  const heads: Record<LineLook['head'], string> = {
+    arrow: `M ${tip(end, -12, 7)} L ${tip(end, 0, 0)} L ${tip(end, -12, -7)}`,
+    hollow: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z`,
+    filled: `M ${tip(end, -15, 8)} L ${tip(end, 0, 0)} L ${tip(end, -15, -8)} Z`,
+    cross: `M ${whole(center, -6, -6)} L ${whole(center, 6, 6)} M ${whole(center, -6, 6)} L ${whole(center, 6, -6)}`,
+    none: '',
+  };
+  return { line: stroke === 'double' ? `${line(-3)} ${line(3)}` : line(), head: heads[head] };
 }
 const round = (value: number): number => Math.round(value * 100) / 100;
 
 /** An empty line of a relation; `reshape` puts it somewhere. */
-export function lineGroup(relation: string): SVGGElement {
+export function lineGroup(relation: string, look: LineLook): SVGGElement {
   const group = document.createElementNS(SVG, 'g');
-  group.classList.add('research-log-line', relation ? `is-${relation.replace(/ /g, '-')}` : 'is-mention');
+  group.classList.add('research-log-line', relation ? `is-${relation.replace(/ /g, '-')}` : 'is-mention', `stroke-${look.stroke}`, `head-${look.head}`);
+  group.style.setProperty('color', css(look.color));
   // The wide transparent line is what the pointer can hit.
   for (const part of ['hit', 'shown', 'head']) {
     const path = document.createElementNS(SVG, 'path');
@@ -147,18 +145,29 @@ export function lineGroup(relation: string): SVGGElement {
   return group;
 }
 
-export function reshape(group: SVGGElement, relation: string, way: Route): void {
-  const { line, head } = shape(relation, way);
+export function reshape(group: SVGGElement, look: LineLook, way: Route): void {
+  const { line, head } = shape(look, way);
   const [hit, shown, tip] = Array.from(group.querySelectorAll('path'));
-  hit?.setAttribute('d', shape('', way).line);
+  hit?.setAttribute('d', shape({ stroke: 'solid', head: 'none' }, way).line);
   shown?.setAttribute('d', line); tip?.setAttribute('d', head);
+}
+
+/** A short line that shows how a relation looks. */
+export function sample(relation: string, look: LineLook): SVGSVGElement {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.classList.add('research-log-sample');
+  for (const [name, value] of [['width', '56'], ['height', '18'], ['viewBox', '0 0 56 18'], ['aria-hidden', 'true']]) svg.setAttribute(name, value);
+  const group = lineGroup(relation, look);
+  reshape(group, look, direct({ x: 2, y: 9 }, { x: 54, y: 9 }));
+  svg.appendChild(group);
+  return svg;
 }
 
 /** What the legend remembers: whether it is unfolded, and the relations not drawn. */
 export interface LegendState { legend: boolean; hidden: string[] }
 
 /** Explains lines and marks, and chooses which lines are drawn. It stays as the user left it. */
-export function legend(parent: HTMLElement, state: LegendState, folded: () => void, chosen: () => void): void {
+export function legend(parent: HTMLElement, look: Look, state: LegendState, folded: () => void, chosen: () => void): void {
   const box = parent.createEl('details', { cls: 'research-log-legend' });
   box.open = state.legend;
   const summary = box.createEl('summary');
@@ -174,11 +183,7 @@ export function legend(parent: HTMLElement, state: LegendState, folded: () => vo
       state.hidden = LINES.map(([key]) => key).filter(key => key === relation ? !input.checked : state.hidden.includes(key));
       title(); chosen();
     });
-    const svg = document.createElementNS(SVG, 'svg');
-    for (const [name, value] of [['width', '56'], ['height', '18'], ['viewBox', '0 0 56 18'], ['aria-hidden', 'true']]) svg.setAttribute(name, value);
-    const group = lineGroup(relation);
-    reshape(group, relation, direct({ x: 2, y: 9 }, { x: 54, y: 9 }));
-    svg.appendChild(group); row.appendChild(svg);
+    row.appendChild(sample(relation, look.lines[relation]));
     row.createEl('span', { text: meaning });
   }
   box.createEl('small', { text: 'Read along the arrow: A → B means “A applies B”.' });

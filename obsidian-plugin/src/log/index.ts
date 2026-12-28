@@ -1,8 +1,9 @@
 import { App, TAbstractFile, TFile, parseYaml } from 'obsidian';
 import { isRecord } from '../protocol';
 import { Filters, Group, Log, Parsed, Sort, buildLog, kindOf, noFilters, parseNote, splitNote } from './model';
-import { LINES } from './lines';
-import { CELL, FIRST_CELL, Places, Point } from './layout';
+import { CELL, FIRST_CELL, Places, Point, setSizes } from './layout';
+import { Look, PALETTE, css, defaultLook, isColor } from './look';
+import { LINES } from './relations';
 
 /** What the plugin remembers about the Research Log. Everything else is in the notes. */
 export interface LogState {
@@ -21,13 +22,22 @@ export interface LogState {
   camera?: { x: number; y: number; zoom: number };
   // The version of each entry when it was last opened.
   viewed: Record<string, string>;
-  // The color of each central question, kept when others are added.
-  colors: Record<string, number>;
+  // The color of each central question, kept when others are added: a number of COLORS when
+  // the plugin chose it, or the color the user chose.
+  colors: Record<string, number | string>;
 }
 export const emptyState = (): LogState => ({
   mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, cell: { ...CELL }, legend: true, hidden: [], viewed: {}, colors: {},
 });
-export const COLORS = ['blue', 'orange', 'green', 'purple', 'red', 'cyan', 'yellow', 'pink'];
+export const COLORS = Object.keys(PALETTE).filter(name => name !== 'gray');
+
+/** Spreads the places over the current grid: the same picture with other gaps. */
+function regrid(state: LogState): void {
+  const x = CELL.x / state.cell.x, y = CELL.y / state.cell.y;
+  if (x === 1 && y === 1) return;
+  state.places = Object.fromEntries(Object.entries(state.places).map(([path, place]) => [path, { ...place, x: place.x * x, y: place.y * y }]));
+  state.cell = { ...CELL }; state.camera = undefined;
+}
 
 /** Accepts only what the plugin itself would have written; anything else is forgotten. */
 export function readState(value: unknown): LogState {
@@ -50,26 +60,25 @@ export function readState(value: unknown): LogState {
   }
   if (value.legend === false) state.legend = false;
   if (Array.isArray(value.hidden)) { const hidden: unknown[] = value.hidden; state.hidden = LINES.map(([relation]) => relation).filter(relation => hidden.includes(relation)); }
-  // Places made for another grid are spread to this one: the same picture with other gaps.
   const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every(n => Number.isFinite(n) && Number(n) > 0);
-  const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;
-  const scale = { x: CELL.x / cell.x, y: CELL.y / cell.y };
-  if (scale.x !== 1 || scale.y !== 1) state.camera = undefined;
+  state.cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : { ...FIRST_CELL };
   if (isRecord(value.places)) {
     for (const [path, place] of Object.entries(value.places)) {
       if (isRecord(place) && Number.isFinite(place.x) && Number.isFinite(place.y)) {
-        state.places[path] = { x: Number(place.x) * scale.x, y: Number(place.y) * scale.y, ...(place.pinned === true ? { pinned: true } : {}) };
+        state.places[path] = { x: Number(place.x), y: Number(place.y), ...(place.pinned === true ? { pinned: true } : {}) };
       }
     }
   }
   if (isRecord(value.viewed)) for (const [path, version] of Object.entries(value.viewed)) if (typeof version === 'string') state.viewed[path] = version;
-  if (isRecord(value.colors)) for (const [path, color] of Object.entries(value.colors)) if (Number.isInteger(color)) state.colors[path] = Number(color);
+  if (isRecord(value.colors)) for (const [path, color] of Object.entries(value.colors)) if (Number.isInteger(color)) state.colors[path] = Number(color); else if (isColor(color)) state.colors[path] = color;
+  regrid(state);
   return state;
 }
 
 /** Reads the notes, keeps the log current while they change, and stores the view state. */
 export class LogStore {
   state = emptyState();
+  look = defaultLook();
   log: Log = buildLog([]);
   private parsed = new Map<string, { stamp: string; text: string; properties: Record<string, unknown> }>();
   private listeners = new Set<() => void>();
@@ -79,6 +88,16 @@ export class LogStore {
   private running?: Promise<void>;
 
   constructor(private app: App, private file: string) {}
+
+  /** Takes over another look and redraws; the cards keep their arrangement. */
+  restyle(look: Look): void {
+    this.look = look; setSizes(look.sizes);
+    if (!this.loaded) return;
+    regrid(this.state); this.save();
+    this.tell();
+  }
+
+  private tell(): void { for (const listener of this.listeners) listener(); }
 
   /** Call `changed` whenever the notes do; the result stops it. */
   listen(changed: () => void): () => void {
@@ -118,7 +137,7 @@ export class LogStore {
     while (this.running) await this.running;
     this.running = this.read();
     try { await this.running; } finally { this.running = undefined; }
-    for (const listener of this.listeners) listener();
+    this.tell();
   }
 
   private async read(): Promise<void> {
@@ -149,17 +168,24 @@ export class LogStore {
     const colors = this.state.colors;
     for (const path of questions) {
       if (path in colors) continue;
-      const used = questions.filter(other => other in colors).map(other => colors[other]);
+      const used = questions.filter(other => other in colors).map(other => typeof colors[other] === 'number' ? colors[other] : COLORS.indexOf(colors[other]));
       const free = COLORS.findIndex((_, index) => !used.includes(index));
       colors[path] = free >= 0 ? free : used.length % COLORS.length;
       this.save();
     }
   }
 
+  /** The color of a central question: a name of the palette or a #rrggbb. */
+  colorName(path: string): string {
+    const color = this.state.colors[path] ?? 'gray';
+    return typeof color === 'number' ? COLORS[color % COLORS.length] : color;
+  }
+
+  paint(path: string, color: string): void { this.state.colors[path] = color; this.save(); }
+
   /** The CSS color of an entry: that of its main central question. */
   color(path: string | undefined): string {
-    const index = path === undefined ? undefined : this.state.colors[path];
-    return index === undefined ? 'var(--text-faint)' : `var(--color-${COLORS[index % COLORS.length]})`;
+    return path === undefined || !(path in this.state.colors) ? 'var(--text-faint)' : css(this.colorName(path));
   }
 
   isNew(path: string): boolean {

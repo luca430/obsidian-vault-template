@@ -7,7 +7,11 @@ import { App, Element, FileSystemAdapter, Modal, Notice, TFile, WorkspaceLeaf } 
 import Plugin, { COMMANDS, ResearchSettingTab, ResearchView, nextStep } from '../src/main';
 import { leadNote, noteName } from '../src/dialogs';
 import { ProjectSettingsModal, paperLists, workId } from '../src/project-settings';
+import { IconPicker } from '../src/log/appearance';
+import { setSizes } from '../src/log/layout';
+import { defaultLook } from '../src/log/look';
 import { RecordValue, isRecord } from '../src/protocol';
+import { loadSettings } from '../src/settings';
 import { choose, click, button, field, settle, texts, tree } from './helpers';
 
 test('all commands register; no process runs before the workspace is ready', async () => {
@@ -222,6 +226,29 @@ test('plugin settings open the same windows as the sidebar', async () => {
   for (let index = 0; index < 3; index++) click(tab.containerEl, 'Open', index);
   assert.deepEqual(opened, ['project-settings', 'agent-settings', 'sidebar']);
   plugin.onunload();
+});
+
+test('the appearance settings change arrows, cards, icons and question colors', async () => {
+  const plugin = new Plugin(); plugin.app.files = [new TFile('Questions/Q.md', '# Why?')]; await plugin.onload();
+  const tab = new ResearchSettingTab(plugin.app, plugin); tab.display(); await settle();
+  const el = tab.containerEl as unknown as Element;
+  const after = (label: string, index: number) => { const all = tree(el), at = all.findIndex(node => node.tag === 'label' && node.text === label); return all.slice(at + 1).filter(node => node.tag === 'select' || node.tag === 'input')[index]; };
+  const set = (label: string, index: number, value: string | number) => { const input = after(label, index); input.value = value as string; input.events.get('change')!(); };
+  set('Applies', 0, 'green'); set('Applies', 1, 'dashed'); set('Applies', 2, 'filled'); set('Card width', 0, 240);
+  set('Supports', 0, 'custom'); set('Supports', 1, '#112233'); set('Why?', 0, 'pink');
+  try {
+    const { look } = plugin.settings;
+    assert.deepEqual([look.lines.applies, look.lines.supports.color, look.sizes.cardWidth], [{ color: 'green', stroke: 'dashed', head: 'filled' }, '#112233', 240]);
+    assert.equal(plugin.log.colorName('Questions/Q.md'), 'pink');
+    Modal.opened = []; click(el, 'Choose', 3);
+    const picker = Modal.opened.at(-1) as unknown as IconPicker;
+    const icons = new IconPicker(plugin.app, icon => { look.icons.concept = icon; });
+    assert.deepEqual([icons.getSuggestions('book'), icons.getSuggestions('open book'), icons.getSuggestions('odd')], [['book', 'book-open'], ['book-open'], []]);
+    picker.onChooseSuggestion('flame'); assert.equal(look.icons.concept, 'flame');
+    assert.deepEqual(loadSettings(JSON.parse(JSON.stringify((plugin as unknown as { stored: unknown }).stored)), 'linux').look, look, 'everything is saved');
+    click(el, 'Restore defaults'); click(Modal.opened.at(-1)!.contentEl, 'Restore'); await settle();
+    assert.deepEqual(plugin.settings.look, defaultLook()); assert.equal(plugin.log.colorName('Questions/Q.md'), 'pink');
+  } finally { setSizes(defaultLook().sizes); plugin.onunload(); }
 });
 
 test('the bundled distribution contains no settings and matches the build inputs', async () => {

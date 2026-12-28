@@ -41,7 +41,7 @@ export function catalogue(el: HTMLElement, store: LogStore, select: (path: strin
     for (const entry of branch.entries) {
       const row = details.createDiv({ cls: `research-log-row is-${entry.status ?? entry.kind}${state.selected === entry.path ? ' is-selected' : ''}` });
       row.style.setProperty('--entry-color', store.color(entry.investigations[0]));
-      setIcon(row.createEl('span', { cls: 'research-log-icon' }), KINDS[entry.kind].icon);
+      setIcon(row.createEl('span', { cls: 'research-log-icon' }), store.look.icons[entry.kind]);
       const body = row.createDiv({ cls: 'research-log-row-text' });
       body.createEl('span', { text: entry.label });
       if (entry.title !== entry.label) body.createEl('small', { text: entry.title });
