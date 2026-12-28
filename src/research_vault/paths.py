@@ -7,6 +7,7 @@ import platform
 import re
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -20,14 +21,17 @@ class PathError(VaultError):
 
 
 def is_wsl() -> bool:
-    return platform.system() == "Linux" and (
+    # Not platform.system(): on Windows, Python 3.11 starts a command to answer it.
+    return sys.platform == "linux" and (
         "microsoft" in platform.release().lower()
         or bool(os.environ.get("WSL_INTEROP") or os.environ.get("WSL_DISTRO_NAME"))
     )
 
 
 def environment() -> str:
-    return "WSL" if is_wsl() else platform.system()
+    if is_wsl():
+        return "WSL"
+    return {"win32": "Windows", "darwin": "Darwin"}.get(sys.platform, "Linux")
 
 
 def native_windows() -> bool:

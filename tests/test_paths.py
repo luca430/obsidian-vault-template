@@ -118,7 +118,7 @@ def test_manuscript_roots_and_paths_share_wsl_translation(vault, monkeypatch):
 
 
 def test_wsl_detection_and_codex_environment(vault, monkeypatch):
-    monkeypatch.setattr(paths.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(paths.sys, "platform", "linux")
     monkeypatch.setattr(paths.platform, "release", lambda: "6.0-microsoft-standard-WSL2")
     assert paths.is_wsl()
     codex = Codex(vault[-1].config)
