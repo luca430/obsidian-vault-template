@@ -2451,6 +2451,8 @@ var Network = class {
     // The same ways as drawn, with ends apart.
     this.final = /* @__PURE__ */ new Map();
     this.entries = [];
+    // The entries the filters let through.
+    this.matches = /* @__PURE__ */ new Set();
     this.stage = el.createDiv({ cls: "research-log-stage" });
     this.world = this.stage.createDiv({ cls: "research-log-world" });
     this.world.style.setProperty("--research-log-line-width", `${store.look.sizes.thickness}px`);
@@ -2501,7 +2503,7 @@ var Network = class {
     this.lines.clear();
     this.ways.clear();
     this.final.clear();
-    const matches = new Set(matching(log, state.filters, state.viewed).map((entry) => entry.path));
+    const matches = this.matches = new Set(matching(log, state.filters, state.viewed).map((entry) => entry.path));
     for (const edge of this.edges) this.line(edge, matches);
     this.drawLines();
     this.drawAreas();
@@ -2529,23 +2531,28 @@ var Network = class {
     return this.places[path3];
   }
   /** The ground: a hexagon for each card and, by question, the region of each question. Regions
-   * overlap where cards have several questions; their borders run beside each other there. */
+   * overlap where cards have several questions; their borders run beside each other there.
+   * What the filters leave out fades, as its cards do. */
   drawAreas() {
     for (const area of this.areas) area.remove();
     this.areas = [];
-    const add = (cls, hexes, inset, color) => {
+    const add = (cls, hexes, inset, shown, color) => {
       const area = document.createElementNS(SVG2, "path");
       area.classList.add(cls);
+      area.classList.toggle("is-dimmed", !shown);
       area.setAttribute("d", outline(hexes, inset));
       if (color) area.style.setProperty("--entry-color", color);
       this.ground.appendChild(area);
       this.areas.push(area);
     };
-    const regions2 = /* @__PURE__ */ new Map();
+    const regions2 = /* @__PURE__ */ new Map(), bright = /* @__PURE__ */ new Set(), chosen = this.store.state.filters.investigation;
     for (const { path: path3, groups: groups2 } of this.placed()) {
       const hex = hexAt(this.place(path3));
-      if (this.byQuestion) for (const group of groups2.length ? groups2 : [""]) regions2.set(group, [...regions2.get(group) ?? [], hex]);
-      add("research-log-cell", [hex], this.byQuestion ? 22 : 4);
+      if (this.byQuestion) for (const group of groups2.length ? groups2 : [""]) {
+        regions2.set(group, [...regions2.get(group) ?? [], hex]);
+        if (this.matches.has(path3) && (!chosen || group === (chosen === "none" ? "" : chosen))) bright.add(group);
+      }
+      add("research-log-cell", [hex], this.byQuestion ? 22 : 4, this.matches.has(path3));
     }
     const lanes = /* @__PURE__ */ new Map();
     for (const [question, hexes] of [...regions2].sort(([, a], [, b]) => b.length - a.length)) {
@@ -2553,8 +2560,9 @@ var Network = class {
       let lane = 0;
       while (used.includes(lane)) lane++;
       lanes.set(question, lane);
-      add("research-log-area", hexes, 4 + 7 * lane, this.store.color(question || void 0));
+      add("research-log-area", hexes, 4 + 7 * lane, bright.has(question), this.store.color(question || void 0));
     }
+    for (const area of this.areas) if (!area.classList.contains("is-dimmed")) this.ground.appendChild(area);
   }
   card(entry, matches) {
     const card = this.world.createDiv({ cls: `research-log-card is-${entry.status ?? entry.kind}${matches ? "" : " is-dimmed"}` });

@@ -369,8 +369,9 @@ selection, the filters and the panel on the right, which shows the selected note
 formulas and the notes that link to it.
 
 - Every card stands in the middle of a hexagon.
-- Color is the central question, the main one first when a card has several; the icon is the type, a badge is the status: *lead*
-  (dashed card), *in progress* or *reviewed*. Change the status in the panel.
+- Color is the central question, the main one first when a card has several; the icon is
+  the type, a badge is the status: *lead* (dashed card), *in progress* or *reviewed*.
+  Change the status in the panel.
 - A dot marks what is new or changed since you last opened it; `?` counts open questions.
 - Each relationship has its own line, explained in the **Legend** in the corner:
 
@@ -401,7 +402,8 @@ connected cards together. **Grouped by question** draws a map: each central ques
 region of hexagons with a border in its color. A card with several questions, all those in
 its `investigations` property, stands where their regions overlap. Cards without a question
 stand apart. With many overlaps a region can end up in more than one piece. Click a card to
-see the names of its questions on the right. A card moves to another place on the map only
+see the names of its questions on the right. Choose a question at the top to fade the regions
+of the others. A card moves to another place on the map only
 when you add or remove one of its questions. Each arrangement remembers its own positions.
 
 **Settings → Research Vault → Research Log appearance** changes how it looks: color, line

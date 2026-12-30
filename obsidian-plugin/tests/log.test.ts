@@ -311,6 +311,11 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   assert.deepEqual(card().filter(node => node.classList.contains('is-near')).length, 2, 'the cards of the question stand out');
   const why = vault.files.find(file => file.path === 'Questions/Why.md')!, area = JSON.stringify(log.state.areas); why.path = 'Questions/Reason.md'; log.renamed(why as never, 'Questions/Why.md');
   assert.equal(JSON.stringify(log.state.areas), area.replaceAll('Questions/Why.md', 'Questions/Reason.md'));
+  const faded = (cls: string) => tree(el).filter(node => node.classList.contains(cls) && node.classList.contains('is-dimmed')).length, dimmed = () => [faded('research-log-area'), faded('research-log-cell'), faded('research-log-card')];
+  const look = (value: string) => { const input = labelled('Central question'); input.value = value; input.events.get('change')!(); };
+  search.value = ''; labelled('Search entries').value = ''; labelled('Search entries').events.get('input')!(); assert.deepEqual(dimmed(), [0, 0, 0]);
+  look('Questions/Why.md'); assert.deepEqual(dimmed(), [1, 4, 4], 'the region and hexagons of what is left out fade with the cards');
+  look('none'); assert.deepEqual(dimmed(), [1, 2, 2]); look('');
   by('links'); assert.deepEqual([areas(), JSON.stringify(log.state.places)], [0, linked], 'the other arrangement is as it was');
   assert.equal(card().length, 6); for (const [path, place] of Object.entries(JSON.parse(places))) assert.deepEqual(log.state.places[path], place);
   await view.onClose();

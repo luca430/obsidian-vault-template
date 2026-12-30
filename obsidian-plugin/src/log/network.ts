@@ -28,6 +28,8 @@ export class Network {
   // The same ways as drawn, with ends apart.
   private final = new Map<string, Route>();
   private entries: Entry[] = [];
+  // The entries the filters let through.
+  private matches = new Set<string>();
 
   constructor(
     el: HTMLElement, private store: LogStore,
@@ -71,7 +73,7 @@ export class Network {
     for (const card of this.cards.values()) card.remove();
     for (const line of this.lines.values()) line.remove();
     this.cards.clear(); this.lines.clear(); this.ways.clear(); this.final.clear();
-    const matches = new Set(matching(log, state.filters, state.viewed).map(entry => entry.path));
+    const matches = this.matches = new Set(matching(log, state.filters, state.viewed).map(entry => entry.path));
     for (const edge of this.edges) this.line(edge, matches);
     this.drawLines();
     this.drawAreas();
@@ -92,21 +94,26 @@ export class Network {
   private place(path: string): Place { return this.places[path]; }
 
   /** The ground: a hexagon for each card and, by question, the region of each question. Regions
-   * overlap where cards have several questions; their borders run beside each other there. */
+   * overlap where cards have several questions; their borders run beside each other there.
+   * What the filters leave out fades, as its cards do. */
   private drawAreas(): void {
     for (const area of this.areas) area.remove();
     this.areas = [];
-    const add = (cls: string, hexes: Hex[], inset: number, color?: string) => {
+    const add = (cls: string, hexes: Hex[], inset: number, shown: boolean, color?: string) => {
       const area = document.createElementNS(SVG, 'path');
-      area.classList.add(cls); area.setAttribute('d', outline(hexes, inset));
+      area.classList.add(cls); area.classList.toggle('is-dimmed', !shown); area.setAttribute('d', outline(hexes, inset));
       if (color) area.style.setProperty('--entry-color', color);
       this.ground.appendChild(area); this.areas.push(area);
     };
-    const regions = new Map<string, Hex[]>();
+    const regions = new Map<string, Hex[]>(), bright = new Set<string>(), chosen = this.store.state.filters.investigation;
     for (const { path, groups } of this.placed()) {
       const hex = hexAt(this.place(path));
-      if (this.byQuestion) for (const group of groups.length ? groups : ['']) regions.set(group, [...regions.get(group) ?? [], hex]);
-      add('research-log-cell', [hex], this.byQuestion ? 22 : 4);
+      if (this.byQuestion) for (const group of groups.length ? groups : ['']) {
+        regions.set(group, [...regions.get(group) ?? [], hex]);
+        // Of the questions of a card that is shown, only the one looked for stands out.
+        if (this.matches.has(path) && (!chosen || group === (chosen === 'none' ? '' : chosen))) bright.add(group);
+      }
+      add('research-log-cell', [hex], this.byQuestion ? 22 : 4, this.matches.has(path));
     }
     const lanes = new Map<string, number>();
     for (const [question, hexes] of [...regions].sort(([, a], [, b]) => b.length - a.length)) {
@@ -114,8 +121,10 @@ export class Network {
       let lane = 0;
       while (used.includes(lane)) lane++;
       lanes.set(question, lane);
-      add('research-log-area', hexes, 4 + 7 * lane, this.store.color(question || undefined));
+      add('research-log-area', hexes, 4 + 7 * lane, bright.has(question), this.store.color(question || undefined));
     }
+    // The border of a region that stands out is not covered by a faded one.
+    for (const area of this.areas) if (!area.classList.contains('is-dimmed')) this.ground.appendChild(area);
   }
 
   private card(entry: Entry, matches: boolean): void {
