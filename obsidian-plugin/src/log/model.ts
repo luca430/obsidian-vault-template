@@ -1,8 +1,9 @@
 /** Notes as entries and connections. Only reads Markdown; knows nothing of Obsidian or Python. */
 
 export type Kind = 'literature' | 'manuscript' | 'personal' | 'concept' | 'question';
-export type Status = 'lead' | 'in-progress' | 'reviewed';
-export const STATUSES: Record<Status, string> = { lead: 'Lead', 'in-progress': 'In progress', reviewed: 'Reviewed' };
+export type Status = 'lead' | 'in-progress';
+// The names the user sees; notes keep the values, which the pipeline knows a rumor by.
+export const STATUSES: Record<Status, string> = { lead: 'Rumor', 'in-progress': 'Documented' };
 export const KINDS: Record<Kind, { label: string; plural: string; icon: string }> = {
   literature: { label: 'Paper', plural: 'Papers', icon: 'file-text' },
   manuscript: { label: 'My work', plural: 'My works', icon: 'pen-tool' },

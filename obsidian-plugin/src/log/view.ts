@@ -97,7 +97,7 @@ export class LogView extends ItemView {
     }
     this.count = bar.createEl('small');
     const add = bar.createDiv({ cls: 'research-vault-controls' });
-    add.createEl('button', { text: 'New lead' }).addEventListener('click', () => this.host.newLead());
+    add.createEl('button', { text: 'New rumor' }).addEventListener('click', () => this.host.newLead());
     add.createEl('button', { text: 'New question' }).addEventListener('click', () => this.host.newQuestion());
     const body = el.createDiv({ cls: 'research-log-body' });
     this.main = body.createDiv({ cls: `research-log-main is-${state.mode}` });

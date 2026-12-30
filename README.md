@@ -45,7 +45,7 @@ writes into notes.
 | --- | --- | --- |
 | `Literature/` | One short note per paper | The tool, after your approval |
 | `My Work/` | One note per manuscript of yours, in the same form | The tool, after your approval |
-| `Concepts/` | Notions that connect several works, and your leads | The tool after your approval, and you |
+| `Concepts/` | Notions that connect several works, and your rumors | The tool after your approval, and you |
 | `Questions/` | The central questions of the project | You |
 | `My Notes/` | Your own notes | You (the tool only appends links you approve) |
 | `Home.md` | Status and next step | The tool (its generated section), you (the rest) |
@@ -67,8 +67,10 @@ applications to your project. Every statement names its source. Two works that s
 idea are linked directly instead. All your own manuscripts and notes count as one work.
 Papers read later add to the right section, again after your approval.
 
-**Leads** are topics you met and want to explore later. Create one with **New lead**; it
-grows into a full concept, in the same note, once your documents say enough about it.
+**Rumors** are topics you met and want to explore later. Create one with **New rumor**; it
+grows into a full concept, in the same note, once your documents say enough about it. Every
+other note is *documented*: it says what its source says, which need not be true. In the
+properties of a note these are `status: lead` and `status: in-progress`.
 
 ## Install
 
@@ -319,7 +321,7 @@ add it to their `investigations` property yourself, as a link to the question's 
 2. Press **Update**. Finished work is kept if you stop it or something fails; press
    **Update** again to continue.
 3. Open **Reviews** and decide.
-4. Explore the **Research Log**, write in `My Notes/`, and follow your leads.
+4. Explore the **Research Log**, write in `My Notes/`, and follow your rumors.
 
 ### Reviews
 
@@ -351,11 +353,11 @@ new reading is a draft; approving it replaces the gist, ideas and questions, and
 
 All are in the command palette under **Research Vault**: Update, Update in background,
 Retry failed work, Preview next update, Read a document again, Stop update, Open Reviews,
-Open Research Log, Show this note in the Research Log, New lead, New central question,
+Open Research Log, Show this note in the Research Log, New rumor, New central question,
 Check setup, Start over.
 
 **Start over** deletes the notes the tool generated, all reviews and its memory, after
-showing the list and writing a verified backup. Your notes, leads, questions, settings,
+showing the list and writing a verified backup. Your notes, rumors, questions, settings,
 manuscripts and Zotero stay.
 
 ## The Research Log
@@ -370,8 +372,8 @@ formulas and the notes that link to it.
 
 - Every card stands in the middle of a hexagon.
 - Color is the central question, the main one first when a card has several; the icon is
-  the type, a badge is the status: *lead* (dashed card), *in progress* or *reviewed*.
-  Change the status in the panel.
+  the type. The status is *rumor* (dashed card with a badge) or *documented*; change it in
+  the panel.
 - A dot marks what is new or changed since you last opened it; `?` counts open questions.
 - Each relationship has its own line, explained in the **Legend** in the corner:
 
@@ -714,7 +716,7 @@ The rules every part follows are in [AGENTS.md](AGENTS.md). In short:
 2. Read each one: gist, core ideas with quotes, open questions, notions used.
 3. Match the notions with those already known, also under other names.
 4. Find links between each new document and the ideas of all others.
-5. Propose a concept when enough different works use a notion, develop leads, and propose
+5. Propose a concept when enough different works use a notion, develop rumors, and propose
    additions to existing concepts.
 
 Each document is saved as soon as it is read. Steps that are done are not repeated, and a

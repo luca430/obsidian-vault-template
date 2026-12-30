@@ -17,7 +17,7 @@ export function catalogue(el: HTMLElement, store: LogStore, select: (path: strin
   const branches = grouped(log, entries, state.group, state.sort);
   if (!branches.length) {
     el.createEl('p', { cls: 'research-log-empty', text: log.entries.size ? 'No entry matches the filters.'
-      : 'Nothing here yet. Approved papers, concepts and your own notes appear as entries. Start with Update in the Research sidebar, or add a lead.' });
+      : 'Nothing here yet. Approved papers, concepts and your own notes appear as entries. Start with Update in the Research sidebar, or add a rumor.' });
     return;
   }
   for (const branch of branches) {

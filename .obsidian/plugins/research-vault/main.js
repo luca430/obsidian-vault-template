@@ -588,7 +588,7 @@ var StartOverModal = class extends import_obsidian3.Modal {
     el.empty();
     const keepCache = this.keepCache, plan = this.plans.get(keepCache);
     el.createEl("h2", { text: "Start over" });
-    el.createEl("p", { text: "Removes the notes the tool generated, all reviews and its memory, after a verified backup. Your own notes, leads, central questions, settings, manuscripts and Zotero stay." });
+    el.createEl("p", { text: "Removes the notes the tool generated, all reviews and its memory, after a verified backup. Your own notes, rumors, central questions, settings, manuscripts and Zotero stay." });
     new import_obsidian3.Setting(el).setName("Keep the answers of the agents").setDesc("Unchanged work is reused instead of paid for again.").addToggle((toggle) => toggle.setValue(keepCache).setDisabled(plan === void 0).onChange((value) => {
       this.keepCache = value;
       void this.load();
@@ -643,7 +643,7 @@ var LeadModal = class extends import_obsidian3.Modal {
   }
   onOpen() {
     const el = this.contentEl, lead = { name: "", why: "", found: this.found, question: "" };
-    el.createEl("h2", { text: "New lead" });
+    el.createEl("h2", { text: "New rumor" });
     el.createEl("p", { text: "A topic you met and want to explore later. It becomes a full concept when your documents say enough about it." });
     new import_obsidian3.Setting(el).setName("Topic").addText((input) => input.setPlaceholder("For example, large deviations").onChange((value) => {
       lead.name = value;
@@ -663,9 +663,9 @@ var LeadModal = class extends import_obsidian3.Modal {
         });
       });
     }
-    new import_obsidian3.Setting(el.createDiv({ cls: "research-vault-modal-footer" })).addButton((button2) => button2.setButtonText("Cancel").onClick(() => this.close())).addButton((button2) => button2.setButtonText("Add lead").setCta().onClick(() => {
+    new import_obsidian3.Setting(el.createDiv({ cls: "research-vault-modal-footer" })).addButton((button2) => button2.setButtonText("Cancel").onClick(() => this.close())).addButton((button2) => button2.setButtonText("Add rumor").setCta().onClick(() => {
       if (!noteName(lead.name)) {
-        new import_obsidian3.Notice("Give the lead a topic.");
+        new import_obsidian3.Notice("Give the rumor a topic.");
         return;
       }
       this.close();
@@ -828,7 +828,7 @@ var LINES = [
 ];
 
 // src/log/model.ts
-var STATUSES = { lead: "Lead", "in-progress": "In progress", reviewed: "Reviewed" };
+var STATUSES = { lead: "Rumor", "in-progress": "Documented" };
 var KINDS = {
   literature: { label: "Paper", plural: "Papers", icon: "file-text" },
   manuscript: { label: "My work", plural: "My works", icon: "pen-tool" },
@@ -1841,6 +1841,7 @@ function readState(value) {
       if (typeof item === "string") state.filters[key] = item;
     }
   }
+  if (!(state.filters.status in STATUSES)) state.filters.status = "";
   if (Array.isArray(value.closed)) state.closed = value.closed.filter((key) => typeof key === "string");
   const camera = value.camera;
   if (isRecord(camera) && [camera.x, camera.y, camera.zoom].every(Number.isFinite)) {
@@ -2044,7 +2045,7 @@ function catalogue(el, store, select) {
   const entries = matching(log, state.filters, state.viewed);
   const branches = grouped(log, entries, state.group, state.sort);
   if (!branches.length) {
-    el.createEl("p", { cls: "research-log-empty", text: log.entries.size ? "No entry matches the filters." : "Nothing here yet. Approved papers, concepts and your own notes appear as entries. Start with Update in the Research sidebar, or add a lead." });
+    el.createEl("p", { cls: "research-log-empty", text: log.entries.size ? "No entry matches the filters." : "Nothing here yet. Approved papers, concepts and your own notes appear as entries. Start with Update in the Research sidebar, or add a rumor." });
     return;
   }
   for (const branch of branches) {
@@ -2978,7 +2979,7 @@ var LogView = class extends import_obsidian9.ItemView {
     }
     this.count = bar.createEl("small");
     const add = bar.createDiv({ cls: "research-vault-controls" });
-    add.createEl("button", { text: "New lead" }).addEventListener("click", () => this.host.newLead());
+    add.createEl("button", { text: "New rumor" }).addEventListener("click", () => this.host.newLead());
     add.createEl("button", { text: "New question" }).addEventListener("click", () => this.host.newQuestion());
     const body = el.createDiv({ cls: "research-log-body" });
     this.main = body.createDiv({ cls: `research-log-main is-${state.mode}` });
@@ -3506,7 +3507,7 @@ function decisionOf(review, draft) {
 var groups = [
   ["paper", "Papers and works", "Each becomes a note with the ideas and links you keep."],
   ["links", "New links", "Found later between notes you already have."],
-  ["concept", "Concepts", "Notions used by several works, or leads you asked about."]
+  ["concept", "Concepts", "Notions used by several works, or rumors you asked about."]
 ];
 var ReviewsView = class extends import_obsidian11.ItemView {
   constructor(leaf, host) {
@@ -3606,7 +3607,7 @@ var ReviewsView = class extends import_obsidian11.ItemView {
   card(parent, review) {
     const id = text3(review.id), open = this.open === id;
     const card = parent.createDiv({ cls: `research-vault-review${open ? " is-open" : ""}` });
-    const prefix = review.kind === "concept" ? { new: "New concept: ", lead: "Your lead: ", update: "Addition to " }[text3(review.mode)] ?? "" : "";
+    const prefix = review.kind === "concept" ? { new: "New concept: ", lead: "Your rumor: ", update: "Addition to " }[text3(review.mode)] ?? "" : "";
     const title = card.createEl("button", { text: `${open ? "\u25BE" : "\u25B8"} ${prefix}${text3(review.title)}`, cls: "research-vault-review-title" });
     if (text3(review.label) && review.label !== review.title) title.createEl("small", { text: ` ${text3(review.label)}` });
     title.addEventListener("click", () => {
@@ -3622,7 +3623,7 @@ var ReviewsView = class extends import_obsidian11.ItemView {
       const reject = () => {
         void this.decide([{ id, decision: "rejected" }]);
       };
-      const [question, effect] = review.kind === "concept" && review.mode === "lead" ? ["Reject this draft?", "Your lead stays as it is. A new draft comes when another document adds to it."] : review.kind === "concept" ? ["Reject this concept?", "No note is changed, and this proposal does not come back."] : review.kind === "links" ? ["Reject these links?", "No note is changed, and these links are not proposed again."] : review.replaces === true ? ["Reject the new reading?", "The note stays as it is."] : ["Reject this draft?", "No note is written. You can ask for a new reading later."];
+      const [question, effect] = review.kind === "concept" && review.mode === "lead" ? ["Reject this draft?", "Your rumor stays as it is. A new draft comes when another document adds to it."] : review.kind === "concept" ? ["Reject this concept?", "No note is changed, and this proposal does not come back."] : review.kind === "links" ? ["Reject these links?", "No note is changed, and these links are not proposed again."] : review.replaces === true ? ["Reject the new reading?", "The note stays as it is."] : ["Reject this draft?", "No note is written. You can ask for a new reading later."];
       this.host.confirm(question, effect, "Reject", reject);
     })).addButton((button2) => button2.setButtonText("Approve").setCta().setDisabled(waiting.length > 0).onClick(() => {
       void this.decide([decisionOf(review, this.draft(review))]);
@@ -3817,7 +3818,7 @@ var COMMANDS = {
   reviews: "Open Reviews",
   log: "Open Research Log",
   "show-in-log": "Show this note in the Research Log",
-  "new-lead": "New lead",
+  "new-lead": "New rumor",
   "new-question": "New central question",
   status: "Refresh status",
   doctor: "Check setup",
@@ -3894,14 +3895,14 @@ var ResearchView = class extends import_obsidian12.ItemView {
     step("Agent Settings (optional)", "Choose which models read and connect. The recommended ones work as they are.", "Agent Settings", "agent-settings", false);
     step("Update", "Reads what is new, looks for connections and prepares drafts. No note changes.", "Update", "update", next === "update", busy || !setUp);
     step(`Reviews${reviews ? ` (${reviews})` : ""}`, "Keep, edit or drop each idea and link. Only this writes into notes.", "Open Reviews", "reviews", next === "reviews", busy || !setUp);
-    step("Research Log", "Explore papers, concepts and leads as a catalogue or a network.", "Open Research Log", "log", next === "log", false);
+    step("Research Log", "Explore papers, concepts and rumors as a catalogue or a network.", "Open Research Log", "log", next === "log", false);
     if (state.counts) {
       const { papers = 0, works = 0, concepts = 0, leads = 0, links = 0, waiting_links: waiting = 0 } = state.counts;
       el.createEl("p", { cls: "setting-item-description", text: [
         plural3(papers, "paper"),
         plural3(works, "own work"),
         plural3(concepts, "concept"),
-        plural3(leads, "lead"),
+        plural3(leads, "rumor"),
         `${plural3(links, "link")}${waiting ? ` (${waiting} waiting for the other note)` : ""}`
       ].join(" \xB7 ") });
     }

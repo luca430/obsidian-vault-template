@@ -45,7 +45,7 @@ def arguments() -> argparse.ArgumentParser:
     reset = commands.add_parser(
         "reset",
         help="Start over: preview, then remove generated notes and stored results after a "
-        "verified backup; your own notes, leads, questions and settings are kept",
+        "verified backup; your own notes, rumors, questions and settings are kept",
     )
     reset.add_argument("--execute", action="store_true")
     reset.add_argument("--plan-token", help="The token printed by the preview")

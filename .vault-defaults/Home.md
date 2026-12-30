@@ -10,7 +10,7 @@
 - Papers: 0
 - Own works: 0
 - Concepts: 0
-- Leads to explore: 0
+- Rumors to explore: 0
 - Links written: 0
 - Reviews waiting: 0
 <!-- dashboard:end -->
@@ -27,7 +27,7 @@ Use the buttons of the Research sidebar, or the command palette (**Research Vaul
 5. **Research Log**: explore the result as a catalogue or as a network.
 
 Write your central questions in Questions/ and your own thoughts in My Notes/. Use
-**New lead** for a topic you met and want to explore later.
+**New rumor** for a topic you met and want to explore later.
 
 Notes are plain Markdown and yours to edit. An update never rewrites them: later links and
 additions are inserted only after you approve them.

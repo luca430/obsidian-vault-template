@@ -1,6 +1,6 @@
 import { App, TAbstractFile, TFile, parseYaml } from 'obsidian';
 import { isRecord } from '../protocol';
-import { Filters, Group, Log, Parsed, Sort, buildLog, kindOf, noFilters, parseNote, splitNote } from './model';
+import { Filters, Group, Log, Parsed, STATUSES, Sort, buildLog, kindOf, noFilters, parseNote, splitNote } from './model';
 import { HEX, Point, freeNear, setSizes } from './hex';
 import { Places } from './layout';
 import { Look, PALETTE, css, defaultLook, isColor } from './look';
@@ -79,6 +79,8 @@ export function readState(value: unknown): LogState {
       if (typeof item === 'string') (state.filters as unknown as Record<string, string>)[key] = item;
     }
   }
+  // A status that no longer exists would hide every card.
+  if (!(state.filters.status in STATUSES)) state.filters.status = '';
   if (Array.isArray(value.closed)) state.closed = value.closed.filter((key): key is string => typeof key === 'string');
   const camera = value.camera;
   if (isRecord(camera) && [camera.x, camera.y, camera.zoom].every(Number.isFinite)) {

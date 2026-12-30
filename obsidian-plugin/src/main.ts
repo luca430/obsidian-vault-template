@@ -20,7 +20,7 @@ export const COMMANDS = {
   sidebar: 'Open sidebar', 'project-settings': 'Project Setup', 'agent-settings': 'Agent Settings',
   update: 'Update', 'update-background': 'Update in background', retry: 'Retry failed work', preview: 'Preview next update',
   reread: 'Read a document again', interrupt: 'Stop update', reviews: 'Open Reviews', log: 'Open Research Log',
-  'show-in-log': 'Show this note in the Research Log', 'new-lead': 'New lead', 'new-question': 'New central question',
+  'show-in-log': 'Show this note in the Research Log', 'new-lead': 'New rumor', 'new-question': 'New central question',
   status: 'Refresh status', doctor: 'Check setup', dashboard: 'Open Home', 'start-over': 'Start over',
 } as const;
 type CommandId = keyof typeof COMMANDS;
@@ -79,11 +79,11 @@ export class ResearchView extends ItemView {
     step('Agent Settings (optional)', 'Choose which models read and connect. The recommended ones work as they are.', 'Agent Settings', 'agent-settings', false);
     step('Update', 'Reads what is new, looks for connections and prepares drafts. No note changes.', 'Update', 'update', next === 'update', busy || !setUp);
     step(`Reviews${reviews ? ` (${reviews})` : ''}`, 'Keep, edit or drop each idea and link. Only this writes into notes.', 'Open Reviews', 'reviews', next === 'reviews', busy || !setUp);
-    step('Research Log', 'Explore papers, concepts and leads as a catalogue or a network.', 'Open Research Log', 'log', next === 'log', false);
+    step('Research Log', 'Explore papers, concepts and rumors as a catalogue or a network.', 'Open Research Log', 'log', next === 'log', false);
 
     if (state.counts) {
       const { papers = 0, works = 0, concepts = 0, leads = 0, links = 0, waiting_links: waiting = 0 } = state.counts;
-      el.createEl('p', { cls: 'setting-item-description', text: [plural(papers, 'paper'), plural(works, 'own work'), plural(concepts, 'concept'), plural(leads, 'lead'),
+      el.createEl('p', { cls: 'setting-item-description', text: [plural(papers, 'paper'), plural(works, 'own work'), plural(concepts, 'concept'), plural(leads, 'rumor'),
         `${plural(links, 'link')}${waiting ? ` (${waiting} waiting for the other note)` : ''}`].join(' · ') });
     }
     if (state.problems.length) {

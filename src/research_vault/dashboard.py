@@ -57,7 +57,7 @@ def render(store) -> str:
         f"- Papers: {n['papers']}",
         f"- Own works: {n['works']}",
         f"- Concepts: {n['concepts']}",
-        f"- Leads to explore: {n['leads']}",
+        f"- Rumors to explore: {n['leads']}",
         f"- Links written: {n['links']}",
         f"- Reviews waiting: {n['reviews']}",
     ]

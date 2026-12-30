@@ -202,18 +202,18 @@ test('starting over lists what goes at once and deletes only that plan on confir
   plugin.onunload();
 });
 
-test('a lead records where it was found; an existing note is opened, never replaced', async () => {
+test('a rumor records where it was found; an existing note is opened, never replaced', async () => {
   const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
   const source = new TFile('Literature/First paper.md'); plugin.app.files = [source, new TFile('Questions/Q.md', '# Why?')]; plugin.app.workspace.active = source;
   plugin.newLead();
   const el = Modal.opened[0].contentEl;
   assert.equal(field(el, 'Where you found it').value, '[[Literature/First paper|First paper]]');
   choose(el, 'Topic', 'Large: deviations?'); choose(el, 'Why it may matter', 'Rare\nevents'); choose(el, 'Central question', 'Questions/Q.md');
-  click(el, 'Add lead'); await settle();
+  click(el, 'Add rumor'); await settle();
   const created = plugin.app.files.find(file => file.path === 'Concepts/Large deviations.md')!;
   assert.equal(created.text, '---\nkind: concept\nstatus: lead\ninvestigations: ["[[Questions/Q]]"]\n---\n# Large: deviations?\n\n**Why it matters:** Rare events\n\n**Found in:** [[Literature/First paper|First paper]]\n');
   created.change('mine now');
-  plugin.newLead(); choose(Modal.opened[1].contentEl, 'Topic', 'large deviations'); click(Modal.opened[1].contentEl, 'Add lead'); await settle();
+  plugin.newLead(); choose(Modal.opened[1].contentEl, 'Topic', 'large deviations'); click(Modal.opened[1].contentEl, 'Add rumor'); await settle();
   assert.equal(created.text, 'mine now'); assert.equal(plugin.app.files.length, 3);
   assert.equal(noteName('../a/b: c? '), 'a b c'); assert.ok(!leadNote({ name: 'X', why: '', found: '', question: '' }).includes('investigations'));
   plugin.onunload();

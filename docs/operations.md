@@ -7,7 +7,7 @@
 | `.pipeline/readings/`, `.pipeline/reviews/`, `.pipeline/state.json` | `sync` | After each document and each step |
 | Notes in `Literature/`, `My Work/`, `Concepts/`, and `## Connections` in `My Notes/` | `review decide` | Only for what the user accepted |
 | `Home.md`, between its dashboard markers | `sync`, `review decide`, `reset` | With every save |
-| `Questions/`, leads, a note's `status` property | The plugin | When the user creates a lead or question, or changes a status |
+| `Questions/`, rumors, a note's `status` property | The plugin | When the user creates a rumor or question, or changes a status |
 | `log-state.json` in the plugin folder | The plugin | Card positions, colors, filters, what was viewed |
 
 Every Python write goes through one write-ahead journal, so notes and state change
@@ -49,7 +49,7 @@ process could not write its end; press **Update** again.
 removes exactly that list. It refuses to run when the list changed, when an interrupted
 write is pending, or when tracked files have uncommitted changes. Every file is first
 copied into a ZIP in `.pipeline/backups/` with a SHA-256 manifest, and the archive is read
-back and verified. Personal notes, leads the user wrote, central questions, configuration,
+back and verified. Personal notes, rumors the user wrote, central questions, configuration,
 manuscripts and Zotero are never part of the list.
 
 ### Restore a backup

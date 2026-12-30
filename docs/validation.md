@@ -4,14 +4,14 @@
 
 Run on Linux (WSL2) with synthetic PDFs, a mocked Zotero and mocked agents:
 
-- **Python: 290 tests.** They cover complete updates from documents to notes; that an update
+- **Python: 294 tests.** They cover complete updates from documents to notes; that an update
   writes no note before approval; links that wait for the other note; concepts from three
-  works, with own chapters counted once; leads that develop in place; additions to existing
+  works, with own chapters counted once; rumors that develop in place; additions to existing
   concepts; edited, renamed and deleted notes; interrupted and resumed runs; allowance and
   retry limits; re-reading; paper choice; OCR and unread pages; quotes that are not on the
   cited page; invented sources; settings; both agent command lines; transactions, locks,
   backup, start over and restore.
-- **Plugin: 81 tests** with a mocked Obsidian: command arguments, native and WSL execution,
+- **Plugin: 84 tests** with a mocked Obsidian: command arguments, native and WSL execution,
   the guided sidebar, project setup and paper choice, reviews and their decisions, reading
   notes into the Research Log, stable card positions, grouping by question, stored state, and both views.
 - Ruff, the strict TypeScript check and the plugin build.
@@ -51,7 +51,7 @@ This was ordinary use by one person, not a systematic test.
 9. Edit the note by hand and press **Update** again: nothing is read, nothing changes.
 10. Open the **Research Log**: switch between both modes, drag a card, click a line, close
     and reopen Obsidian. Positions and selection are kept.
-11. Add a lead, tick another paper, update and approve. The new card stands near what it
+11. Add a rumor, tick another paper, update and approve. The new card stands near what it
     connects to and no other card moved.
 
 ## Limits by design

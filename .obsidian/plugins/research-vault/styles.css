@@ -60,7 +60,6 @@
 .research-log-row-text small { color: var(--text-muted); }
 .research-log-badge { flex: none; font-size: var(--font-smallest); color: var(--text-muted); border: 1px solid var(--background-modifier-border-hover); border-radius: var(--radius-s); padding-inline: 5px; }
 .research-log-badge.is-lead { border-style: dashed; color: var(--text-normal); }
-.research-log-badge.is-reviewed { color: var(--text-success); }
 .research-log-new { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--interactive-accent); }
 
 .research-log-stage { position: absolute; inset: 0; overflow: hidden; cursor: grab; touch-action: none; }

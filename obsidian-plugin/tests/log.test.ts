@@ -184,7 +184,9 @@ test('stored state is validated, survives renames and colors stay when questions
   assert.deepEqual(readState('x'), emptyState());
   const odd = readState({ mode: 'bad', pitch: HEX.pitch, places: { a: { x: 1, y: 'no' }, b: { x: 1, y: 2, pinned: true } }, camera: { x: 0, y: 0, zoom: 99 }, filters: { query: 3, kind: 'concept' } });
   assert.deepEqual([odd.mode, odd.places, odd.camera, odd.filters.kind, odd.filters.query], ['catalogue', { b: { x: 1, y: 2, pinned: true } }, { x: 0, y: 0, zoom: 2 }, 'concept', '']);
+  assert.deepEqual([readState({ filters: { status: 'reviewed' } }).filters.status, readState({ filters: { status: 'lead' } }).filters.status], ['', 'lead'], 'a status of an earlier version');
   const vault = app(), log = await store(vault);
+  assert.equal(log.log.entries.get('Literature/Second.md')?.status, 'in-progress', 'as is a note that still has it');
   const color = log.color('Questions/Why.md');
   vault.files.push(new TFile('Questions/A new one.md', '# New?')); await log.rebuild();
   assert.equal(log.color('Questions/Why.md'), color); assert.notEqual(log.color('Questions/A new one.md'), color);
@@ -263,8 +265,8 @@ test('both modes share selection and filters; cards, lines and the panel follow 
     || (node.attributes['aria-labelledby'] && node.children.some(child => child.attributes.id === node.attributes['aria-labelledby'] && child.text === label)))!;
   labelled('Paper: First paper').events.get('click')!(); await settle();
   assert.ok(texts(el).includes('Linked from (3)')); assert.equal(log.isNew('Literature/First.md'), false);
-  const status = labelled('Status of this entry'); status.value = 'reviewed'; status.events.get('change')!();
-  click(el, 'Open note'); assert.deepEqual(calls, [['Literature/First.md', 'reviewed'], 'Literature/First.md']);
+  const status = labelled('Status of this entry'); assert.deepEqual(status.children.map(option => option.value), ['lead', 'in-progress']); assert.deepEqual(status.children.map(option => option.text), ['Rumor', 'Documented']); status.value = 'lead'; status.events.get('change')!();
+  click(el, 'Open note'); assert.deepEqual(calls, [['Literature/First.md', 'lead'], 'Literature/First.md']);
   const network = tree(el).find(node => node.text === 'Network')!.parentElement!; network.events.get('click')!(); await settle();
   const card = () => tree(el).filter(node => node.classList.contains('research-log-card'));
   assert.equal(card().length, 5, 'central questions color cards and are not cards');

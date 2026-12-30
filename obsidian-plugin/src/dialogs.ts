@@ -83,7 +83,7 @@ export class StartOverModal extends Modal {
     const el = this.contentEl; el.empty();
     const keepCache = this.keepCache, plan = this.plans.get(keepCache);
     el.createEl('h2', { text: 'Start over' });
-    el.createEl('p', { text: 'Removes the notes the tool generated, all reviews and its memory, after a verified backup. Your own notes, leads, central questions, settings, manuscripts and Zotero stay.' });
+    el.createEl('p', { text: 'Removes the notes the tool generated, all reviews and its memory, after a verified backup. Your own notes, rumors, central questions, settings, manuscripts and Zotero stay.' });
     new Setting(el).setName('Keep the answers of the agents')
       .setDesc('Unchanged work is reused instead of paid for again.')
       .addToggle(toggle => toggle.setValue(keepCache).setDisabled(plan === undefined).onChange(value => {
@@ -122,6 +122,7 @@ export function noteName(title: string): string {
 }
 const line = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
+/** A rumor, as the user calls it: a note with the status `lead`. */
 export interface Lead { name: string; why: string; found: string; question: string }
 export function leadNote(lead: Lead): string {
   return ['---', 'kind: concept', 'status: lead',
@@ -135,7 +136,7 @@ export class LeadModal extends Modal {
   constructor(app: App, private questions: { path: string; title: string }[], private found: string, private create: (lead: Lead) => void) { super(app); }
   onOpen(): void {
     const el = this.contentEl, lead: Lead = { name: '', why: '', found: this.found, question: '' };
-    el.createEl('h2', { text: 'New lead' });
+    el.createEl('h2', { text: 'New rumor' });
     el.createEl('p', { text: 'A topic you met and want to explore later. It becomes a full concept when your documents say enough about it.' });
     new Setting(el).setName('Topic').addText(input => input.setPlaceholder('For example, large deviations').onChange(value => { lead.name = value; }));
     new Setting(el).setName('Where you found it').setDesc('Optional. A note link, a paper or a conversation.').addText(input => input.setValue(lead.found).onChange(value => { lead.found = value; }));
@@ -149,8 +150,8 @@ export class LeadModal extends Modal {
     }
     new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
       .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
-      .addButton(button => button.setButtonText('Add lead').setCta().onClick(() => {
-        if (!noteName(lead.name)) { new Notice('Give the lead a topic.'); return; }
+      .addButton(button => button.setButtonText('Add rumor').setCta().onClick(() => {
+        if (!noteName(lead.name)) { new Notice('Give the rumor a topic.'); return; }
         this.close(); this.create(lead);
       }));
   }

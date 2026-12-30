@@ -74,7 +74,7 @@ export function decisionOf(review: RecordValue, draft: Draft): RecordValue {
 const groups = [
   ['paper', 'Papers and works', 'Each becomes a note with the ideas and links you keep.'],
   ['links', 'New links', 'Found later between notes you already have.'],
-  ['concept', 'Concepts', 'Notions used by several works, or leads you asked about.'],
+  ['concept', 'Concepts', 'Notions used by several works, or rumors you asked about.'],
 ] as const;
 
 export class ReviewsView extends ItemView {
@@ -149,7 +149,7 @@ export class ReviewsView extends ItemView {
   private card(parent: HTMLElement, review: RecordValue): void {
     const id = text(review.id), open = this.open === id;
     const card = parent.createDiv({ cls: `research-vault-review${open ? ' is-open' : ''}` });
-    const prefix = review.kind === 'concept' ? { new: 'New concept: ', lead: 'Your lead: ', update: 'Addition to ' }[text(review.mode)] ?? '' : '';
+    const prefix = review.kind === 'concept' ? { new: 'New concept: ', lead: 'Your rumor: ', update: 'Addition to ' }[text(review.mode)] ?? '' : '';
     const title = card.createEl('button', { text: `${open ? '▾' : '▸'} ${prefix}${text(review.title)}`, cls: 'research-vault-review-title' });
     if (text(review.label) && review.label !== review.title) title.createEl('small', { text: ` ${text(review.label)}` });
     title.addEventListener('click', () => { this.open = open ? undefined : id; this.render(); });
@@ -160,7 +160,7 @@ export class ReviewsView extends ItemView {
     new Setting(card.createDiv({ cls: 'research-vault-modal-footer' }))
       .addButton(button => button.setButtonText('Reject').onClick(() => {
         const reject = () => { void this.decide([{ id, decision: 'rejected' }]); };
-        const [question, effect] = review.kind === 'concept' && review.mode === 'lead' ? ['Reject this draft?', 'Your lead stays as it is. A new draft comes when another document adds to it.']
+        const [question, effect] = review.kind === 'concept' && review.mode === 'lead' ? ['Reject this draft?', 'Your rumor stays as it is. A new draft comes when another document adds to it.']
           : review.kind === 'concept' ? ['Reject this concept?', 'No note is changed, and this proposal does not come back.']
           : review.kind === 'links' ? ['Reject these links?', 'No note is changed, and these links are not proposed again.']
             : review.replaces === true ? ['Reject the new reading?', 'The note stays as it is.']
