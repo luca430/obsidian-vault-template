@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from copy import deepcopy
 from pathlib import Path
 
 import pytest
 import yaml
-from conftest import LINKING, NO_LINKS, add_paper, approve
+from conftest import LINKING, NO_LINKS, REPO, add_paper, approve
 
 from research_vault.agents import PROMPT_SUFFIX, AuthenticationError, Codex
 from research_vault.cli import main
@@ -129,6 +130,26 @@ def test_background_launch_forwards_provider_override(vault, monkeypatch):
     result = launch(vault[-1].config.with_provider("claude"))
     assert commands[0][-2:] == ["--provider", "claude"]
     assert result["provider_override"] == "claude"
+
+
+@pytest.mark.parametrize("inherited", [None, "synthetic-path"])
+def test_background_launch_uses_the_running_package(vault, monkeypatch, inherited):
+    """A renamed vault has a virtual environment that points at the old folder."""
+    environments = []
+    if inherited:
+        monkeypatch.setenv("PYTHONPATH", inherited)
+    else:
+        monkeypatch.delenv("PYTHONPATH", raising=False)
+
+    def spawn(command, **kwargs):
+        environments.append(kwargs["env"])
+        return type("Child", (), {"pid": 123})()
+
+    monkeypatch.setattr("research_vault.execution.subprocess.Popen", spawn)
+    launch(vault[-1].config)
+    expected = [str(REPO / "src"), *([inherited] if inherited else [])]
+    assert environments[0]["PYTHONPATH"].split(os.pathsep) == expected
+    assert environments[0]["PATH"] == os.environ["PATH"]
 
 
 @pytest.mark.parametrize("fallback", [False, True])

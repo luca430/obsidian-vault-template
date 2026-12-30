@@ -11,6 +11,10 @@ import sys
 import zipfile
 from pathlib import Path
 
+# The virtual environment records the folder it was installed from, which is wrong after
+# the vault is renamed or moved: use the package next to this script.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
 from research_vault.config import Config
 from research_vault.storage import VaultError, commit, inside, lock, recover
 

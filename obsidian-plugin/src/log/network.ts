@@ -2,19 +2,20 @@ import { setIcon } from 'obsidian';
 import { activate, named } from '../dom';
 import { badges } from './catalogue';
 import { LogStore } from './index';
-import { CARD, CELL, Place, Places, Point, arrange, arrangeGroups, placeGrouped, placeNew } from './layout';
+import { CARD, HEX, Hex, Point, center, freeNear, hexAt, keyOf, outline } from './hex';
+import { Card, Place, Places, arrange, placeNew } from './layout';
 import { Drawn, Route, drawn, legend, labels, lineGroup, reshape, route, spread } from './lines';
 import { Edge, Entry, KINDS, mainConnection, matching } from './model';
+import { arrangeQuestions, placeByQuestion } from './questions';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const zooms = { min: 0.15, max: 2 };
-const center = (place: Point): Point => ({ x: place.x + CARD.width / 2, y: place.y + CARD.height / 2 });
 
 /** Network Mode: entries as cards that stay where they are, joined by the written links. */
 export class Network {
   private stage: HTMLElement;
   private world: HTMLElement;
-  // The tinted areas of the questions, behind everything.
+  // The hexagons and the tinted regions of the questions, behind everything.
   private ground: SVGSVGElement;
   private areas: SVGElement[] = [];
   private svg: SVGSVGElement;
@@ -64,7 +65,7 @@ export class Network {
       return connections.length ? [{ ...edge, connections }] : [];
     });
     // Places of notes that are absent for a moment, as while syncing, are kept.
-    const before = this.places, placed = (this.byQuestion ? placeGrouped : placeNew)(before, this.groups(), this.ties);
+    const before = this.places, placed = (this.byQuestion ? placeByQuestion : placeNew)(before, this.placed(), this.ties);
     if (Object.keys(placed).some(path => placed[path] !== before[path])) { this.places = { ...before, ...placed }; this.store.save(); }
     const focused = [...this.cards].find(([, card]) => card === document.activeElement)?.[0];
     for (const card of this.cards.values()) card.remove();
@@ -80,8 +81,8 @@ export class Network {
     if (state.camera) this.apply(); else this.fit();
   }
 
-  private groups(): { path: string; group: string }[] {
-    return this.entries.map(entry => ({ path: entry.path, group: entry.investigations[0] ?? '' }));
+  private placed(): Card[] {
+    return this.entries.map(entry => ({ path: entry.path, groups: entry.investigations }));
   }
 
   private get byQuestion(): boolean { return this.store.state.arrange === 'question'; }
@@ -90,30 +91,30 @@ export class Network {
   private set places(places: Places) { if (this.byQuestion) this.store.state.areas = places; else this.store.state.places = places; }
   private place(path: string): Place { return this.places[path]; }
 
-  /** The ground around the cards of each question; that of neighbouring cards joins into one area. */
+  /** The ground: a hexagon for each card and, by question, the region of each question. Regions
+   * overlap where cards have several questions; their borders run beside each other there. */
   private drawAreas(): void {
     for (const area of this.areas) area.remove();
     this.areas = [];
-    if (!this.byQuestion) return;
-    const groups = new Map<string, Point[]>();
-    for (const { path, group } of this.groups()) groups.set(group, [...groups.get(group) ?? [], this.place(path)]);
-    const round = Math.min(24, CELL.x - CARD.width, CELL.y - CARD.height), edge = { x: (CELL.x - CARD.width - round) / 2, y: (CELL.y - CARD.height - round) / 2 };
-    for (const [question, places] of groups) {
+    const add = (cls: string, hexes: Hex[], inset: number, color?: string) => {
       const area = document.createElementNS(SVG, 'path');
-      area.classList.add('research-log-area');
-      area.style.setProperty('--entry-color', this.store.color(question || undefined)); area.setAttribute('stroke-width', String(round));
-      const at = (x: number, y: number) => `${Math.round(x)} ${Math.round(y)}`, taken = new Set(places.map(({ x, y }) => at(x, y)));
-      // Each card has its ground, and one that reaches over to the next cards closes the gaps.
-      area.setAttribute('d', places.flatMap(({ x, y }) => {
-        const right = taken.has(at(x + CELL.x, y)), below = taken.has(at(x, y + CELL.y)), across = right && below && taken.has(at(x + CELL.x, y + CELL.y));
-        const ground = (wide: boolean, high: boolean) => {
-          const width = CARD.width + 2 * edge.x + (wide ? CELL.x : 0), height = CARD.height + 2 * edge.y + (high ? CELL.y : 0);
-          return `M ${x - edge.x} ${y - edge.y} h ${width} v ${height} h ${-width} Z`;
-        };
-        return across ? [ground(true, true)] : [ground(right, false), ...(below ? [ground(false, true)] : [])];
-      }).join(' '));
-      this.ground.appendChild(area);
-      this.areas.push(area);
+      area.classList.add(cls); area.setAttribute('d', outline(hexes, inset));
+      if (color) area.style.setProperty('--entry-color', color);
+      this.ground.appendChild(area); this.areas.push(area);
+    };
+    const regions = new Map<string, Hex[]>();
+    for (const { path, groups } of this.placed()) {
+      const hex = hexAt(this.place(path));
+      if (this.byQuestion) for (const group of groups.length ? groups : ['']) regions.set(group, [...regions.get(group) ?? [], hex]);
+      add('research-log-cell', [hex], this.byQuestion ? 22 : 4);
+    }
+    const lanes = new Map<string, number>();
+    for (const [question, hexes] of [...regions].sort(([, a], [, b]) => b.length - a.length)) {
+      const own = new Set(hexes.map(keyOf)), used = [...lanes].filter(([other]) => regions.get(other)!.some(hex => own.has(keyOf(hex)))).map(([, lane]) => lane);
+      let lane = 0;
+      while (used.includes(lane)) lane++;
+      lanes.set(question, lane);
+      add('research-log-area', hexes, 4 + 7 * lane, this.store.color(question || undefined));
     }
   }
 
@@ -122,6 +123,12 @@ export class Network {
     card.style.setProperty('--entry-color', this.store.color(entry.investigations[0]));
     // As many lines of the title as the card has room for.
     card.style.setProperty('--research-log-title-lines', String(Math.max(1, Math.floor((CARD.height - 40) / 16))));
+    // The edge of the card has the color of each of its questions.
+    if (entry.investigations.length > 1) {
+      const part = 100 / entry.investigations.length;
+      card.createDiv({ cls: 'research-log-card-edge' }).style.setProperty('background', `linear-gradient(${entry.investigations
+        .map((question, index) => `${this.store.color(question)} ${index * part}% ${(index + 1) * part}%`).join(', ')})`);
+    }
     card.style.width = `${CARD.width}px`; card.style.height = `${CARD.height}px`;
     const head = card.createDiv({ cls: 'research-log-card-head' });
     setIcon(head.createEl('span', { cls: 'research-log-icon' }), this.store.look.icons[entry.kind]);
@@ -192,7 +199,7 @@ export class Network {
       if (on) { near.add(item.a); near.add(item.b); }
     }
     // A question stands out with its cards.
-    if (!edge && focus && this.byQuestion) for (const { path, group } of this.groups()) if (group === focus) near.add(path);
+    if (!edge && focus && this.byQuestion) for (const { path, groups } of this.placed()) if (groups.includes(focus)) near.add(path);
     // A card without lines stands out alone.
     if (!edge && focus && this.cards.has(focus)) near.add(focus);
     this.world.classList.toggle('has-focus', near.size > 0);
@@ -228,7 +235,13 @@ export class Network {
       const end = (last: PointerEvent) => {
         card.removeEventListener('pointermove', move);
         card.removeEventListener('pointerup', end); card.removeEventListener('pointercancel', end);
-        if (moved) { this.store.save(); this.drawLines(); } else if (last.type === 'pointerup') this.select(entry.path);
+        if (moved) {
+          // It lands in the hexagon it is over, or the nearest free one.
+          const others = this.entries.filter(other => other.path !== entry.path).map(other => this.place(other.path));
+          this.places[entry.path] = { ...this.place(entry.path), ...freeNear(others, this.place(entry.path)) };
+          this.move(card, this.place(entry.path));
+          this.store.save(); this.drawLines(); this.drawAreas();
+        } else if (last.type === 'pointerup') this.select(entry.path);
       };
       card.addEventListener('pointermove', move);
       card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);
@@ -283,8 +296,8 @@ export class Network {
     const places = this.entries.map(entry => this.place(entry.path));
     const { clientWidth: width, clientHeight: height } = this.stage;
     if (!places.length || !width || !height) { this.apply(); return; }
-    // Room for the areas around the cards.
-    const x = this.byQuestion ? Math.max(40, (CELL.x - CARD.width) / 2 + 10) : 40, y = this.byQuestion ? Math.max(40, (CELL.y - CARD.height) / 2 + 10) : 40;
+    // Room for the hexagons around the cards.
+    const x = HEX.pitch / Math.sqrt(3) - CARD.width / 2 + 10, y = (HEX.pitch - CARD.height) / 2 + 10;
     const left = Math.min(...places.map(p => p.x)) - x, right = Math.max(...places.map(p => p.x)) + CARD.width + x;
     const top = Math.min(...places.map(p => p.y)) - y, bottom = Math.max(...places.map(p => p.y)) + CARD.height + y;
     const zoom = Math.max(zooms.min, Math.min(1, width / (right - left), height / (bottom - top)));
@@ -304,7 +317,7 @@ export class Network {
   }
 
   private rearrange(): void {
-    this.places = { ...this.places, ...(this.byQuestion ? arrangeGroups : arrange)(this.places, this.groups(), this.ties) };
+    this.places = { ...this.places, ...(this.byQuestion ? arrangeQuestions : arrange)(this.places, this.placed(), this.ties) };
     this.store.state.camera = undefined;
     this.store.save(); this.draw();
   }

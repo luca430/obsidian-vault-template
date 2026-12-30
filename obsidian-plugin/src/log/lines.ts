@@ -1,5 +1,5 @@
 /** How each relation is drawn. The network, its legend and the settings all use these shapes. */
-import { CARD, Point } from './layout';
+import { CARD, Point } from './hex';
 import { LineLook, Look, css } from './look';
 import { Connection } from './model';
 import { LINES } from './relations';

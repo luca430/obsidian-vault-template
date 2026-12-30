@@ -67,8 +67,10 @@
 .research-log-stage:active { cursor: grabbing; }
 .research-log-world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
 .research-log-lines { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: visible; }
-.research-log-area { fill: var(--entry-color); stroke: var(--entry-color); stroke-linejoin: round; opacity: 0.1; pointer-events: none; }
+.research-log-cell { fill: var(--text-faint); fill-opacity: 0.05; stroke: var(--text-faint); stroke-opacity: 0.45; stroke-width: 1.5; pointer-events: none; }
+.research-log-area { fill: var(--entry-color); fill-opacity: 0.09; stroke: var(--entry-color); stroke-opacity: 0.75; stroke-width: 4; stroke-linejoin: round; pointer-events: none; }
 .research-log-card { position: absolute; top: 0; left: 0; box-sizing: border-box; padding: 8px 10px; background: var(--background-secondary); border: 1px solid var(--background-modifier-border-hover); border-inline-start: 5px solid var(--entry-color); border-radius: var(--radius-m); cursor: pointer; user-select: none; touch-action: none; }
+.research-log-card-edge { position: absolute; inset-block: -1px; inset-inline-start: -5px; width: 5px; border-start-start-radius: var(--radius-m); border-end-start-radius: var(--radius-m); }
 .research-log-card:hover, .research-log-card.is-near { border-color: var(--entry-color); }
 .research-log-card.is-selected { box-shadow: 0 0 0 2px var(--interactive-accent); }
 .research-log-card.is-lead { border-style: dashed; border-inline-start-style: solid; background: var(--background-primary); }

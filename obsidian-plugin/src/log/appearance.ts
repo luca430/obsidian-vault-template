@@ -75,7 +75,7 @@ function content(el: HTMLElement, host: AppearanceHost, rebuild: () => void): vo
 
   const cards = section(el, 'Cards and spacing', host.open);
   cards.createEl('p', { text: 'Cards keep their arrangement: it grows or shrinks as a whole.', cls: 'setting-item-description' });
-  for (const size of ['cardWidth', 'cardHeight', 'gapX', 'gapY'] as const) slider(cards, size);
+  for (const size of ['cardWidth', 'cardHeight', 'gap'] as const) slider(cards, size);
 
   const icons = section(el, 'Icons', host.open);
   for (const kind of Object.keys(KINDS) as Kind[]) {

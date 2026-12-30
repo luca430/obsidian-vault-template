@@ -103,7 +103,7 @@ export class LogView extends ItemView {
     this.main = body.createDiv({ cls: `research-log-main is-${state.mode}` });
     this.side = body.createDiv({ cls: 'research-log-panel' });
     this.network = state.mode === 'network' ? new Network(this.main, this.store, path => this.select(path), edge => this.selectEdge(edge), () => this.edge,
-      proceed => this.host.confirm('Rearrange all cards?', `${state.arrange === 'question' ? 'Cards go back to the area of their main central question.' : 'Cards get new places so that connected ones stand together.'} Pinned cards, the ones you moved yourself, stay.`, 'Rearrange', proceed), () => this.deselect()) : undefined;
+      proceed => this.host.confirm('Rearrange all cards?', `${state.arrange === 'question' ? 'The map of the central questions is drawn again.' : 'Cards get new places so that connected ones stand together.'} Pinned cards, the ones you moved yourself, stay.`, 'Rearrange', proceed), () => this.deselect()) : undefined;
     this.show(true); this.showPanel();
   }
 

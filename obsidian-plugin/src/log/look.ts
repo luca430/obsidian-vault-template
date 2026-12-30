@@ -1,5 +1,6 @@
 /** How the Research Log looks: what the user can change, its defaults and its limits. */
 import { isRecord } from '../protocol';
+import { sameRoom } from './hex';
 import { LINES } from './relations';
 import { KINDS, Kind } from './model';
 
@@ -14,8 +15,7 @@ export interface LineLook { color: string; stroke: keyof typeof STROKES; head: k
 export const SIZES = {
   cardWidth: { name: 'Card width', min: 140, max: 360, step: 10, value: 200 },
   cardHeight: { name: 'Card height', min: 56, max: 180, step: 4, value: 76 },
-  gapX: { name: 'Space between columns', min: 60, max: 400, step: 10, value: 160 },
-  gapY: { name: 'Space between rows', min: 40, max: 300, step: 2, value: 114 },
+  gap: { name: 'Space around cards', min: 40, max: 300, step: 10, value: 70 },
   thickness: { name: 'Line thickness', min: 0.5, max: 4, step: 0.25, value: 1.25 },
 };
 export type Size = keyof typeof SIZES;
@@ -56,6 +56,12 @@ export function readLook(value: unknown): Look {
   for (const size of keys(SIZES)) {
     const saved = part('sizes')[size];
     if (typeof saved === 'number' && Number.isFinite(saved)) look.sizes[size] = Math.min(SIZES[size].max, Math.max(SIZES[size].min, saved));
+  }
+  // Saved when cards stood on a square grid: the same room for each card.
+  const { gapX, gapY, gap } = part('sizes');
+  if (gap === undefined && typeof gapX === 'number' && typeof gapY === 'number' && gapX > 0 && gapY > 0) {
+    const { cardWidth, cardHeight } = look.sizes, room = sameRoom(cardWidth, cardHeight, { x: cardWidth + gapX, y: cardHeight + gapY });
+    look.sizes.gap = Math.min(SIZES.gap.max, Math.max(SIZES.gap.min, Math.round(room / SIZES.gap.step) * SIZES.gap.step));
   }
   return look;
 }

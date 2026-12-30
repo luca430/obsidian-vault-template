@@ -67,7 +67,7 @@ function section(parent, label, open, key = label) {
   });
   return details;
 }
-function markdown(app, text3, el, source, component, open) {
+function markdown(app, text4, el, source, component, open) {
   if (open) {
     el.addEventListener("click", (event) => {
       const link = event.target?.closest?.("a.internal-link");
@@ -78,15 +78,15 @@ function markdown(app, text3, el, source, component, open) {
       open(target);
     });
   }
-  void import_obsidian.MarkdownRenderer.render(app, text3, el, source, component);
+  void import_obsidian.MarkdownRenderer.render(app, text4, el, source, component);
 }
 var names = 0;
 function named(el, name) {
-  const text3 = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
-  text3.textContent = name;
-  text3.setAttribute("id", `research-vault-name-${++names}`);
-  text3.setAttribute("hidden", "");
-  el.appendChild(text3);
+  const text4 = document.createElementNS("http://www.w3.org/1999/xhtml", "span");
+  text4.textContent = name;
+  text4.setAttribute("id", `research-vault-name-${++names}`);
+  text4.setAttribute("hidden", "");
+  el.appendChild(text4);
   el.setAttribute("aria-labelledby", `research-vault-name-${names}`);
 }
 function activate(el, label, action) {
@@ -105,8 +105,8 @@ function activate(el, label, action) {
 
 // src/protocol.ts
 var isRecord = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-function redact(text3) {
-  return text3.replace(/\b(Bearer\s+)[^\s"',}]+/gi, "$1[REDACTED]").replace(/\bsk-[a-zA-Z0-9_-]+/g, "[REDACTED]").replace(/\b([\w-]*(?:api[_-]?key|token|password|secret|authorization)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,}]+)/gi, "$1[REDACTED]").replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1[REDACTED]@").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+function redact(text4) {
+  return text4.replace(/\b(Bearer\s+)[^\s"',}]+/gi, "$1[REDACTED]").replace(/\bsk-[a-zA-Z0-9_-]+/g, "[REDACTED]").replace(/\b([\w-]*(?:api[_-]?key|token|password|secret|authorization)["']?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,}]+)/gi, "$1[REDACTED]").replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1[REDACTED]@").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 }
 var OutputParser = class {
   constructor(object, log, limit = 8 * 1024 * 1024) {
@@ -120,8 +120,8 @@ var OutputParser = class {
     this.escaped = false;
     this.dropping = false;
   }
-  feed(text3) {
-    for (const char of text3) {
+  feed(text4) {
+    for (const char of text4) {
       if (this.dropping) {
         if (char === "\n") this.dropping = false;
         continue;
@@ -605,10 +605,10 @@ var StartOverModal = class extends import_obsidian3.Modal {
   details(el, plan) {
     const notes = strings(plan.generated_notes), additions = strings(plan.notes_with_your_additions), linked = strings(plan.personal_notes_with_links);
     el.createEl("p", { text: `${String(plan.files)} files will be deleted: ${notes.length} generated notes and ${String(plan.pipeline_files)} internal files.` });
-    const files = (title, text3, names2) => {
+    const files = (title, text4, names2) => {
       if (!names2.length) return;
       el.createEl("h3", { text: title });
-      if (text3) el.createEl("p", { text: text3 });
+      if (text4) el.createEl("p", { text: text4 });
       el.createEl("pre", { text: redact(names2.join("\n")), cls: "research-vault-diagnostic" });
     };
     files("Generated notes you added to", "Your additions are deleted with them; they remain in the backup.", additions);
@@ -620,7 +620,7 @@ var forbidden = /[<>:"/\\|?*[\]#^\u0000-\u001f]/g;
 function noteName(title) {
   return title.normalize("NFC").replace(forbidden, " ").replace(/\s+/g, " ").trim().replace(/^\.+|[ .]+$/g, "").slice(0, 120).trim();
 }
-var line = (text3) => text3.replace(/\s+/g, " ").trim();
+var line = (text4) => text4.replace(/\s+/g, " ").trim();
 function leadNote(lead) {
   return [
     "---",
@@ -713,6 +713,110 @@ var import_node_path = __toESM(require("node:path"));
 var import_node_string_decoder = require("node:string_decoder");
 var import_node_crypto = require("node:crypto");
 
+// src/log/hex.ts
+var CARD = { width: 200, height: 76 };
+var HEX = { pitch: 281 };
+var snug = (width, height) => (Math.sqrt(3) * width + height) / 2;
+var sameRoom = (width, height, cell) => Math.sqrt(cell.x * cell.y * 2 / Math.sqrt(3)) - snug(width, height);
+function setSizes(sizes) {
+  CARD.width = sizes.cardWidth;
+  CARD.height = sizes.cardHeight;
+  HEX.pitch = Math.round(snug(sizes.cardWidth, sizes.cardHeight) + sizes.gap);
+}
+var HALF = Math.sqrt(3) / 2;
+var center = (place2) => ({ x: place2.x + CARD.width / 2, y: place2.y + CARD.height / 2 });
+var unit = ({ column, row }) => ({ x: column * HALF, y: row + (column & 1) / 2 });
+var placeIn = (hex) => {
+  const { x, y } = unit(hex);
+  return { x: x * HEX.pitch, y: y * HEX.pitch };
+};
+var keyOf = ({ column, row }) => `${column} ${row}`;
+function hexAt(place2) {
+  const x = place2.x / HEX.pitch, y = place2.y / HEX.pitch, near = Math.round(x / HALF) + 0;
+  let best = { column: near, row: 0 }, distance = Infinity;
+  for (const column of [near, near - 1, near + 1]) {
+    const hex = { column, row: Math.round(y - (column & 1) / 2) + 0 }, middle2 = unit(hex), away = Math.hypot(middle2.x - x, middle2.y - y);
+    if (away < distance - 1e-9) {
+      best = hex;
+      distance = away;
+    }
+  }
+  return best;
+}
+function around({ column, row }) {
+  const low = column & 1;
+  return [
+    { column, row: row - 1 },
+    { column: column + 1, row: row - 1 + low },
+    { column: column + 1, row: row + low },
+    { column, row: row + 1 },
+    { column: column - 1, row: row + low },
+    { column: column - 1, row: row - 1 + low }
+  ];
+}
+function freeNear(places, wanted) {
+  const taken = new Set([...places].map((place2) => keyOf(hexAt(place2)))), start = hexAt(wanted);
+  let best, distance = Infinity;
+  for (let ring = 0; !best || (ring - 1) * HALF * HEX.pitch < distance; ring++) {
+    for (let dx = -ring; dx <= ring; dx++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+        const hex = { column: start.column + dx, row: start.row + dy }, point = placeIn(hex);
+        const away = Math.hypot(point.x - wanted.x, point.y - wanted.y);
+        if (away < distance - 1e-6 && !taken.has(keyOf(hex))) {
+          best = point;
+          distance = away;
+        }
+      }
+    }
+  }
+  return best;
+}
+var text = (value) => String(Math.round(value * 10) / 10);
+function outline(hexes, inset, round2 = 16) {
+  const own = new Set(hexes.map(keyOf)), radius = HEX.pitch / Math.sqrt(3);
+  const name = (point) => `${Math.round(point.x)} ${Math.round(point.y)}`;
+  const sides = /* @__PURE__ */ new Map();
+  for (const hex of hexes) {
+    const middle2 = center(placeIn(hex));
+    const corner = (index) => ({ x: middle2.x + radius * Math.cos((index - 2) * Math.PI / 3), y: middle2.y + radius * Math.sin((index - 2) * Math.PI / 3) });
+    around(hex).forEach((other, index) => {
+      if (!own.has(keyOf(other))) {
+        const from = corner(index);
+        sides.set(name(from), { from, to: corner(index + 1) });
+      }
+    });
+  }
+  const paths = [];
+  while (sides.size) {
+    const loop = [];
+    for (let key = sides.keys().next().value; key !== void 0 && sides.has(key); ) {
+      const side = sides.get(key);
+      sides.delete(key);
+      loop.push(side.from);
+      key = name(side.to);
+    }
+    const inner = loop.map((point, index) => {
+      const before = loop.at(index - 1), after = loop[(index + 1) % loop.length];
+      const normal = (a2, b2) => {
+        const length = Math.hypot(b2.x - a2.x, b2.y - a2.y);
+        return { x: -(b2.y - a2.y) / length, y: (b2.x - a2.x) / length };
+      };
+      const a = normal(before, point), b = normal(point, after), scale = inset / (1 + a.x * b.x + a.y * b.y);
+      return { x: point.x + (a.x + b.x) * scale, y: point.y + (a.y + b.y) * scale };
+    });
+    const towards = (a, b) => {
+      const part = Math.min(0.5, round2 / Math.hypot(b.x - a.x, b.y - a.y));
+      return `${text(a.x + (b.x - a.x) * part)} ${text(a.y + (b.y - a.y) * part)}`;
+    };
+    paths.push(inner.map((point, index) => {
+      const before = inner.at(index - 1), after = inner[(index + 1) % inner.length];
+      return `${index ? "L" : "M"} ${towards(point, before)} Q ${text(point.x)} ${text(point.y)} ${towards(point, after)}`;
+    }).join(" ") + " Z");
+  }
+  return paths.join(" ");
+}
+
 // src/log/relations.ts
 var LINES = [
   ["applies", "applies"],
@@ -752,13 +856,13 @@ var texts = (value) => (Array.isArray(value) ? value : [value]).filter((v) => ty
 function kindOf(path3) {
   return path3.endsWith(".md") ? folders.find(([folder]) => path3.startsWith(folder))?.[1] : void 0;
 }
-function hash(text3) {
+function hash(text4) {
   let value = 5381;
-  for (let i = 0; i < text3.length; i++) value = (value * 33 ^ text3.charCodeAt(i)) >>> 0;
+  for (let i = 0; i < text4.length; i++) value = (value * 33 ^ text4.charCodeAt(i)) >>> 0;
   return value.toString(36);
 }
-function splitNote(text3) {
-  const clean = text3.replace(/\r\n/g, "\n");
+function splitNote(text4) {
+  const clean = text4.replace(/\r\n/g, "\n");
   const match = /^---\n([\s\S]*?\n)?---(?:\n|$)/.exec(clean);
   return match ? { properties: match[1] ?? "", body: clean.slice(match[0].length) } : { properties: "", body: clean };
 }
@@ -766,15 +870,15 @@ function plainText(markdown2) {
   return markdown2.replace(wikilink, (_all, target, _block, label) => label || target.split("/").pop() || "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s\^[A-Za-z0-9-]+\s*$/, "").replace(/\*\*?|__/g, "").replace(/\s+/g, " ").trim();
 }
 function statement(line2) {
-  let text3 = line2.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").replace(/\s\^[A-Za-z0-9-]+\s*$/, "");
-  const arrow = text3.search(/ → (?=\*[^*]+\* \[\[|\[\[)/);
-  if (arrow >= 0) text3 = text3.slice(0, arrow);
-  return text3.replace(/\s*\((?=\[\[|\[[^\]]*\]\(|[^()]*\.(?:tex|pdf)\b)(?:[^()]|\([^()]*\))*\)\s*$/, "").trim();
+  let text4 = line2.replace(/^\s*(?:[-*+]|\d+\.)\s+/, "").replace(/\s\^[A-Za-z0-9-]+\s*$/, "");
+  const arrow = text4.search(/ → (?=\*[^*]+\* \[\[|\[\[)/);
+  if (arrow >= 0) text4 = text4.slice(0, arrow);
+  return text4.replace(/\s*\((?=\[\[|\[[^\]]*\]\(|[^()]*\.(?:tex|pdf)\b)(?:[^()]|\([^()]*\))*\)\s*$/, "").trim();
 }
-function parseNote(path3, text3, properties, resolve) {
+function parseNote(path3, text4, properties, resolve) {
   const kind = kindOf(path3);
   if (!kind) return void 0;
-  const { body } = splitNote(text3);
+  const { body } = splitNote(text4);
   const facts = {};
   const links = [];
   let title = "", gist = "", section2 = "", questions = 0, fence = "";
@@ -939,8 +1043,7 @@ var HEADS = { arrow: "Open arrow", hollow: "Hollow triangle", filled: "Filled tr
 var SIZES = {
   cardWidth: { name: "Card width", min: 140, max: 360, step: 10, value: 200 },
   cardHeight: { name: "Card height", min: 56, max: 180, step: 4, value: 76 },
-  gapX: { name: "Space between columns", min: 60, max: 400, step: 10, value: 160 },
-  gapY: { name: "Space between rows", min: 40, max: 300, step: 2, value: 114 },
+  gap: { name: "Space around cards", min: 40, max: 300, step: 10, value: 70 },
   thickness: { name: "Line thickness", min: 0.5, max: 4, step: 0.25, value: 1.25 }
 };
 var lines = {
@@ -981,6 +1084,11 @@ function readLook(value) {
   for (const size of keys(SIZES)) {
     const saved = part("sizes")[size];
     if (typeof saved === "number" && Number.isFinite(saved)) look.sizes[size] = Math.min(SIZES[size].max, Math.max(SIZES[size].min, saved));
+  }
+  const { gapX, gapY, gap } = part("sizes");
+  if (gap === void 0 && typeof gapX === "number" && typeof gapY === "number" && gapX > 0 && gapY > 0) {
+    const { cardWidth, cardHeight } = look.sizes, room = sameRoom(cardWidth, cardHeight, { x: cardWidth + gapX, y: cardHeight + gapY });
+    look.sizes.gap = Math.min(SIZES.gap.max, Math.max(SIZES.gap.min, Math.round(room / SIZES.gap.step) * SIZES.gap.step));
   }
   return look;
 }
@@ -1401,199 +1509,6 @@ var Runner = class {
 // src/log/appearance.ts
 var import_obsidian4 = require("obsidian");
 
-// src/log/layout.ts
-var CARD = { width: 200, height: 76 };
-var CELL = { x: 360, y: 190 };
-function setSizes(sizes) {
-  CARD.width = sizes.cardWidth;
-  CARD.height = sizes.cardHeight;
-  CELL.x = sizes.cardWidth + sizes.gapX;
-  CELL.y = sizes.cardHeight + sizes.gapY;
-}
-var FIRST_CELL = { x: 250, y: 126 };
-var taken = (places, point) => {
-  for (const other of places) {
-    if (Math.abs(other.x - point.x) < CELL.x - 10 && Math.abs(other.y - point.y) < CELL.y - 10) return true;
-  }
-  return false;
-};
-function freeNear(places, wanted) {
-  const column = Math.round(wanted.x / CELL.x), row = Math.round(wanted.y / CELL.y);
-  for (let ring = 0; ; ring++) {
-    let best, distance = Infinity;
-    for (let dx = -ring; dx <= ring; dx++) {
-      for (let dy = -ring; dy <= ring; dy++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
-        const point = { x: (column + dx) * CELL.x, y: (row + dy) * CELL.y };
-        const away = Math.hypot(point.x - wanted.x, point.y - wanted.y);
-        if (away < distance && !taken(places, point)) {
-          best = point;
-          distance = away;
-        }
-      }
-    }
-    if (best) return best;
-  }
-}
-function neighbours(ties) {
-  const result = /* @__PURE__ */ new Map();
-  for (const { a, b } of ties) {
-    result.set(a, [...result.get(a) ?? [], b]);
-    result.set(b, [...result.get(b) ?? [], a]);
-  }
-  return result;
-}
-var mean = (points) => ({
-  x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
-  y: points.reduce((sum, p) => sum + p.y, 0) / points.length
-});
-function placeNew(existing, cards, ties) {
-  const present = new Set(cards.map((card) => card.path));
-  const places = Object.fromEntries(Object.entries(existing).filter(([path3]) => present.has(path3)));
-  const linked = neighbours(ties.filter((tie) => present.has(tie.a) && present.has(tie.b)));
-  const missing = new Map(cards.filter((card) => !places[card.path]).map((card) => [card.path, card.group]));
-  if (!missing.size) return places;
-  const group = new Map(cards.map((card) => [card.path, card.group]));
-  const near = (path3) => (linked.get(path3) ?? []).filter((other) => places[other]);
-  while (missing.size) {
-    const [path3] = [...missing.keys()].sort((a, b) => near(b).length - near(a).length || (linked.get(b)?.length ?? 0) - (linked.get(a)?.length ?? 0) || a.localeCompare(b));
-    const around = near(path3).map((other) => places[other]);
-    const all = Object.values(places);
-    const same = Object.keys(places).filter((other) => group.get(other) === missing.get(path3)).map((other) => places[other]);
-    let wanted = { x: 0, y: 0 };
-    if (around.length) wanted = mean(around);
-    else if (same.length) wanted = mean(same);
-    else if (all.length) wanted = { x: Math.max(...all.map((p) => p.x)) + 2 * CELL.x, y: mean(all).y };
-    places[path3] = freeNear(all, wanted);
-    missing.delete(path3);
-  }
-  return places;
-}
-function arrange(existing, cards, ties) {
-  const start = placeNew(Object.fromEntries(Object.entries(existing).filter(([, place]) => place.pinned)), cards, ties);
-  const paths = cards.map((card) => card.path).sort();
-  const present = new Set(paths), group = new Map(cards.map((card) => [card.path, card.group]));
-  const points = new Map(paths.map((path3) => [path3, { x: start[path3].x, y: start[path3].y }]));
-  const links = ties.filter((tie) => present.has(tie.a) && present.has(tie.b));
-  const steps = paths.length > 400 ? 60 : 200;
-  const push = 384e-5 * CELL.x ** 3, reach = 0.24 * CELL.x;
-  for (let step = 0; step < steps; step++) {
-    const moves = new Map(paths.map((path3) => [path3, { x: 0, y: 0 }]));
-    for (let i = 0; i < paths.length; i++) {
-      for (let j = i + 1; j < paths.length; j++) {
-        const p = points.get(paths[i]), q = points.get(paths[j]);
-        const dx = p.x - q.x || (i - j) * 0.1, dy = p.y - q.y || 0.1;
-        const distance = Math.max(40, Math.hypot(dx, dy));
-        const force = push / (distance * distance) - (group.get(paths[i]) && group.get(paths[i]) === group.get(paths[j]) ? distance / 4e3 : distance / 2e4);
-        const x = dx / distance * force, y = dy / distance * force;
-        moves.get(paths[i]).x += x;
-        moves.get(paths[i]).y += y;
-        moves.get(paths[j]).x -= x;
-        moves.get(paths[j]).y -= y;
-      }
-    }
-    for (const { a, b } of links) {
-      const p = points.get(a), q = points.get(b);
-      const distance = Math.hypot(p.x - q.x, p.y - q.y) || 1, pull = (distance - CELL.x) * 0.06;
-      const x = (p.x - q.x) / distance * pull, y = (p.y - q.y) / distance * pull;
-      moves.get(a).x -= x;
-      moves.get(a).y -= y;
-      moves.get(b).x += x;
-      moves.get(b).y += y;
-    }
-    const limit = reach * (1 - step / steps) + 2;
-    for (const path3 of paths) {
-      if (existing[path3]?.pinned) continue;
-      const move = moves.get(path3), size = Math.hypot(move.x, move.y) || 1, scale = Math.min(size, limit) / size;
-      const point = points.get(path3);
-      point.x += move.x * scale;
-      point.y += move.y * scale;
-    }
-  }
-  const result = {};
-  for (const path3 of paths) if (existing[path3]?.pinned) result[path3] = existing[path3];
-  const degree = neighbours(links);
-  for (const path3 of paths.filter((path4) => !result[path4]).sort((a, b) => (degree.get(b)?.length ?? 0) - (degree.get(a)?.length ?? 0) || a.localeCompare(b))) {
-    result[path3] = freeNear(Object.values(result), points.get(path3));
-  }
-  return result;
-}
-function groupOrder(groups2, ties, group) {
-  const between = /* @__PURE__ */ new Map(), pair = (a, b) => [a, b].sort().join("\n");
-  for (const { a, b } of ties) {
-    const key = pair(group.get(a) ?? "", group.get(b) ?? "");
-    between.set(key, (between.get(key) ?? 0) + 1);
-  }
-  const left = [...groups2.keys()].filter(Boolean).sort((a, b) => groups2.get(b).length - groups2.get(a).length || a.localeCompare(b));
-  const order = [];
-  while (left.length) {
-    const bonds = left.map((name) => order.length ? between.get(pair(name, order[order.length - 1])) ?? 0 : 0);
-    order.push(...left.splice(bonds.indexOf(Math.max(...bonds)), 1));
-  }
-  return groups2.has("") ? [...order, ""] : order;
-}
-function arrangeGroups(existing, cards, ties) {
-  const result = {}, group = new Map(cards.map((card) => [card.path, card.group]));
-  for (const { path: path3, group: group2 } of cards) if (existing[path3]?.pinned) result[path3] = { ...existing[path3], group: group2 };
-  const links = ties.filter((tie) => group.has(tie.a) && group.has(tie.b)), linked = neighbours(links);
-  const degree = (path3) => linked.get(path3)?.length ?? 0;
-  const groups2 = /* @__PURE__ */ new Map();
-  for (const { path: path3, group: group2 } of cards) if (!result[path3]) groups2.set(group2, [...groups2.get(group2) ?? [], path3]);
-  const columns = (count) => Math.max(1, Math.round(Math.sqrt(count * 1.5 * CELL.y / CELL.x)));
-  const blocks = groupOrder(groups2, links, group).map((name) => {
-    const members = groups2.get(name), width = columns(members.length);
-    return { name, members, width, height: Math.ceil(members.length / width) };
-  });
-  const widest = Math.max(columns(1.4 * blocks.reduce((sum, block) => sum + (block.width + 1) * (block.height + 1), 0)), ...blocks.map((block) => block.width + 1));
-  let column = 0, row = 0, tallest = 0;
-  for (const { name, members, width, height } of blocks) {
-    if (column && column + width > widest) {
-      column = 0;
-      row += tallest + 1;
-      tallest = 0;
-    }
-    const free = members.map((_, index) => ({ x: (column + index % width) * CELL.x, y: (row + Math.floor(index / width)) * CELL.y }));
-    for (const path3 of [...members].sort((a, b) => degree(b) - degree(a) || a.localeCompare(b))) {
-      const around = (linked.get(path3) ?? []).flatMap((other) => result[other] ?? []);
-      const far = (point) => around.reduce((sum, other) => sum + Math.hypot(point.x - other.x, point.y - other.y), 0);
-      const best = free.reduce((best2, point) => far(point) < far(best2) ? point : best2);
-      free.splice(free.indexOf(best), 1);
-      result[path3] = { ...freeNear(Object.values(result), best), group: name };
-    }
-    column += width + 1;
-    tallest = Math.max(tallest, height);
-  }
-  const length = (path3) => (linked.get(path3) ?? []).reduce((sum, other) => sum + Math.hypot(result[path3].x - result[other].x, result[path3].y - result[other].y), 0);
-  for (let round2 = 0, better = true; better && round2 < 5; round2++) {
-    better = false;
-    for (const { members } of blocks) {
-      for (let i = 0; i < members.length; i++) {
-        for (let j = i + 1; j < members.length; j++) {
-          const [a, b] = [members[i], members[j]], before = length(a) + length(b);
-          [result[a], result[b]] = [result[b], result[a]];
-          if (length(a) + length(b) < before - 1) better = true;
-          else [result[a], result[b]] = [result[b], result[a]];
-        }
-      }
-    }
-  }
-  return result;
-}
-function placeGrouped(existing, cards, ties) {
-  const places = {};
-  for (const { path: path3, group } of cards) {
-    const place = existing[path3];
-    if (place && (place.group === group || place.pinned)) places[path3] = place.group === group ? place : { ...place, group };
-  }
-  if (!Object.keys(places).length) return arrangeGroups({}, cards, ties);
-  for (const { path: path3, group } of cards.filter((card) => !places[card.path]).sort((a, b) => a.path.localeCompare(b.path))) {
-    const all = Object.values(places), same = all.filter((place) => place.group === group), loose = same.filter((place) => !place.pinned);
-    const wanted = same.length ? mean(loose.length ? loose : same) : { x: Math.max(...all.map((p) => p.x)) + 2 * CELL.x, y: Math.min(...all.map((p) => p.y)) };
-    places[path3] = { ...freeNear(all, wanted), group };
-  }
-  return places;
-}
-
 // src/log/lines.ts
 var SVG = "http://www.w3.org/2000/svg";
 function drawn({ source, target, relation }) {
@@ -1680,7 +1595,7 @@ function labels2(ways) {
   const placed = [];
   for (const way of ways) {
     const spots = [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8].map((part) => along(way, part));
-    placed.push(spots.find((spot) => placed.every((other) => Math.abs(spot.x - other.x) > 110 || Math.abs(spot.y - other.y) > 18)) ?? spots[0]);
+    placed.push(spots.find((spot2) => placed.every((other) => Math.abs(spot2.x - other.x) > 110 || Math.abs(spot2.y - other.y) > 18)) ?? spots[0]);
   }
   return placed;
 }
@@ -1755,9 +1670,9 @@ function legend(parent, look, state, folded, chosen) {
   }
   box.createEl("small", { text: "Read along the arrow: A \u2192 B means \u201CA applies B\u201D." });
   const marks = box.createDiv({ cls: "research-log-legend-marks" });
-  for (const [cls, text3, meaning] of [["research-log-new", "", "new or changed since you opened it"], ["research-log-badge", "? 2", "open questions"]]) {
+  for (const [cls, text4, meaning] of [["research-log-new", "", "new or changed since you opened it"], ["research-log-badge", "? 2", "open questions"]]) {
     const row = marks.createDiv({ cls: "research-log-legend-row" });
-    row.createEl("span", { cls, text: text3 });
+    row.createEl("span", { cls, text: text4 });
     row.createEl("span", { text: meaning });
   }
 }
@@ -1839,7 +1754,7 @@ function content(el, host, rebuild) {
   slider(arrows, "thickness");
   const cards = section(el, "Cards and spacing", host.open);
   cards.createEl("p", { text: "Cards keep their arrangement: it grows or shrinks as a whole.", cls: "setting-item-description" });
-  for (const size of ["cardWidth", "cardHeight", "gapX", "gapY"]) slider(cards, size);
+  for (const size of ["cardWidth", "cardHeight", "gap"]) slider(cards, size);
   const icons = section(el, "Icons", host.open);
   for (const kind of Object.keys(KINDS)) {
     const setting = new import_obsidian4.Setting(icons).setName(KINDS[kind].label).setDesc(look.icons[kind]);
@@ -1882,7 +1797,7 @@ var emptyState = () => ({
   places: {},
   arrange: "links",
   areas: {},
-  cell: { ...CELL },
+  pitch: HEX.pitch,
   legend: true,
   hidden: [],
   viewed: {},
@@ -1890,19 +1805,26 @@ var emptyState = () => ({
 });
 var COLORS = Object.keys(PALETTE).filter((name) => name !== "gray");
 function regrid(state) {
-  const x = CELL.x / state.cell.x, y = CELL.y / state.cell.y;
-  if (x === 1 && y === 1) return;
+  if (state.pitch === HEX.pitch) return;
   for (const key of ["places", "areas"]) {
-    state[key] = Object.fromEntries(Object.entries(state[key]).map(([path3, place]) => [path3, { ...place, x: place.x * x, y: place.y * y }]));
+    const old = state.pitch;
+    state[key] = Object.fromEntries(Object.entries(state[key]).map(([path3, place2]) => [path3, { ...place2, x: place2.x * HEX.pitch / old, y: place2.y * HEX.pitch / old }]));
   }
-  state.cell = { ...CELL };
+  state.pitch = HEX.pitch;
   state.camera = void 0;
+}
+var FIRST_CELL = { x: 250, y: 126 };
+function fromSquares(places, cell) {
+  const scale = HEX.pitch * Math.sqrt(Math.sqrt(3) / 2 / (cell.x * cell.y)), result = {};
+  const order = Object.entries(places).sort(([a, p], [b, q]) => Number(!!q.pinned) - Number(!!p.pinned) || p.y - q.y || p.x - q.x || a.localeCompare(b));
+  for (const [path3, place2] of order) result[path3] = { ...freeNear(Object.values(result), { x: place2.x * scale, y: place2.y * scale }), ...place2.pinned ? { pinned: true } : {} };
+  return result;
 }
 function readPlaces(value) {
   const places = {};
-  if (isRecord(value)) for (const [path3, place] of Object.entries(value)) {
-    if (!isRecord(place) || !Number.isFinite(place.x) || !Number.isFinite(place.y)) continue;
-    places[path3] = { x: Number(place.x), y: Number(place.y), ...place.pinned === true ? { pinned: true } : {}, ...typeof place.group === "string" ? { group: place.group } : {} };
+  if (isRecord(value)) for (const [path3, place2] of Object.entries(value)) {
+    if (!isRecord(place2) || !Number.isFinite(place2.x) || !Number.isFinite(place2.y)) continue;
+    places[path3] = { x: Number(place2.x), y: Number(place2.y), ...place2.pinned === true ? { pinned: true } : {}, ...Array.isArray(place2.groups) ? { groups: place2.groups.filter((group) => typeof group === "string") } : {} };
   }
   return places;
 }
@@ -1929,10 +1851,16 @@ function readState(value) {
     const hidden = value.hidden;
     state.hidden = LINES.map(([relation]) => relation).filter((relation) => hidden.includes(relation));
   }
-  const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every((n) => Number.isFinite(n) && Number(n) > 0);
-  state.cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : { ...FIRST_CELL };
   state.places = readPlaces(value.places);
   state.areas = readPlaces(value.areas);
+  if (Number.isFinite(value.pitch) && Number(value.pitch) > 0) state.pitch = Number(value.pitch);
+  else {
+    const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every((n) => Number.isFinite(n) && Number(n) > 0);
+    const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;
+    state.places = fromSquares(state.places, cell);
+    state.areas = fromSquares(Object.fromEntries(Object.entries(state.areas).filter(([, place2]) => place2.pinned)), cell);
+    state.camera = void 0;
+  }
   if (value.arrange === "question") state.arrange = "question";
   if (isRecord(value.viewed)) {
     for (const [path3, version] of Object.entries(value.viewed)) if (typeof version === "string") state.viewed[path3] = version;
@@ -2002,7 +1930,7 @@ var LogStore = class {
         delete table[old];
       }
     }
-    for (const place of Object.values(this.state.areas)) if (place.group === old) place.group = file.path;
+    for (const place2 of Object.values(this.state.areas)) if (place2.groups) place2.groups = place2.groups.map((group) => group === old ? file.path : group);
     if (this.state.selected === old) this.state.selected = file.path;
     if (this.state.filters.investigation === old) this.state.filters.investigation = file.path;
     if (this.loaded) this.save();
@@ -2026,8 +1954,8 @@ var LogStore = class {
       const stamp = `${file.stat.mtime} ${file.stat.size}`;
       if (this.parsed.get(file.path)?.stamp === stamp) return;
       try {
-        const text3 = await this.app.vault.cachedRead(file);
-        this.parsed.set(file.path, { stamp, text: text3, properties: yaml(splitNote(text3).properties) });
+        const text4 = await this.app.vault.cachedRead(file);
+        this.parsed.set(file.path, { stamp, text: text4, properties: yaml(splitNote(text4).properties) });
       } catch {
         this.parsed.delete(file.path);
       }
@@ -2092,9 +2020,9 @@ var LogStore = class {
     return file instanceof import_obsidian5.TFile ? file : void 0;
   }
 };
-function yaml(text3) {
+function yaml(text4) {
   try {
-    const value = (0, import_obsidian5.parseYaml)(text3);
+    const value = (0, import_obsidian5.parseYaml)(text4);
     return isRecord(value) ? value : {};
   } catch {
     return {};
@@ -2154,9 +2082,358 @@ function catalogue(el, store, select) {
 
 // src/log/network.ts
 var import_obsidian7 = require("obsidian");
+
+// src/log/layout.ts
+var together = (a, b) => a.some((group) => b.includes(group));
+function neighbours(ties) {
+  const result = /* @__PURE__ */ new Map();
+  for (const { a, b } of ties) {
+    result.set(a, [...result.get(a) ?? [], b]);
+    result.set(b, [...result.get(b) ?? [], a]);
+  }
+  return result;
+}
+var mean = (points) => ({
+  x: points.reduce((sum, p) => sum + p.x, 0) / points.length,
+  y: points.reduce((sum, p) => sum + p.y, 0) / points.length
+});
+function placeNew(existing, cards, ties) {
+  const present = new Set(cards.map((card) => card.path));
+  const places = Object.fromEntries(Object.entries(existing).filter(([path3]) => present.has(path3)));
+  const linked = neighbours(ties.filter((tie) => present.has(tie.a) && present.has(tie.b)));
+  const missing = new Map(cards.filter((card) => !places[card.path]).map((card) => [card.path, card.groups]));
+  if (!missing.size) return places;
+  const groups2 = new Map(cards.map((card) => [card.path, card.groups]));
+  const near = (path3) => (linked.get(path3) ?? []).filter((other) => places[other]);
+  while (missing.size) {
+    const [path3] = [...missing.keys()].sort((a, b) => near(b).length - near(a).length || (linked.get(b)?.length ?? 0) - (linked.get(a)?.length ?? 0) || a.localeCompare(b));
+    const around2 = near(path3).map((other) => places[other]);
+    const all = Object.values(places);
+    const same2 = Object.keys(places).filter((other) => together(groups2.get(other), missing.get(path3))).map((other) => places[other]);
+    let wanted = { x: 0, y: 0 };
+    if (around2.length) wanted = mean(around2);
+    else if (same2.length) wanted = mean(same2);
+    else if (all.length) wanted = { x: Math.max(...all.map((p) => p.x)) + 2 * HEX.pitch, y: mean(all).y };
+    places[path3] = freeNear(all, wanted);
+    missing.delete(path3);
+  }
+  return places;
+}
+function arrange(existing, cards, ties) {
+  const start = placeNew(Object.fromEntries(Object.entries(existing).filter(([, place2]) => place2.pinned)), cards, ties);
+  const paths = cards.map((card) => card.path).sort();
+  const present = new Set(paths), groups2 = new Map(cards.map((card) => [card.path, card.groups]));
+  const points = new Map(paths.map((path3) => [path3, { x: start[path3].x, y: start[path3].y }]));
+  const links = ties.filter((tie) => present.has(tie.a) && present.has(tie.b));
+  const steps = paths.length > 400 ? 60 : 200;
+  const push = 384e-5 * HEX.pitch ** 3, reach = 0.24 * HEX.pitch;
+  for (let step = 0; step < steps; step++) {
+    const moves = new Map(paths.map((path3) => [path3, { x: 0, y: 0 }]));
+    for (let i = 0; i < paths.length; i++) {
+      for (let j = i + 1; j < paths.length; j++) {
+        const p = points.get(paths[i]), q = points.get(paths[j]);
+        const dx = p.x - q.x || (i - j) * 0.1, dy = p.y - q.y || 0.1;
+        const distance = Math.max(40, Math.hypot(dx, dy));
+        const force = push / (distance * distance) - (together(groups2.get(paths[i]), groups2.get(paths[j])) ? distance / 4e3 : distance / 2e4);
+        const x = dx / distance * force, y = dy / distance * force;
+        moves.get(paths[i]).x += x;
+        moves.get(paths[i]).y += y;
+        moves.get(paths[j]).x -= x;
+        moves.get(paths[j]).y -= y;
+      }
+    }
+    for (const { a, b } of links) {
+      const p = points.get(a), q = points.get(b);
+      const distance = Math.hypot(p.x - q.x, p.y - q.y) || 1, pull = (distance - HEX.pitch) * 0.06;
+      const x = (p.x - q.x) / distance * pull, y = (p.y - q.y) / distance * pull;
+      moves.get(a).x -= x;
+      moves.get(a).y -= y;
+      moves.get(b).x += x;
+      moves.get(b).y += y;
+    }
+    const limit = reach * (1 - step / steps) + 2;
+    for (const path3 of paths) {
+      if (existing[path3]?.pinned) continue;
+      const move = moves.get(path3), size = Math.hypot(move.x, move.y) || 1, scale = Math.min(size, limit) / size;
+      const point = points.get(path3);
+      point.x += move.x * scale;
+      point.y += move.y * scale;
+    }
+  }
+  const result = {};
+  for (const path3 of paths) if (existing[path3]?.pinned) result[path3] = existing[path3];
+  const degree = neighbours(links);
+  for (const path3 of paths.filter((path4) => !result[path4]).sort((a, b) => (degree.get(b)?.length ?? 0) - (degree.get(a)?.length ?? 0) || a.localeCompare(b))) {
+    result[path3] = freeNear(Object.values(result), points.get(path3));
+  }
+  return result;
+}
+
+// src/log/questions.ts
+var regions = (card) => card.groups.length ? card.groups : [""];
+var unlike = (a, b) => {
+  const common = a.filter((group) => b.includes(group)).length;
+  return 1 - common / (a.length + b.length - common);
+};
+var chance = (seed) => () => {
+  seed = seed + 1831565813 | 0;
+  let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+};
+var WEIGHT = { pieces: 12, stranger: 2.5, unlike: 1, spread: 1, tie: 0.06 };
+var spot = (column, row) => (column + 32768) * 65536 + row + 32768;
+var Board = class {
+  constructor() {
+    this.pieces = [];
+    this.taken = /* @__PURE__ */ new Map();
+    this.members = /* @__PURE__ */ new Map();
+    this.sums = /* @__PURE__ */ new Map();
+    this.mark = 0;
+  }
+  at({ column, row }) {
+    return this.taken.get(spot(column, row));
+  }
+  mates(group) {
+    return this.members.get(group) ?? [];
+  }
+  add(piece) {
+    this.pieces.push(piece);
+    this.put(piece, piece.hex);
+    if (!piece.fixed) for (const group of piece.groups) this.members.set(group, [...this.mates(group), piece]);
+  }
+  remove(piece) {
+    this.lift(piece);
+    this.pieces.splice(this.pieces.indexOf(piece), 1);
+    for (const group of piece.groups) this.members.set(group, this.mates(group).filter((other) => other !== piece));
+  }
+  /** A card the user moved keeps its hexagon, and does not pull its questions there. */
+  count({ groups: groups2, at, fixed }, sign) {
+    if (!fixed) for (const group of groups2) {
+      let sum = this.sums.get(group);
+      if (!sum) this.sums.set(group, sum = { x: 0, y: 0, square: 0, count: 0 });
+      sum.x += sign * at.x;
+      sum.y += sign * at.y;
+      sum.square += sign * (at.x * at.x + at.y * at.y);
+      sum.count += sign;
+    }
+  }
+  lift(piece) {
+    this.taken.delete(spot(piece.hex.column, piece.hex.row));
+    this.count(piece, -1);
+  }
+  put(piece, hex) {
+    piece.hex = hex;
+    piece.at = unit(hex);
+    this.taken.set(spot(hex.column, hex.row), piece);
+    this.count(piece, 1);
+  }
+  /** Puts a card in another hexagon; one that stands there takes its place. */
+  move(piece, hex) {
+    const other = this.at(hex), from = piece.hex;
+    this.lift(piece);
+    if (other) {
+      this.lift(other);
+      this.put(other, from);
+    }
+    this.put(piece, hex);
+  }
+  /** What it costs that the regions of these questions are in pieces. */
+  broken(groups2) {
+    let extra = 0;
+    for (const group of groups2) {
+      const mates = this.mates(group), mark = ++this.mark;
+      let parts = 0;
+      for (const mate of mates) mate.mark = mark;
+      for (const first of mates) {
+        if (first.mark !== mark) continue;
+        parts++;
+        first.mark = 0;
+        for (const queue = [first]; queue.length; ) {
+          for (const hex of around(queue.pop().hex)) {
+            const next = this.at(hex);
+            if (next?.mark === mark) {
+              next.mark = 0;
+              queue.push(next);
+            }
+          }
+        }
+      }
+      extra += Math.max(0, parts - 1);
+    }
+    return WEIGHT.pieces * extra;
+  }
+  /** The rest of the cost, as far as it depends on where these cards are; lower is better. */
+  cost(pieces, groups2) {
+    let cost = 0;
+    for (const group of groups2) {
+      const sum = this.sums.get(group);
+      if (sum?.count) cost += WEIGHT.spread * (sum.square - (sum.x * sum.x + sum.y * sum.y) / sum.count) / Math.sqrt(sum.count);
+    }
+    for (const piece of pieces) {
+      for (const hex of around(piece.hex)) {
+        const other = this.at(hex);
+        if (other) {
+          const far = unlike(piece.groups, other.groups);
+          cost += far === 1 ? WEIGHT.stranger : WEIGHT.unlike * far;
+        }
+      }
+      for (const other of piece.ties) cost += WEIGHT.tie * Math.sqrt((piece.at.x - other.at.x) ** 2 + (piece.at.y - other.at.y) ** 2);
+    }
+    return cost;
+  }
+  total() {
+    const groups2 = [...this.members.keys()];
+    return this.cost(this.pieces, groups2) + this.broken(groups2);
+  }
+};
+function anchors(cards, random) {
+  const size = /* @__PURE__ */ new Map(), shared = /* @__PURE__ */ new Map(), pair = (a, b) => `${a}
+${b}`;
+  for (const card of cards) {
+    const own = regions(card);
+    for (const a of own) {
+      size.set(a, (size.get(a) ?? 0) + 1);
+      for (const b of own) shared.set(pair(a, b), (shared.get(pair(a, b)) ?? 0) + 1);
+    }
+  }
+  const names2 = [...size.keys()].sort(), points = new Map(names2.map((name) => [name, { x: random() * 4, y: random() * 4 }]));
+  const wanted = (a, b) => {
+    const [p, q] = [size.get(a), size.get(b)], common = shared.get(pair(a, b)) ?? 0, apart2 = 0.525 * (Math.sqrt(p) + Math.sqrt(q));
+    return common ? apart2 * (1 - common / (p + q - common)) : apart2 + 1.5;
+  };
+  for (let step = 0; step < 300; step++) {
+    for (const a of names2) for (const b of names2) {
+      if (a >= b) continue;
+      const p = points.get(a), q = points.get(b), dx = q.x - p.x || 0.01, dy = q.y - p.y, distance = Math.hypot(dx, dy);
+      const change = (distance - wanted(a, b)) / distance * (shared.has(pair(a, b)) ? 0.2 : 0.08);
+      p.x += dx * change;
+      p.y += dy * change;
+      q.x -= dx * change;
+      q.y -= dy * change;
+    }
+  }
+  return points;
+}
+function arrangeQuestions(existing, cards, ties) {
+  const sorted = [...cards].sort((a, b) => a.path.localeCompare(b.path));
+  const tries = sorted.length > 150 ? 1 : 4;
+  let best, lowest = Infinity;
+  for (let seed = 1; seed <= tries; seed++) {
+    const board = attempt(existing, sorted, ties, chance(seed)), cost = board.total();
+    if (cost < lowest - 1e-9) {
+      best = board;
+      lowest = cost;
+    }
+  }
+  return Object.fromEntries((best?.pieces ?? []).map(({ path: path3, hex, groups: groups2, fixed }) => [path3, place(hex, groups2, fixed)]));
+}
+var place = (hex, groups2, pinned) => ({ ...placeIn(hex), groups: groups2.filter(Boolean), ...pinned ? { pinned } : {} });
+function attempt(existing, cards, ties, random) {
+  const board = new Board(), middles = anchors(cards, random), pieces = /* @__PURE__ */ new Map();
+  const free = (wanted) => hexAt({ x: wanted.x * HEX.pitch, y: wanted.y * HEX.pitch });
+  const settle = (card, hex, fixed) => {
+    const free2 = nearest(board, hex), piece = { path: card.path, groups: regions(card), ties: [], hex: free2, at: unit(free2), fixed };
+    pieces.set(card.path, piece);
+    board.add(piece);
+  };
+  for (const card of cards) if (existing[card.path]?.pinned) settle(card, hexAt(existing[card.path]), true);
+  for (const card of cards.filter((card2) => !pieces.has(card2.path)).sort((a, b) => b.groups.length - a.groups.length)) {
+    const own = regions(card).map((group) => middles.get(group));
+    settle(card, free({ x: own.reduce((sum, p) => sum + p.x, 0) / own.length, y: own.reduce((sum, p) => sum + p.y, 0) / own.length }), false);
+  }
+  for (const { a, b } of ties) {
+    const [p, q] = [pieces.get(a), pieces.get(b)];
+    if (p && q) {
+      p.ties.push(q);
+      q.ties.push(p);
+    }
+  }
+  const loose = board.pieces.filter((piece) => !piece.fixed), pick = (list2) => list2[Math.floor(random() * list2.length)];
+  const broken = new Map([...middles.keys()].map((group) => [group, board.broken([group])]));
+  const steps = loose.length > 1 ? Math.min(2e4, 400 * loose.length) : 0;
+  for (let step = 0; step < steps; step++) {
+    const heat = 2.5 * (1 - step / steps) ** 2 + 0.01, piece = pick(loose);
+    const beside = random() < 0.6 ? pick(board.mates(pick(piece.groups))) : piece, hex = random() < 0.2 ? pick(loose).hex : pick(around(beside.hex));
+    const other = board.at(hex);
+    if (other === piece || other?.fixed) continue;
+    const both = other ? [piece, other] : [piece], groups2 = other ? /* @__PURE__ */ new Set([...piece.groups, ...other.groups]) : piece.groups;
+    const from = piece.hex, before = board.cost(both, groups2), limit = -heat * Math.log(random() || 1e-12);
+    board.move(piece, hex);
+    const worse = board.cost(both, groups2) - before;
+    let old = 0;
+    for (const group of groups2) old += broken.get(group) ?? 0;
+    if (worse - old > limit) {
+      board.move(piece, from);
+      continue;
+    }
+    const now = new Map([...groups2].map((group) => [group, board.broken([group])]));
+    if (worse - old + [...now.values()].reduce((sum, cost) => sum + cost, 0) > limit) board.move(piece, from);
+    else for (const [group, cost] of now) broken.set(group, cost);
+  }
+  return board;
+}
+function nearest(board, start) {
+  const seen = /* @__PURE__ */ new Set([keyOf(start)]);
+  for (let ring = [start]; ; ) {
+    const free = ring.find((hex) => !board.at(hex));
+    if (free) return free;
+    ring = ring.flatMap(around).filter((hex) => !seen.has(keyOf(hex)) && seen.add(keyOf(hex)));
+  }
+}
+var same = (a = [], b) => a.length === b.length && a.every((group) => b.includes(group));
+function placeByQuestion(existing, cards, ties) {
+  const places = {}, waiting = [];
+  for (const card of cards) {
+    const old = existing[card.path];
+    if (old && same(old.groups, card.groups)) places[card.path] = old;
+    else if (old?.pinned) places[card.path] = { ...old, groups: card.groups };
+    else waiting.push(card);
+  }
+  if (!waiting.length) return places;
+  if (!Object.values(places).some((place2) => !place2.pinned) && waiting.length > Object.keys(places).length) return arrangeQuestions(places, cards, ties);
+  const board = new Board(), pieces = /* @__PURE__ */ new Map();
+  const add = (card, hex, fixed) => {
+    const piece = { path: card.path, groups: regions(card), ties: [], hex, at: unit(hex), fixed };
+    for (const { a, b } of ties) {
+      const other = a === card.path ? pieces.get(b) : b === card.path ? pieces.get(a) : void 0;
+      if (other) {
+        piece.ties.push(other);
+        other.ties.push(piece);
+      }
+    }
+    pieces.set(card.path, piece);
+    board.add(piece);
+    return piece;
+  };
+  for (const card of cards) if (places[card.path]) add(card, hexAt(places[card.path]), !!places[card.path].pinned);
+  for (const card of waiting.sort((a, b) => a.path.localeCompare(b.path))) {
+    const own = regions(card), mates = board.pieces.filter((piece) => piece.groups.some((group) => own.includes(group))), loose = mates.filter((piece) => !piece.fixed);
+    const spots = /* @__PURE__ */ new Map();
+    for (const mate of loose.length ? loose : mates) for (const hex of around(mate.hex)) if (!board.at(hex)) spots.set(keyOf(hex), hex);
+    if (!spots.size) {
+      const hexes = board.pieces.map((piece) => piece.hex), hex = nearest(board, hexes.length ? { column: Math.max(...hexes.map((hex2) => hex2.column)) + 2, row: Math.min(...hexes.map((hex2) => hex2.row)) } : { column: 0, row: 0 });
+      spots.set(keyOf(hex), hex);
+    }
+    let best, lowest = Infinity;
+    for (const hex of spots.values()) {
+      const piece = add(card, hex, false), cost = board.cost([piece], own) + board.broken(own);
+      board.remove(piece);
+      for (const other of piece.ties) other.ties.pop();
+      if (cost < lowest - 1e-9) {
+        best = hex;
+        lowest = cost;
+      }
+    }
+    add(card, best, false);
+    places[card.path] = place(best, own, false);
+  }
+  return places;
+}
+
+// src/log/network.ts
 var SVG2 = "http://www.w3.org/2000/svg";
 var zooms = { min: 0.15, max: 2 };
-var center = (place) => ({ x: place.x + CARD.width / 2, y: place.y + CARD.height / 2 });
 var Network = class {
   constructor(el, store, select, selectEdge, selectedEdge, confirmArrange, clear) {
     this.store = store;
@@ -2212,7 +2489,7 @@ var Network = class {
       const connections = edge.connections.filter((connection) => !state.hidden.includes(drawn(connection).relation));
       return connections.length ? [{ ...edge, connections }] : [];
     });
-    const before = this.places, placed = (this.byQuestion ? placeGrouped : placeNew)(before, this.groups(), this.ties);
+    const before = this.places, placed = (this.byQuestion ? placeByQuestion : placeNew)(before, this.placed(), this.ties);
     if (Object.keys(placed).some((path3) => placed[path3] !== before[path3])) {
       this.places = { ...before, ...placed };
       this.store.save();
@@ -2234,8 +2511,8 @@ var Network = class {
     if (state.camera) this.apply();
     else this.fit();
   }
-  groups() {
-    return this.entries.map((entry) => ({ path: entry.path, group: entry.investigations[0] ?? "" }));
+  placed() {
+    return this.entries.map((entry) => ({ path: entry.path, groups: entry.investigations }));
   }
   get byQuestion() {
     return this.store.state.arrange === "question";
@@ -2251,36 +2528,42 @@ var Network = class {
   place(path3) {
     return this.places[path3];
   }
-  /** The ground around the cards of each question; that of neighbouring cards joins into one area. */
+  /** The ground: a hexagon for each card and, by question, the region of each question. Regions
+   * overlap where cards have several questions; their borders run beside each other there. */
   drawAreas() {
     for (const area of this.areas) area.remove();
     this.areas = [];
-    if (!this.byQuestion) return;
-    const groups2 = /* @__PURE__ */ new Map();
-    for (const { path: path3, group } of this.groups()) groups2.set(group, [...groups2.get(group) ?? [], this.place(path3)]);
-    const round2 = Math.min(24, CELL.x - CARD.width, CELL.y - CARD.height), edge = { x: (CELL.x - CARD.width - round2) / 2, y: (CELL.y - CARD.height - round2) / 2 };
-    for (const [question, places] of groups2) {
+    const add = (cls, hexes, inset, color) => {
       const area = document.createElementNS(SVG2, "path");
-      area.classList.add("research-log-area");
-      area.style.setProperty("--entry-color", this.store.color(question || void 0));
-      area.setAttribute("stroke-width", String(round2));
-      const at = (x, y) => `${Math.round(x)} ${Math.round(y)}`, taken2 = new Set(places.map(({ x, y }) => at(x, y)));
-      area.setAttribute("d", places.flatMap(({ x, y }) => {
-        const right = taken2.has(at(x + CELL.x, y)), below = taken2.has(at(x, y + CELL.y)), across = right && below && taken2.has(at(x + CELL.x, y + CELL.y));
-        const ground = (wide, high) => {
-          const width = CARD.width + 2 * edge.x + (wide ? CELL.x : 0), height = CARD.height + 2 * edge.y + (high ? CELL.y : 0);
-          return `M ${x - edge.x} ${y - edge.y} h ${width} v ${height} h ${-width} Z`;
-        };
-        return across ? [ground(true, true)] : [ground(right, false), ...below ? [ground(false, true)] : []];
-      }).join(" "));
+      area.classList.add(cls);
+      area.setAttribute("d", outline(hexes, inset));
+      if (color) area.style.setProperty("--entry-color", color);
       this.ground.appendChild(area);
       this.areas.push(area);
+    };
+    const regions2 = /* @__PURE__ */ new Map();
+    for (const { path: path3, groups: groups2 } of this.placed()) {
+      const hex = hexAt(this.place(path3));
+      if (this.byQuestion) for (const group of groups2.length ? groups2 : [""]) regions2.set(group, [...regions2.get(group) ?? [], hex]);
+      add("research-log-cell", [hex], this.byQuestion ? 22 : 4);
+    }
+    const lanes = /* @__PURE__ */ new Map();
+    for (const [question, hexes] of [...regions2].sort(([, a], [, b]) => b.length - a.length)) {
+      const own = new Set(hexes.map(keyOf)), used = [...lanes].filter(([other]) => regions2.get(other).some((hex) => own.has(keyOf(hex)))).map(([, lane2]) => lane2);
+      let lane = 0;
+      while (used.includes(lane)) lane++;
+      lanes.set(question, lane);
+      add("research-log-area", hexes, 4 + 7 * lane, this.store.color(question || void 0));
     }
   }
   card(entry, matches) {
     const card = this.world.createDiv({ cls: `research-log-card is-${entry.status ?? entry.kind}${matches ? "" : " is-dimmed"}` });
     card.style.setProperty("--entry-color", this.store.color(entry.investigations[0]));
     card.style.setProperty("--research-log-title-lines", String(Math.max(1, Math.floor((CARD.height - 40) / 16))));
+    if (entry.investigations.length > 1) {
+      const part = 100 / entry.investigations.length;
+      card.createDiv({ cls: "research-log-card-edge" }).style.setProperty("background", `linear-gradient(${entry.investigations.map((question, index) => `${this.store.color(question)} ${index * part}% ${(index + 1) * part}%`).join(", ")})`);
+    }
     card.style.width = `${CARD.width}px`;
     card.style.height = `${CARD.height}px`;
     const head = card.createDiv({ cls: "research-log-card-head" });
@@ -2300,8 +2583,8 @@ var Network = class {
     card.addEventListener("pointerenter", () => this.highlight({ path: entry.path }));
     card.addEventListener("pointerleave", () => this.highlight());
   }
-  move(card, place) {
-    card.style.transform = `translate(${place.x}px, ${place.y}px)`;
+  move(card, place2) {
+    card.style.transform = `translate(${place2.x}px, ${place2.y}px)`;
   }
   line(edge, matches) {
     const { from, to, relation } = drawn(mainConnection(edge));
@@ -2356,7 +2639,7 @@ var Network = class {
       }
     }
     if (!edge && focus && this.byQuestion) {
-      for (const { path: path3, group } of this.groups()) if (group === focus) near.add(path3);
+      for (const { path: path3, groups: groups2 } of this.placed()) if (groups2.includes(focus)) near.add(path3);
     }
     if (!edge && focus && this.cards.has(focus)) near.add(focus);
     this.world.classList.toggle("has-focus", near.size > 0);
@@ -2391,8 +2674,12 @@ var Network = class {
         card.removeEventListener("pointerup", end);
         card.removeEventListener("pointercancel", end);
         if (moved) {
+          const others = this.entries.filter((other) => other.path !== entry.path).map((other) => this.place(other.path));
+          this.places[entry.path] = { ...this.place(entry.path), ...freeNear(others, this.place(entry.path)) };
+          this.move(card, this.place(entry.path));
           this.store.save();
           this.drawLines();
+          this.drawAreas();
         } else if (last.type === "pointerup") this.select(entry.path);
       };
       card.addEventListener("pointermove", move);
@@ -2452,7 +2739,7 @@ var Network = class {
       this.apply();
       return;
     }
-    const x = this.byQuestion ? Math.max(40, (CELL.x - CARD.width) / 2 + 10) : 40, y = this.byQuestion ? Math.max(40, (CELL.y - CARD.height) / 2 + 10) : 40;
+    const x = HEX.pitch / Math.sqrt(3) - CARD.width / 2 + 10, y = (HEX.pitch - CARD.height) / 2 + 10;
     const left = Math.min(...places.map((p) => p.x)) - x, right = Math.max(...places.map((p) => p.x)) + CARD.width + x;
     const top = Math.min(...places.map((p) => p.y)) - y, bottom = Math.max(...places.map((p) => p.y)) + CARD.height + y;
     const zoom = Math.max(zooms.min, Math.min(1, width / (right - left), height / (bottom - top)));
@@ -2462,9 +2749,9 @@ var Network = class {
   }
   /** Bring an entry chosen elsewhere into view, without zooming. */
   reveal(path3) {
-    const place = this.place(path3), { clientWidth: width, clientHeight: height } = this.stage;
-    if (!place || !width) return;
-    const { x, y, zoom } = this.camera(), middle2 = center(place);
+    const place2 = this.place(path3), { clientWidth: width, clientHeight: height } = this.stage;
+    if (!place2 || !width) return;
+    const { x, y, zoom } = this.camera(), middle2 = center(place2);
     const seen = { x: middle2.x * zoom + x, y: middle2.y * zoom + y };
     if (seen.x > 60 && seen.y > 40 && seen.x < width - 60 && seen.y < height - 40) return;
     this.store.state.camera = { zoom, x: width / 2 - middle2.x * zoom, y: height / 2 - middle2.y * zoom };
@@ -2472,7 +2759,7 @@ var Network = class {
     this.store.save();
   }
   rearrange() {
-    this.places = { ...this.places, ...(this.byQuestion ? arrangeGroups : arrange)(this.places, this.groups(), this.ties) };
+    this.places = { ...this.places, ...(this.byQuestion ? arrangeQuestions : arrange)(this.places, this.placed(), this.ties) };
     this.store.state.camera = void 0;
     this.store.save();
     this.draw();
@@ -2491,15 +2778,15 @@ function chip(el, host, entry) {
   link.createEl("span", { text: entry.label });
   activate(link, `${KINDS[entry.kind].label}: ${entry.title}`, () => host.select(entry.path));
 }
-function say(el, host, text3, source) {
-  markdown(host.app, text3, el, source, host.component, (link) => {
+function say(el, host, text4, source) {
+  markdown(host.app, text4, el, source, host.component, (link) => {
     const target = host.app.metadataCache.getFirstLinkpathDest(link.split("#")[0], source)?.path;
     if (target && host.store.log.entries.has(target)) host.select(target);
     else if (target) host.openNote(target);
   });
 }
-function readable(text3) {
-  return splitNote(text3).body.replace(/<!--[\s\S]*?-->\n?/g, "").replace(/^\s*# .*\n/, "").replace(/[ \t]\^[A-Za-z0-9-]+[ \t]*$/gm, "").replace(/\n## Your additions\n+Write here\. This section is never changed by the tool\.\s*$/, "\n").trim();
+function readable(text4) {
+  return splitNote(text4).body.replace(/<!--[\s\S]*?-->\n?/g, "").replace(/^\s*# .*\n/, "").replace(/[ \t]\^[A-Za-z0-9-]+[ \t]*$/gm, "").replace(/\n## Your additions\n+Write here\. This section is never changed by the tool\.\s*$/, "\n").trim();
 }
 function entryPanel(el, host, entry) {
   const { store } = host;
@@ -2533,7 +2820,7 @@ function entryPanel(el, host, entry) {
   const body = el.createDiv({ cls: "research-log-note" });
   const file = store.note(entry.path);
   if (file instanceof import_obsidian8.TFile) {
-    void host.app.vault.cachedRead(file).then((text3) => say(body, host, readable(text3), entry.path));
+    void host.app.vault.cachedRead(file).then((text4) => say(body, host, readable(text4), entry.path));
   }
   const members = entry.kind === "question" ? [...store.log.entries.values()].filter((other) => other.kind !== "question" && other.investigations.includes(entry.path)) : [];
   if (members.length) {
@@ -2694,7 +2981,7 @@ var LogView = class extends import_obsidian9.ItemView {
       (path3) => this.select(path3),
       (edge) => this.selectEdge(edge),
       () => this.edge,
-      (proceed) => this.host.confirm("Rearrange all cards?", `${state.arrange === "question" ? "Cards go back to the area of their main central question." : "Cards get new places so that connected ones stand together."} Pinned cards, the ones you moved yourself, stay.`, "Rearrange", proceed),
+      (proceed) => this.host.confirm("Rearrange all cards?", `${state.arrange === "question" ? "The map of the central questions is drawn again." : "Cards get new places so that connected ones stand together."} Pinned cards, the ones you moved yourself, stay.`, "Rearrange", proceed),
       () => this.deselect()
     ) : void 0;
     this.show(true);
@@ -2787,31 +3074,31 @@ var LogView = class extends import_obsidian9.ItemView {
 
 // src/project-settings.ts
 var import_obsidian10 = require("obsidian");
-var text = (value) => typeof value === "string" ? value : "";
-var list = (value) => Array.isArray(value) ? value.map(text).filter(Boolean) : [];
+var text2 = (value) => typeof value === "string" ? value : "";
+var list = (value) => Array.isArray(value) ? value.map(text2).filter(Boolean) : [];
 var records = (value) => Array.isArray(value) ? value.filter(isRecord) : [];
 var zoteroKey = /^[A-Z0-9]{8}$/;
 var plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 var pageSize = 100;
 function paperLists(papers, chosen, includeNew, saved) {
-  const known = new Set(papers.map((row) => text(row.key)));
+  const known = new Set(papers.map((row) => text2(row.key)));
   const result = {
     full: saved.full.filter((key) => !known.has(key)),
     summary_only: saved.summary_only.filter((key) => !known.has(key)),
     skip: saved.skip.filter((key) => !known.has(key))
   };
   for (const row of papers) {
-    const key = text(row.key), reading = chosen.get(key);
+    const key = text2(row.key), reading = chosen.get(key);
     if (reading === "full") result.full.push(key);
     else if (reading === "opening") result.summary_only.push(key);
     else if (includeNew || row.tagged === true) result.skip.push(key);
   }
   return result;
 }
-function workId(title, taken2) {
+function workId(title, taken) {
   const base = title.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "work";
   let id = base;
-  for (let n = 2; taken2.includes(id); n++) id = `${base}-${n}`;
+  for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
   return id;
 }
 var ProjectSettingsModal = class extends import_obsidian10.Modal {
@@ -2836,7 +3123,7 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
     this.busy = false;
     this.closed = false;
     this.zotero = isRecord(report.zotero) ? { ...report.zotero } : {};
-    this.library = text(this.zotero.library) || "users/0";
+    this.library = text2(this.zotero.library) || "users/0";
     this.catalog = report;
     this.works = records(report.works).map((work) => ({ ...work }));
     this.savedWorks = new Set(this.works);
@@ -2856,7 +3143,7 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
     this.contentEl.empty();
   }
   collection() {
-    const key = text(this.zotero.collection_key);
+    const key = text2(this.zotero.collection_key);
     return zoteroKey.test(key) ? key : "";
   }
   async loadCollections(thenPapers) {
@@ -2873,7 +3160,7 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
     await this.run(async () => {
       try {
         const report = await this.readPapers({
-          library: text(this.zotero.library),
+          library: text2(this.zotero.library),
           collection,
           subcollections: this.zotero.include_subcollections === true
         });
@@ -2890,7 +3177,7 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
     this.papers = records(report.literature);
     const full = new Set(list(this.report.full)), opening = new Set(list(this.report.summary_only)), skip = new Set(list(this.report.skip));
     for (const row of this.papers) {
-      const key = text(row.key);
+      const key = text2(row.key);
       if (this.seen.has(key)) continue;
       this.seen.add(key);
       if (skip.has(key)) continue;
@@ -2925,12 +3212,12 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
       el.createEl("p", { text: "The configuration no longer matches the collection this vault was built from. Choose the original library, collection and subcollection setting." });
     }
     const choices = records(this.catalog.collections);
-    const sameLibrary = text(this.catalog.collection_library) === text(this.zotero.library);
+    const sameLibrary = text2(this.catalog.collection_library) === text2(this.zotero.library);
     const selected = sameLibrary ? this.collection() : "";
     new import_obsidian10.Setting(el).setName("Collection").setDesc("Zotero must be open, with \u201CAllow other applications to communicate with Zotero\u201D enabled in its advanced settings.").addDropdown((input) => {
       input.addOption("", "Choose a collection");
       if (selected && !choices.some((row) => row.key === selected)) input.addOption(selected, selected);
-      for (const row of choices) input.addOption(text(row.key), text(row.name));
+      for (const row of choices) input.addOption(text2(row.key), text2(row.name));
       input.setValue(selected).setDisabled(locked || this.busy || !choices.length).onChange((value) => {
         this.zotero.collection_key = value;
         this.zotero.library = this.catalog.collection_library;
@@ -2982,10 +3269,10 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
       this.limit = pageSize;
       refresh();
     })).addButton((button2) => button2.setButtonText("Tick all found").setDisabled(this.busy).onClick(() => {
-      for (const row of this.matches()) if (!this.chosen.has(text(row.key))) this.chosen.set(text(row.key), row.tagged === true ? "opening" : "full");
+      for (const row of this.matches()) if (!this.chosen.has(text2(row.key))) this.chosen.set(text2(row.key), row.tagged === true ? "opening" : "full");
       refresh();
     })).addButton((button2) => button2.setButtonText("Untick all found").setDisabled(this.busy).onClick(() => {
-      for (const row of this.matches()) this.chosen.delete(text(row.key));
+      for (const row of this.matches()) this.chosen.delete(text2(row.key));
       refresh();
     })).addButton((button2) => button2.setButtonText("Reload papers").setDisabled(this.busy).onClick(() => {
       void this.loadPapers();
@@ -2996,16 +3283,16 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
     }));
   }
   summary() {
-    const here = this.papers.filter((row) => this.chosen.has(text(row.key)));
+    const here = this.papers.filter((row) => this.chosen.has(text2(row.key)));
     const unread = here.filter((row) => !row.read_as).length;
     return `${here.length} of ${plural(this.papers.length, "paper")} ticked${unread ? `; the next Update reads ${unread}` : ""}.`;
   }
   matches() {
     const words = this.filter.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     return this.papers.filter((row) => {
-      const ticked = this.chosen.has(text(row.key));
+      const ticked = this.chosen.has(text2(row.key));
       if (this.shown !== "all" && ticked !== (this.shown === "chosen")) return false;
-      const all = [row.title, row.byline, row.key].map(text).join(" ").toLocaleLowerCase();
+      const all = [row.title, row.byline, row.key].map(text2).join(" ").toLocaleLowerCase();
       return words.every((word) => all.includes(word));
     });
   }
@@ -3014,9 +3301,9 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
     el.empty();
     const matches = this.matches();
     for (const row of matches.slice(0, this.limit)) {
-      const key = text(row.key), reading = this.chosen.get(key);
+      const key = text2(row.key), reading = this.chosen.get(key);
       const state = row.read_as === "full" ? "read" : row.read_as === "summary_only" ? "opening pages read" : "";
-      const setting = new import_obsidian10.Setting(el).setName(text(row.title) || key).setDesc([text(row.byline), state, row.tagged === true ? "tagged for opening pages in Zotero" : ""].filter(Boolean).join(" \xB7 "));
+      const setting = new import_obsidian10.Setting(el).setName(text2(row.title) || key).setDesc([text2(row.byline), state, row.tagged === true ? "tagged for opening pages in Zotero" : ""].filter(Boolean).join(" \xB7 "));
       if (reading) {
         setting.addDropdown((input) => input.addOption("full", "Read completely").addOption("opening", "Only opening pages").setValue(reading).setDisabled(this.busy).onChange((value) => {
           this.chosen.set(key, value);
@@ -3045,8 +3332,8 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
       }));
     }
     for (const [index, work] of this.works.entries()) {
-      const group = section(el, text(work.title) || `New work ${index + 1}`, this.expanded, `work ${index}`);
-      const field = (key, name, description = "") => new import_obsidian10.Setting(group).setName(name).setDesc(description).addText((input) => input.setValue(text(work[key])).setDisabled(this.busy).onChange((value) => {
+      const group = section(el, text2(work.title) || `New work ${index + 1}`, this.expanded, `work ${index}`);
+      const field = (key, name, description = "") => new import_obsidian10.Setting(group).setName(name).setDesc(description).addText((input) => input.setValue(text2(work[key])).setDisabled(this.busy).onChange((value) => {
         if (value.trim() || key !== "macros_path") work[key] = value.trim();
         else delete work[key];
       }));
@@ -3072,14 +3359,14 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
     el.createEl("p", { text: "Reads pages without selectable text with Tesseract on this computer; nothing is uploaded. Recognized text is marked as such in the notes, and figures are not interpreted." });
     const check = isRecord(this.report.ocr_check) ? this.report.ocr_check : {};
     const languages = list(check.languages);
-    el.createEl("p", { text: typeof check.error === "string" ? `Tesseract cannot be used: ${redact(check.error)}` : `Tesseract found at ${text(check.executable)}. Languages: ${languages.join(", ") || "none"}.` });
+    el.createEl("p", { text: typeof check.error === "string" ? `Tesseract cannot be used: ${redact(check.error)}` : `Tesseract found at ${text2(check.executable)}. Languages: ${languages.join(", ") || "none"}.` });
     const documents = records(this.report.ocr_documents);
     if (documents.length) {
       el.createEl("p", { text: "Documents with such pages:" });
       const rows = el.createEl("ul");
       for (const row of documents) {
         const missing = Number(row.missing_pages) || 0, recognized = Number(row.ocr_pages) || 0;
-        rows.createEl("li", { text: `${text(row.title)}: ${[missing ? `${plural(missing, "page")} not read` : "", recognized ? `${recognized} read by OCR` : ""].filter(Boolean).join(", ")}` });
+        rows.createEl("li", { text: `${text2(row.title)}: ${[missing ? `${plural(missing, "page")} not read` : "", recognized ? `${recognized} read by OCR` : ""].filter(Boolean).join(", ")}` });
       }
     }
     new import_obsidian10.Setting(el).setName("Use OCR").setDesc("A long scanned book can take many minutes the first time.").addToggle((input) => input.setValue(ocr.enabled === true).setDisabled(this.busy).onChange((value) => {
@@ -3091,7 +3378,7 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
       ["dpi", "Resolution (DPI)", "Up to 600; higher reads small print better and takes longer."],
       ["timeout_seconds", "Time limit per page (seconds)", ""]
     ]) {
-      new import_obsidian10.Setting(el).setName(name).setDesc(description).addText((input) => input.setValue(text(ocr[key])).setDisabled(this.busy).onChange((value) => {
+      new import_obsidian10.Setting(el).setName(name).setDesc(description).addText((input) => input.setValue(text2(ocr[key])).setDisabled(this.busy).onChange((value) => {
         ocr[key] = value.trim();
       }));
     }
@@ -3104,12 +3391,12 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
     };
     const works = this.works.map((work) => ({ ...work }));
     for (const [index, work] of works.entries()) {
-      if (!text(work.title) || !text(work.source_path)) throw new Error(`Give work ${index + 1} a title and a file, or remove it.`);
-      if (/\.pdf$/i.test(text(work.source_path))) work.source_type = "pdf";
-      else if (/\.tex$/i.test(text(work.source_path))) work.source_type = "latex";
-      else throw new Error(`${text(work.title)}: choose a .tex or .pdf file.`);
+      if (!text2(work.title) || !text2(work.source_path)) throw new Error(`Give work ${index + 1} a title and a file, or remove it.`);
+      if (/\.pdf$/i.test(text2(work.source_path))) work.source_type = "pdf";
+      else if (/\.tex$/i.test(text2(work.source_path))) work.source_type = "latex";
+      else throw new Error(`${text2(work.title)}: choose a .tex or .pdf file.`);
       if (!this.savedWorks.has(this.works[index])) {
-        work.id = workId(text(work.title), works.filter((other) => other !== work).map((other) => text(other.id)));
+        work.id = workId(text2(work.title), works.filter((other) => other !== work).map((other) => text2(other.id)));
       }
     }
     const before = isRecord(this.report.zotero) ? this.report.zotero : {};
@@ -3126,8 +3413,8 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
       include_new: this.includeNew,
       ocr: {
         enabled: this.ocr.enabled === true,
-        executable: text(this.ocr.executable),
-        language: text(this.ocr.language),
+        executable: text2(this.ocr.executable),
+        language: text2(this.ocr.language),
         dpi: whole(this.ocr.dpi, "Resolution", 600),
         timeout_seconds: whole(this.ocr.timeout_seconds, "Time limit per page")
       }
@@ -3139,7 +3426,7 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
       done = !!await this.save(this.request());
     });
     if (!done) return;
-    const count = this.papers.filter((row) => this.chosen.has(text(row.key))).length;
+    const count = this.papers.filter((row) => this.chosen.has(text2(row.key))).length;
     new import_obsidian10.Notice(this.collection() ? `Project saved: ${plural(count, "paper")} chosen.` : "Saved. Choose a Zotero collection to start reading papers.");
     this.close();
     this.saved?.();
@@ -3162,7 +3449,7 @@ var ProjectSettingsModal = class extends import_obsidian10.Modal {
 // src/reviews.ts
 var import_obsidian11 = require("obsidian");
 var REVIEW_VIEW = "research-vault-reviews";
-var text2 = (value) => typeof value === "string" ? value : "";
+var text3 = (value) => typeof value === "string" ? value : "";
 var records2 = (value) => Array.isArray(value) ? value.filter(isRecord) : [];
 var strings2 = (value) => Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
 var plural2 = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -3171,22 +3458,22 @@ var linksOf = (review) => records2(review.kind === "concept" ? review.uses : rev
 function draftOf(review) {
   const items = review.kind === "concept" ? statements(review) : records2(review.ideas);
   return {
-    title: text2(review.title),
-    gist: text2(review.gist),
-    items: new Set(items.map((item) => text2(item.id))),
+    title: text3(review.title),
+    gist: text3(review.gist),
+    items: new Set(items.map((item) => text3(item.id))),
     texts: /* @__PURE__ */ new Map(),
-    links: new Set(linksOf(review).map((link) => text2(link.id))),
-    related: new Set(records2(review.related).map((link) => text2(link.id))),
+    links: new Set(linksOf(review).map((link) => text3(link.id))),
+    related: new Set(records2(review.related).map((link) => text3(link.id))),
     questions: new Set(strings2(review.questions)),
-    investigations: records2(review.central_questions).filter((q) => q.suggested === true).map((q) => text2(q.note)),
+    investigations: records2(review.central_questions).filter((q) => q.suggested === true).map((q) => text3(q.note)),
     topics: strings2(review.topics).join(", ")
   };
 }
 function decisionOf(review, draft) {
-  const kept = (rows, set) => rows.map((row) => text2(row.id)).filter((id) => set.has(id));
+  const kept = (rows, set) => rows.map((row) => text3(row.id)).filter((id) => set.has(id));
   const decision = { id: review.id, decision: "approved" };
   if (review.kind === "links") return { ...decision, links: kept(records2(review.links), draft.links) };
-  const edited = (rows) => Object.fromEntries(rows.map((row) => [text2(row.id), draft.texts.get(text2(row.id))]).filter((row) => row[1] !== void 0 && draft.items.has(row[0])));
+  const edited = (rows) => Object.fromEntries(rows.map((row) => [text3(row.id), draft.texts.get(text3(row.id))]).filter((row) => row[1] !== void 0 && draft.items.has(row[0])));
   if (review.kind === "concept") {
     return {
       ...decision,
@@ -3202,7 +3489,7 @@ function decisionOf(review, draft) {
     gist: draft.gist,
     ideas: kept(records2(review.ideas), draft.items),
     idea_texts: edited(records2(review.ideas)),
-    links: records2(review.links).filter((link) => draft.links.has(text2(link.id)) && draft.items.has(text2(link.idea))).map((link) => text2(link.id)),
+    links: records2(review.links).filter((link) => draft.links.has(text3(link.id)) && draft.items.has(text3(link.idea))).map((link) => text3(link.id)),
     questions: strings2(review.questions).filter((question) => draft.questions.has(question)),
     central_questions: draft.investigations,
     topics: draft.topics.split(",").map((topic) => topic.trim()).filter(Boolean)
@@ -3249,13 +3536,13 @@ var ReviewsView = class extends import_obsidian11.ItemView {
   /** Shows the pending reviews; edits of those still pending are kept. */
   show(report) {
     this.reviews = records2(report.reviews);
-    const ids = new Set(this.reviews.map((review) => text2(review.id)));
+    const ids = new Set(this.reviews.map((review) => text3(review.id)));
     for (const id of [...this.drafts.keys()]) if (!ids.has(id)) this.drafts.delete(id);
-    if (!this.open || !ids.has(this.open)) this.open = this.reviews.length ? text2(this.reviews[0].id) : void 0;
+    if (!this.open || !ids.has(this.open)) this.open = this.reviews.length ? text3(this.reviews[0].id) : void 0;
     this.render();
   }
   draft(review) {
-    const id = text2(review.id);
+    const id = text3(review.id);
     let draft = this.drafts.get(id);
     if (!draft) this.drafts.set(id, draft = draftOf(review));
     return draft;
@@ -3309,11 +3596,11 @@ var ReviewsView = class extends import_obsidian11.ItemView {
     }
   }
   card(parent, review) {
-    const id = text2(review.id), open = this.open === id;
+    const id = text3(review.id), open = this.open === id;
     const card = parent.createDiv({ cls: `research-vault-review${open ? " is-open" : ""}` });
-    const prefix = review.kind === "concept" ? { new: "New concept: ", lead: "Your lead: ", update: "Addition to " }[text2(review.mode)] ?? "" : "";
-    const title = card.createEl("button", { text: `${open ? "\u25BE" : "\u25B8"} ${prefix}${text2(review.title)}`, cls: "research-vault-review-title" });
-    if (text2(review.label) && review.label !== review.title) title.createEl("small", { text: ` ${text2(review.label)}` });
+    const prefix = review.kind === "concept" ? { new: "New concept: ", lead: "Your lead: ", update: "Addition to " }[text3(review.mode)] ?? "" : "";
+    const title = card.createEl("button", { text: `${open ? "\u25BE" : "\u25B8"} ${prefix}${text3(review.title)}`, cls: "research-vault-review-title" });
+    if (text3(review.label) && review.label !== review.title) title.createEl("small", { text: ` ${text3(review.label)}` });
     title.addEventListener("click", () => {
       this.open = open ? void 0 : id;
       this.render();
@@ -3367,18 +3654,18 @@ var ReviewsView = class extends import_obsidian11.ItemView {
   }
   link(parent, link, checked, change, from = "") {
     const target = isRecord(link.target) ? link.target : {};
-    const body = this.tick(parent, checked, `Link to ${text2(target.label)}`, change);
+    const body = this.tick(parent, checked, `Link to ${text3(target.label)}`, change);
     const line2 = body.createEl("p");
     line2.createEl("span", { text: `${from}\u2192 ` });
-    line2.createEl("em", { text: text2(link.relation) });
-    line2.createEl("strong", { text: ` ${text2(target.label)}` });
+    line2.createEl("em", { text: text3(link.relation) });
+    line2.createEl("strong", { text: ` ${text3(target.label)}` });
     if (target.waiting === true) line2.createEl("small", { text: " (added once that draft is approved)" });
-    if (text2(target.text)) markdown(this.app, text2(target.text), body.createDiv({ cls: "research-vault-quote" }), "", this);
-    markdown(this.app, text2(link.explanation), body.createDiv({ cls: "setting-item-description" }), "", this);
+    if (text3(target.text)) markdown(this.app, text3(target.text), body.createDiv({ cls: "research-vault-quote" }), "", this);
+    markdown(this.app, text3(link.explanation), body.createDiv({ cls: "setting-item-description" }), "", this);
   }
   paper(card, review) {
-    const id = text2(review.id), draft = this.draft(review), whole = review.kind === "paper";
-    const note = text2(review.note);
+    const id = text3(review.id), draft = this.draft(review), whole = review.kind === "paper";
+    const note = text3(review.note);
     if (whole && review.replaces === true) card.createEl("p", { text: "A new reading. Approving replaces the gist and core ideas in the note; \u201CYour additions\u201D stay.", cls: "research-vault-warning" });
     if ((!whole || review.replaces === true) && note) {
       const open = card.createEl("button", { text: "Open note" });
@@ -3390,26 +3677,26 @@ var ReviewsView = class extends import_obsidian11.ItemView {
         draft.gist = value;
       });
     }
-    if (text2(review.coverage)) card.createEl("p", { text: text2(review.coverage), cls: "research-vault-warning" });
+    if (text3(review.coverage)) card.createEl("p", { text: text3(review.coverage), cls: "research-vault-warning" });
     card.createEl("h4", { text: whole ? "Core ideas" : "Ideas and their new links" });
     const links = records2(review.links);
     for (const idea of records2(review.ideas)) {
-      const key = text2(idea.id), own = links.filter((link) => link.idea === idea.id), kept = draft.items.has(key);
+      const key = text3(idea.id), own = links.filter((link) => link.idea === idea.id), kept = draft.items.has(key);
       if (!whole && !own.length) continue;
       const body = whole ? this.tick(card, kept, "Keep this idea", (value) => {
         if (value) draft.items.add(key);
         else draft.items.delete(key);
       }) : card.createDiv({ cls: "research-vault-choice-body" });
-      const shown = draft.texts.get(key) ?? text2(idea.text);
+      const shown = draft.texts.get(key) ?? text3(idea.text);
       if (whole) this.editable(body, `${id} ${key}`, shown, (value) => {
         draft.texts.set(key, value);
       });
       else markdown(this.app, shown, body.createDiv(), "", this);
       const sources = body.createEl("small");
       for (const reference of records2(idea.references)) {
-        const url = text2(reference.url);
-        if (/^zotero:\/\//.test(url)) sources.createEl("a", { text: text2(reference.label), href: url });
-        else sources.createEl("span", { text: text2(reference.label) });
+        const url = text3(reference.url);
+        if (/^zotero:\/\//.test(url)) sources.createEl("a", { text: text3(reference.label), href: url });
+        else sources.createEl("span", { text: text3(reference.label) });
         sources.createEl("span", { text: " " });
       }
       if (idea.unverified === true) {
@@ -3418,7 +3705,7 @@ var ReviewsView = class extends import_obsidian11.ItemView {
       }
       if (kept || !whole) {
         for (const link of own) {
-          const linkId = text2(link.id);
+          const linkId = text3(link.id);
           this.link(body, link, draft.links.has(linkId), (value) => {
             if (value) draft.links.add(linkId);
             else draft.links.delete(linkId);
@@ -3444,7 +3731,7 @@ var ReviewsView = class extends import_obsidian11.ItemView {
       card.createEl("h4", { text: "Your central questions" });
       new import_obsidian11.Setting(card).setName("Main question").setDesc("Gives this entry its color in the Research Log.").addDropdown((input) => {
         input.addOption("", "None");
-        for (const question of central) input.addOption(text2(question.note), text2(question.title));
+        for (const question of central) input.addOption(text3(question.note), text3(question.title));
         input.setValue(draft.investigations[0] ?? "").onChange((value) => {
           const rest = draft.investigations.slice(1).filter((note2) => note2 !== value);
           draft.investigations = value ? [value, ...rest] : [];
@@ -3454,10 +3741,10 @@ var ReviewsView = class extends import_obsidian11.ItemView {
       const main = draft.investigations[0];
       if (main) {
         for (const question of central.filter((row) => row.note !== main)) {
-          const path3 = text2(question.note);
-          this.tick(card, draft.investigations.includes(path3), `Also: ${text2(question.title)}`, (value) => {
+          const path3 = text3(question.note);
+          this.tick(card, draft.investigations.includes(path3), `Also: ${text3(question.title)}`, (value) => {
             draft.investigations = value ? [...draft.investigations, path3] : draft.investigations.filter((note2) => note2 !== path3);
-          }).setText(`Also: ${text2(question.title)}`);
+          }).setText(`Also: ${text3(question.title)}`);
         }
       }
     }
@@ -3466,7 +3753,7 @@ var ReviewsView = class extends import_obsidian11.ItemView {
     }));
   }
   concept(card, review) {
-    const id = text2(review.id), draft = this.draft(review);
+    const id = text3(review.id), draft = this.draft(review);
     if (review.mode === "new") {
       new import_obsidian11.Setting(card).setName("Name").addText((input) => input.setValue(draft.title).onChange((value) => {
         draft.title = value;
@@ -3475,17 +3762,17 @@ var ReviewsView = class extends import_obsidian11.ItemView {
     for (const section2 of records2(review.sections)) {
       const rows = records2(section2.statements);
       if (!rows.length) continue;
-      card.createEl("h4", { text: text2(section2.title) });
+      card.createEl("h4", { text: text3(section2.title) });
       for (const statement2 of rows) {
-        const key = text2(statement2.id);
+        const key = text3(statement2.id);
         const body = this.tick(card, draft.items.has(key), "Keep this statement", (value) => {
           if (value) draft.items.add(key);
           else draft.items.delete(key);
         });
-        this.editable(body, `${id} ${key}`, draft.texts.get(key) ?? text2(statement2.text), (value) => {
+        this.editable(body, `${id} ${key}`, draft.texts.get(key) ?? text3(statement2.text), (value) => {
           draft.texts.set(key, value);
         });
-        body.createEl("small", { text: `From ${records2(statement2.sources).map((source) => text2(source.label)).join("; ")}` });
+        body.createEl("small", { text: `From ${records2(statement2.sources).map((source) => text3(source.label)).join("; ")}` });
       }
     }
     const change = (set, key) => (value) => {
@@ -3495,13 +3782,13 @@ var ReviewsView = class extends import_obsidian11.ItemView {
     const uses = records2(review.uses);
     if (uses.length) card.createEl("h4", { text: "Links from the works that use it" });
     for (const use of uses) {
-      const key = text2(use.id);
-      this.link(card, use, draft.links.has(key), change(draft.links, key), `${text2(use.from)}: \u201C${text2(use.text)}\u201D `);
+      const key = text3(use.id);
+      this.link(card, use, draft.links.has(key), change(draft.links, key), `${text3(use.from)}: \u201C${text3(use.text)}\u201D `);
     }
     const related = records2(review.related);
     if (related.length) card.createEl("h4", { text: "Related concepts" });
     for (const link of related) {
-      const key = text2(link.id);
+      const key = text3(link.id);
       this.link(card, link, draft.related.has(key), change(draft.related, key));
     }
   }
@@ -3589,10 +3876,10 @@ var ResearchView = class extends import_obsidian12.ItemView {
     const next = nextStep(state), setUp = !!state.vaultStatus && state.vaultStatus !== "needs_setup";
     const reviews = state.counts?.reviews ?? 0;
     const steps = el.createEl("ol", { cls: "research-vault-steps" });
-    const step = (name, text3, label, id, primary, disabled = busy) => {
+    const step = (name, text4, label, id, primary, disabled = busy) => {
       const row = steps.createEl("li");
       row.createEl("strong", { text: name });
-      row.createEl("p", { text: text3, cls: "setting-item-description" });
+      row.createEl("p", { text: text4, cls: "setting-item-description" });
       this.button(row, label, () => plugin.command(id), disabled, primary);
     };
     step(`Project Setup${setUp ? " \u2713" : ""}`, "Choose the Zotero collection and the papers to read; add your own works.", "Project Setup", "project-settings", next === "setup");
@@ -3844,7 +4131,7 @@ ${about.trim()}
     }).open();
   }
   /** Adds a note of the user's; an existing one is opened, never replaced. */
-  async createNote(folder, title, text3) {
+  async createNote(folder, title, text4) {
     const { vault } = this.app, note = `${folder}/${noteName(title)}.md`;
     try {
       if (!vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
@@ -3854,7 +4141,7 @@ ${about.trim()}
         this.openNote(existing.path);
         return;
       }
-      await vault.create(note, text3);
+      await vault.create(note, text4);
       new import_obsidian12.Notice(`Added ${note}.`);
       const view = this.app.workspace.getLeavesOfType(LOG_VIEW)[0]?.view;
       if (view instanceof LogView) {
@@ -4042,7 +4329,7 @@ var ResearchSettingTab = class extends import_obsidian12.PluginSettingTab {
       ["python", "Python executable", "Blank uses the virtual environment of this vault. A path only, without arguments; in WSL a Linux path.", defaultPython(settings, process.platform)],
       ["script", "Command script", "Blank uses scripts/research.py.", "scripts/research.py"]
     ]) {
-      new import_obsidian12.Setting(el).setName(name).setDesc(description).addText((text3) => text3.setPlaceholder(placeholder).setValue(settings[key]).onChange(async (value) => {
+      new import_obsidian12.Setting(el).setName(name).setDesc(description).addText((text4) => text4.setPlaceholder(placeholder).setValue(settings[key]).onChange(async (value) => {
         settings[key] = value;
         await plugin.saveSettings();
       }));
@@ -4058,7 +4345,7 @@ var ResearchSettingTab = class extends import_obsidian12.PluginSettingTab {
         await plugin.saveSettings();
       }));
     }
-    new import_obsidian12.Setting(el).setName("Lines of output kept in the sidebar").setDesc("20 to 2000. Complete reports stay in .pipeline/logs.").addText((text3) => text3.setValue(String(settings.maxLogLines)).onChange(async (value) => {
+    new import_obsidian12.Setting(el).setName("Lines of output kept in the sidebar").setDesc("20 to 2000. Complete reports stay in .pipeline/logs.").addText((text4) => text4.setValue(String(settings.maxLogLines)).onChange(async (value) => {
       const max = Number(value);
       if (Number.isInteger(max) && max >= 20 && max <= 2e3) {
         settings.maxLogLines = max;

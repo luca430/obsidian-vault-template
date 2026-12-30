@@ -8,7 +8,7 @@ import Plugin, { COMMANDS, ResearchSettingTab, ResearchView, nextStep } from '..
 import { leadNote, noteName } from '../src/dialogs';
 import { ProjectSettingsModal, paperLists, workId } from '../src/project-settings';
 import { IconPicker } from '../src/log/appearance';
-import { setSizes } from '../src/log/layout';
+import { setSizes } from '../src/log/hex';
 import { defaultLook } from '../src/log/look';
 import { RecordValue, isRecord } from '../src/protocol';
 import { loadSettings } from '../src/settings';

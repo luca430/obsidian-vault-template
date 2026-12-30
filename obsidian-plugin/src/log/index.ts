@@ -1,7 +1,8 @@
 import { App, TAbstractFile, TFile, parseYaml } from 'obsidian';
 import { isRecord } from '../protocol';
 import { Filters, Group, Log, Parsed, Sort, buildLog, kindOf, noFilters, parseNote, splitNote } from './model';
-import { CELL, FIRST_CELL, Places, Point, setSizes } from './layout';
+import { HEX, Point, freeNear, setSizes } from './hex';
+import { Places } from './layout';
 import { Look, PALETTE, css, defaultLook, isColor } from './look';
 import { LINES } from './relations';
 
@@ -17,8 +18,8 @@ export interface LogState {
   // How the network stands, and the places of the cards when grouped by question.
   arrange: 'links' | 'question';
   areas: Places;
-  // The grid the places were made for.
-  cell: Point;
+  // The distance between hexagons the places were made for.
+  pitch: number;
   legend: boolean;
   // The relations whose lines are not drawn.
   hidden: string[];
@@ -30,25 +31,36 @@ export interface LogState {
   colors: Record<string, number | string>;
 }
 export const emptyState = (): LogState => ({
-  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, arrange: 'links', areas: {}, cell: { ...CELL }, legend: true, hidden: [], viewed: {}, colors: {},
+  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, arrange: 'links', areas: {}, pitch: HEX.pitch, legend: true, hidden: [], viewed: {}, colors: {},
 });
 export const COLORS = Object.keys(PALETTE).filter(name => name !== 'gray');
 
-/** Spreads the places over the current grid: the same picture with other gaps. */
+/** Spreads the places over the current hexagons: the same picture with other gaps. */
 function regrid(state: LogState): void {
-  const x = CELL.x / state.cell.x, y = CELL.y / state.cell.y;
-  if (x === 1 && y === 1) return;
+  if (state.pitch === HEX.pitch) return;
   for (const key of ['places', 'areas'] as const) {
-    state[key] = Object.fromEntries(Object.entries(state[key]).map(([path, place]) => [path, { ...place, x: place.x * x, y: place.y * y }]));
+    const old = state.pitch;
+    state[key] = Object.fromEntries(Object.entries(state[key]).map(([path, place]) => [path, { ...place, x: place.x * HEX.pitch / old, y: place.y * HEX.pitch / old }]));
   }
-  state.cell = { ...CELL }; state.camera = undefined;
+  state.pitch = HEX.pitch; state.camera = undefined;
+}
+
+// The square grid of states saved before the grid itself was saved with them.
+const FIRST_CELL = { x: 250, y: 126 };
+/** Moves cards from a square grid to the nearest hexagons, in about the same picture; those
+ * the user moved choose first. */
+function fromSquares(places: Places, cell: Point): Places {
+  const scale = HEX.pitch * Math.sqrt(Math.sqrt(3) / 2 / (cell.x * cell.y)), result: Places = {};
+  const order = Object.entries(places).sort(([a, p], [b, q]) => Number(!!q.pinned) - Number(!!p.pinned) || p.y - q.y || p.x - q.x || a.localeCompare(b));
+  for (const [path, place] of order) result[path] = { ...freeNear(Object.values(result), { x: place.x * scale, y: place.y * scale }), ...(place.pinned ? { pinned: true } : {}) };
+  return result;
 }
 
 function readPlaces(value: unknown): Places {
   const places: Places = {};
   if (isRecord(value)) for (const [path, place] of Object.entries(value)) {
     if (!isRecord(place) || !Number.isFinite(place.x) || !Number.isFinite(place.y)) continue;
-    places[path] = { x: Number(place.x), y: Number(place.y), ...(place.pinned === true ? { pinned: true } : {}), ...(typeof place.group === 'string' ? { group: place.group } : {}) };
+    places[path] = { x: Number(place.x), y: Number(place.y), ...(place.pinned === true ? { pinned: true } : {}), ...(Array.isArray(place.groups) ? { groups: place.groups.filter((group): group is string => typeof group === 'string') } : {}) };
   }
   return places;
 }
@@ -74,9 +86,16 @@ export function readState(value: unknown): LogState {
   }
   if (value.legend === false) state.legend = false;
   if (Array.isArray(value.hidden)) { const hidden: unknown[] = value.hidden; state.hidden = LINES.map(([relation]) => relation).filter(relation => hidden.includes(relation)); }
-  const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every(n => Number.isFinite(n) && Number(n) > 0);
-  state.cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : { ...FIRST_CELL };
   state.places = readPlaces(value.places); state.areas = readPlaces(value.areas);
+  if (Number.isFinite(value.pitch) && Number(value.pitch) > 0) state.pitch = Number(value.pitch);
+  else {
+    const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every(n => Number.isFinite(n) && Number(n) > 0);
+    const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;
+    state.places = fromSquares(state.places, cell);
+    // Regions that can overlap need a new map; only what the user put somewhere stays there.
+    state.areas = fromSquares(Object.fromEntries(Object.entries(state.areas).filter(([, place]) => place.pinned)), cell);
+    state.camera = undefined;
+  }
   if (value.arrange === 'question') state.arrange = 'question';
   if (isRecord(value.viewed)) for (const [path, version] of Object.entries(value.viewed)) if (typeof version === 'string') state.viewed[path] = version;
   if (isRecord(value.colors)) for (const [path, color] of Object.entries(value.colors)) if (Number.isInteger(color)) state.colors[path] = Number(color); else if (isColor(color)) state.colors[path] = color;
@@ -135,7 +154,7 @@ export class LogStore {
     for (const table of [this.state.places, this.state.areas, this.state.viewed, this.state.colors] as Record<string, unknown>[]) {
       if (old in table) { table[file.path] = table[old]; delete table[old]; }
     }
-    for (const place of Object.values(this.state.areas)) if (place.group === old) place.group = file.path;
+    for (const place of Object.values(this.state.areas)) if (place.groups) place.groups = place.groups.map(group => group === old ? file.path : group);
     if (this.state.selected === old) this.state.selected = file.path;
     if (this.state.filters.investigation === old) this.state.filters.investigation = file.path;
     if (this.loaded) this.save();

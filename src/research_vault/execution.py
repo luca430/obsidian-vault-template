@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import uuid
+from pathlib import Path
 
 from .storage import VaultError, atomic, inside, lock, now, read_json
 
@@ -45,6 +46,13 @@ def launch(config, retry=False, reread=()):
         command.extend(["--reread", identity])
     if config.provider_override:
         command.extend(["--provider", config.provider_override])
+    # The child imports this same package, also when the vault was renamed after installation.
+    package = str(Path(__file__).resolve().parents[1])
+    inherited = os.environ.get("PYTHONPATH")
+    environment = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join([package, inherited] if inherited else [package]),
+    }
     options = (
         {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS}
         if os.name == "nt"
@@ -55,6 +63,7 @@ def launch(config, retry=False, reread=()):
             process = subprocess.Popen(
                 command,
                 cwd=config.root,
+                env=environment,
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=subprocess.STDOUT,

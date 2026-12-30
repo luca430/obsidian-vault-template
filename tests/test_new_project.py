@@ -174,3 +174,23 @@ def test_new_project_creates_nothing_when_python_lacks_venv(tmp_path, monkeypatc
     with pytest.raises(SystemExit, match="python3-venv"):
         module.main()
     assert not (tmp_path / "vault").exists()
+
+
+@pytest.mark.parametrize("script", ["research.py", "restore_backup.py"])
+def test_scripts_use_the_package_beside_them_after_a_rename(tmp_path, script):
+    """The environment running the tests has the package of another folder installed."""
+    root = tmp_path / "Renamed vault"
+    for name in ("scripts", "src"):
+        shutil.copytree(REPO / name, root / name, ignore=shutil.ignore_patterns("__pycache__"))
+    code = (
+        "import runpy, sys; runpy.run_path(sys.argv[1]); "
+        "import research_vault; print(research_vault.__file__)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(root / "scripts" / script)],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )
+    assert result.returncode == 0, result.stderr
+    assert Path(result.stdout.strip()).resolve().is_relative_to(root.resolve())

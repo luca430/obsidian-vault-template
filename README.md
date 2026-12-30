@@ -368,7 +368,8 @@ sorting. **Network** shows them as cards joined by their links. Both share the
 selection, the filters and the panel on the right, which shows the selected note with its
 formulas and the notes that link to it.
 
-- Color is the main central question, the icon is the type, a badge is the status: *lead*
+- Every card stands in the middle of a hexagon.
+- Color is the central question, the main one first when a card has several; the icon is the type, a badge is the status: *lead*
   (dashed card), *in progress* or *reviewed*. Change the status in the panel.
 - A dot marks what is new or changed since you last opened it; `?` counts open questions.
 - Each relationship has its own line, explained in the **Legend** in the corner:
@@ -392,14 +393,16 @@ formulas and the notes that link to it.
 - Point at a card or a line to highlight what it connects; the rest fades. Click an empty
   place to clear the selection.
 - Cards never move by themselves. A new card appears next to what it connects to. A card
-  you drag is pinned; **Rearrange all cards** moves only the others.
+  you drag goes to the free hexagon nearest to where you drop it and is pinned;
+  **Rearrange all cards** moves only the others.
 
 The last list above the network chooses how the cards stand. **Arranged by links** keeps
-connected cards together. **Grouped by question** gives each central question an area of its
-own, in the color of the question, with the cards that have it as their main question. Click
-a card to see the name of its question on the right. A card moves to another area only when
-you change its main question, the first one in its `investigations` property. Each
-arrangement remembers its own positions.
+connected cards together. **Grouped by question** draws a map: each central question is a
+region of hexagons with a border in its color. A card with several questions, all those in
+its `investigations` property, stands where their regions overlap. Cards without a question
+stand apart. With many overlaps a region can end up in more than one piece. Click a card to
+see the names of its questions on the right. A card moves to another place on the map only
+when you add or remove one of its questions. Each arrangement remembers its own positions.
 
 **Settings → Research Vault → Research Log appearance** changes how it looks: color, line
 style and arrowhead of each relationship, line thickness, card size and spacing, the icon
@@ -662,6 +665,11 @@ A vault made with `scripts/new_project.py` is a Git clone of the tool:
    `.venv\Scripts\python.exe -m pip install -e .[dev]`).
 4. `scripts/research.py init` with the vault's Python, to add new starter files.
 5. Reload the plugin and run **Check setup**.
+
+**Renaming or moving a vault:** close it in Obsidian, rename the folder, then open the new
+folder as a vault. The plugin and `scripts/` keep working. The shortcuts inside `.venv`
+(`activate`, `pip`) still point at the old folder: step 3 above repairs the package link,
+and `python -m pip` works without them.
 
 **Moving from native Windows to WSL:** create a new Linux `.venv` (never share one
 between Windows and Linux), log in to the agents inside WSL, choose WSL in the plugin
