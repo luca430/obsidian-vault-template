@@ -1,7 +1,7 @@
 import { App, Component, TFile, setIcon } from 'obsidian';
 import { activate, markdown } from '../dom';
 import { LogStore } from './index';
-import { Edge, Entry, KINDS, RELATIONS, STATUSES, Status, arranges, splitNote } from './model';
+import { Connection, Edge, Entry, KINDS, RELATIONS, STATUSES, Status, arranges, splitNote } from './model';
 
 export interface PanelHost {
   app: App;
@@ -11,6 +11,10 @@ export interface PanelHost {
   openNote(path: string): void;
   setStatus(path: string, status: Status): void;
   redraw(): void;
+  // The entry whose link waits for its other end.
+  linking?: string;
+  link(path: string): void;
+  removeLink(connection: Connection): void;
 }
 
 function button(el: HTMLElement, label: string, action: () => void): void {
@@ -53,6 +57,7 @@ export function entryPanel(el: HTMLElement, host: PanelHost, entry: Entry): void
   }
   const actions = head.createDiv({ cls: 'research-vault-controls' });
   button(actions, 'Open note', () => host.openNote(entry.path));
+  if (!arranges(entry.kind)) button(actions, host.linking ? 'Cancel link' : 'Link to…', () => host.link(entry.path));
   if (entry.status) {
     const status = actions.createEl('select', { cls: 'dropdown' });
     status.setAttribute('aria-label', 'Status of this entry');
@@ -64,6 +69,7 @@ export function entryPanel(el: HTMLElement, host: PanelHost, entry: Entry): void
     // Without a place, the card is put back in the region of its topics.
     button(actions, 'Unpin card', () => { delete store.state.map[entry.path]; store.save(); host.redraw(); });
   }
+  if (host.linking) head.createEl('p', { text: 'Now choose the other entry, in the network or in the catalogue. Esc cancels.', cls: 'research-log-linking' });
   const body = el.createDiv({ cls: 'research-log-note' });
   const file = store.note(entry.path);
   if (file instanceof TFile) {
@@ -105,6 +111,9 @@ export function edgePanel(el: HTMLElement, host: PanelHost, edge: Edge): void {
     el.createEl('p', { text: `↓ ${connection.relation || 'mentions'}`, cls: 'research-log-relation' });
     part(connection.target, connection.targetText, connection.target);
     if (connection.explanation) say(el.createDiv({ cls: 'setting-item-description' }), host, connection.explanation, connection.source);
-    button(el.createDiv({ cls: 'research-vault-controls' }), 'Open where it is written', () => host.openNote(connection.source));
+    const actions = el.createDiv({ cls: 'research-vault-controls' });
+    button(actions, 'Open where it is written', () => host.openNote(connection.source));
+    // A mention is part of a sentence; only a stated relationship can be taken out.
+    if (connection.relation) button(actions, 'Remove link', () => host.removeLink(connection));
   }
 }

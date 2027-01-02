@@ -31,6 +31,7 @@ from .documents import new_note_path, papers, personal_notes, stored_reading, wo
 from .inference_errors import AllowanceExhausted, InferenceTimeout, OperationDeferred, RateLimited
 from .operations import deferred_operations
 from .organizing import place_drafts, place_notes, unplaced
+from .own_links import add, carried, remove
 from .paths import environment
 from .processing import Processor
 from .recipes import content_recipe, stage_recipe
@@ -38,7 +39,7 @@ from .runtimes import LLMRunner
 from .sources import coverage_error, inspect_pdf, manuscript, ocr_diagnostics, page_coverage
 from .starter import home_template
 from .storage import VaultError, atomic, digest, inside, now, read_json, replace_section
-from .store import Store, status_of
+from .store import Store, status_of, uses_concept
 from .zotero import Zotero
 
 # What a rejected new reading restores, so that the note and its record stay in step.
@@ -206,7 +207,7 @@ class Pipeline:
         """Why this document is read now, or None. A note the user has is never redone
         because its source or the settings changed: that is only reported."""
         record = store.documents.get(document.identity)
-        if record is None:
+        if record is None or record["status"] == "unread":
             return "new"
         if record.get("withdrawn"):
             return "chosen again"
@@ -337,6 +338,8 @@ class Pipeline:
                 sorted((k, c["status"]) for k, c in store.concepts.items()),
                 self.config.processing("concept_threshold"),
                 [content_recipe(self.config, r) for r in ("vocabulary", "linking", "concepts")],
+                # What the user linked to a concept counts as a use of it.
+                *(k for k, v in sorted(store.state["links"].items()) if uses_concept(v)),
             ]
         )
 
@@ -386,6 +389,8 @@ class Pipeline:
             except VaultError as exc:
                 errors.append(f"Links of {record['label']}: {exc}")
                 links = []
+            if not record.get("drafted"):
+                links = [*carried(store, identity), *links]
             # The summary is reviewable even when its links could not be searched.
             if links or not record.get("drafted"):
                 propose_document(store, identity, links)
@@ -489,7 +494,7 @@ class Pipeline:
                     "coverage": r.get("coverage", ""),
                 }
                 for k, r in sorted(store.documents.items())
-                if not r.get("withdrawn")
+                if not r.get("withdrawn") and r["status"] != "unread"
             ],
             "warnings": store.state["warnings"],
             "usage_by_agent": report.get("usage_by_agent", {}),
@@ -514,6 +519,14 @@ class Pipeline:
         store.save()
         self.log("decide", result)
         return {**result, **listing(store)}
+
+    def link(self, action: str, request) -> dict:
+        """Write or remove a link as the user asked in the Research Log; asks no agent."""
+        store = self.store()
+        result = {"add": add, "remove": remove}[action](store, request)
+        store.save()
+        self.log(f"link {action}", result)
+        return result
 
     # --- diagnostics ------------------------------------------------------------------
 

@@ -1,16 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { App, Element, TFile, WorkspaceLeaf } from 'obsidian';
+import { App, Element, Notice, TFile, WorkspaceLeaf } from 'obsidian';
 import { LogStore, emptyState, readState } from '../src/log/index';
 import { CARD, HEX, Hex, around, freeNear, hexAt, keyOf, outline, placeIn, setSizes } from '../src/log/hex';
 import { Card, Places, arrangeTopics, placeByTopic } from '../src/log/topics';
+import { LinkModal, LinkRequest } from '../src/log/link';
 import { LINES } from '../src/log/relations';
 import { defaultLook, readLook } from '../src/log/look';
 import { border, direct, drawn, labels, middle, route, shape, spread } from '../src/log/lines';
 import { RELATIONS, buildLog, byField, filtering, mainConnection, matching, noFilters, parseNote, plainText } from '../src/log/model';
 import { readable } from '../src/log/panel';
 import { LogHost, LogView } from '../src/log/view';
-import { click, settle, texts, tree } from './helpers';
+import { choose, click, field, settle, texts, tree } from './helpers';
 
 const FIRST = `---
 id: "zotero:AAAA1111"
@@ -69,7 +70,7 @@ test('notes written by Python become entries with typed, explained connections',
   assert.equal(log.entries.get('Concepts/Noise.md')!.status, 'lead');
   assert.equal(log.entries.get('My Notes/idea.md')!.gist, 'Just a thought about Balance.');
   const contradiction = log.edges.find(edge => edge.key.includes('Second'))!;
-  assert.deepEqual(contradiction.connections, [{ source: 'Literature/First.md', target: 'Literature/Second.md', relation: 'contradicts',
+  assert.deepEqual(contradiction.connections, [{ idea: 'i1', source: 'Literature/First.md', target: 'Literature/Second.md', relation: 'contradicts',
     text: 'Balance holds (on average) here.', explanation: '', targetText: 'The balance fails.' }]);
   const balance = log.edges.find(edge => edge.a === 'Concepts/Balance.md' && edge.b === 'Literature/First.md')!;
   assert.equal(balance.connections.length, 3, 'one line for all links of a pair');
@@ -235,7 +236,8 @@ test('an entry is new until opened, and again after its text changes', async () 
 
 test('both modes share selection and filters; cards, lines and the panel follow the notes', async () => {
   const vault = app(), log = await store(vault); const calls: unknown[] = [];
-  const host: LogHost = { openNote: path => { calls.push(path); }, setStatus: (path, status) => { calls.push([path, status]); }, newLead: () => {}, newField: () => {}, newTopic: () => {} };
+  const host: LogHost = { openNote: path => { calls.push(path); }, setStatus: (path, status) => { calls.push([path, status]); }, newLead: () => {}, newField: () => {}, newTopic: () => {},
+    addLink: (from, to) => { calls.push(['link', from.path, to.path]); }, removeLink: connection => { calls.push(['remove', connection]); } };
   const view = new LogView(new WorkspaceLeaf(vault), log as never, host); await view.onOpen(); await view.ready;
   const el = view.contentEl as unknown as Element;
   const labelled = (label: string) => tree(el).find(node => node.attributes['aria-label'] === label
@@ -251,6 +253,8 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   const line = labelled('Author 1998 contradicts Other 2001'); assert.ok(line.classList.contains('is-contradicts'));
   line.events.get('click')!(); await settle();
   assert.ok(texts(el).includes('↓ contradicts') && texts(el).includes('The balance fails.'));
+  click(el, 'Remove link'); const [, removed] = calls.pop() as [string, Record<string, string>];
+  assert.deepEqual([removed.source, removed.target, removed.relation, removed.idea], ['Literature/First.md', 'Literature/Second.md', 'contradicts', 'i1']);
   const near = () => tree(el).filter(node => node.classList.contains('is-near') && node.classList.contains('research-log-line')).length;
   const noise = labelled('Concept: Noise'), other = labelled('Author 1998 contradicts Other 2001');
   assert.equal(near(), 1, 'the selected line');
@@ -305,6 +309,47 @@ test('both modes share selection and filters; cards, lines and the panel follow 
   assert.equal(rows(), 2, 'the catalogue leaves out what the filter excludes'); look('Field', ''); assert.equal(rows(), 6);
   assert.ok(!choices().some(label => /arrange|group|sort/i.test(String(label)))); assert.ok(texts(el).includes('6 of 6'));
   await view.onClose();
+});
+
+test('a link starts at one entry and ends at the next one chosen', async () => {
+  const vault = app(), log = await store(vault), links: string[][] = [];
+  const host = { addLink: (from: { path: string }, to: { path: string }) => { links.push([from.path, to.path]); } } as unknown as LogHost;
+  const view = new LogView(new WorkspaceLeaf(vault), log as never, host); await view.onOpen(); await view.ready;
+  const el = view.contentEl as unknown as Element, said = () => texts(el).some(text => text.startsWith('Now choose the other entry'));
+  const pick = (label: string) => tree(el).find(node => node.events.has('click') && node.attributes['aria-labelledby'] && node.children.some(child => child.text === label))!.events.get('click')!();
+  for (const mode of ['Catalogue', 'Network']) {
+    tree(el).find(node => node.text === mode)!.parentElement!.events.get('click')!(); view.select('Literature/First.md');
+    click(el, 'Link to…'); assert.ok(said()); pick('Concept: Noise');
+    assert.deepEqual(links.splice(0), [['Literature/First.md', 'Concepts/Noise.md']], mode); assert.ok(!said());
+    assert.equal(log.state.selected, 'Literature/First.md', 'the first entry stays in the panel');
+  }
+  click(el, 'Link to…'); click(el, 'Cancel link'); assert.ok(!said());
+  click(el, 'Link to…'); el.events.get('keydown')!({ key: 'Escape' }); assert.ok(!said());
+  pick('Concept: Noise'); assert.deepEqual([links, log.state.selected], [[], 'Concepts/Noise.md']);
+  view.select('Topics/Heat.md'); assert.ok(!texts(el).includes('Link to…'), 'topics arrange entries; they are not linked');
+  await view.onClose();
+});
+
+test('the link window asks for what the note needs, and keeps the choices until it is written', async () => {
+  const { log } = await store(), entry = (path: string) => log.entries.get(path)!; let sent: LinkRequest[] = [], works = true;
+  const open = (from: string, to: string) => { const modal = new LinkModal({} as never, log, entry(from), entry(to), async request => { sent.push(request); return works; }); modal.open(); return modal.contentEl as unknown as Element; };
+  const first = 'Literature/First.md', second = 'Literature/Second.md', balance = 'Concepts/Balance.md';
+  let el = open(first, second); Notice.messages = [];
+  click(el, 'Add link'); choose(el, 'Name', 'Hidden symmetry'); click(el, 'Add link');
+  choose(el, 'Idea of Author 1998 that involves it', 'i1'); click(el, 'Add link');
+  assert.deepEqual([sent, Notice.messages], [[], ['Give the concept a name.', 'Choose an idea of Author 1998.', 'Choose an idea of Other 2001.']]);
+  choose(el, 'Idea of Other 2001 that involves it', 'i2'); choose(el, 'Topic', 'Topics/Heat.md'); choose(el, 'Why', 'Both use it.'); works = false; click(el, 'Add link'); await settle();
+  assert.deepEqual(sent.pop(), { links: [{ source: first, relation: 'applies', explanation: 'Both use it.', idea: 'i1' }, { source: second, relation: 'applies', explanation: 'Both use it.', idea: 'i2' }],
+    concept: { name: 'Hidden symmetry', field: '', topic: 'Topics/Heat.md', why: 'Both use it.' } });
+  assert.equal(field(el, 'Name').value, 'Hidden symmetry', 'a failure keeps the window'); works = true;
+  choose(el, 'Concept', balance); click(el, 'Add link'); await settle();
+  const [known] = sent.splice(0); assert.deepEqual([known.concept, known.links.map(link => link.target)], [undefined, [balance, balance]]); assert.deepEqual(texts(el), [], 'closed');
+  el = open(first, second); choose(el, 'Connection', 'direct'); choose(el, 'Relationship', 'supports'); click(el, 'Swap the two');
+  choose(el, 'Idea of Other 2001 that carries the link', 'i2'); choose(el, 'Idea of Author 1998 it points to', 'i1'); assert.ok(!texts(el).includes('Why')); click(el, 'Add link'); await settle();
+  assert.deepEqual(sent.pop(), { links: [{ source: second, target: first, relation: 'supports', idea: 'i2', target_idea: 'i1' }] });
+  el = open(balance, first); assert.ok(!texts(el).includes('Swap the two') && !texts(el).includes('Connection'), 'a paper points to a concept');
+  choose(el, 'Idea of Author 1998 that carries the link', 'i2'); click(el, 'Add link'); await settle();
+  assert.deepEqual(sent.pop(), { links: [{ source: first, target: balance, relation: 'applies', idea: 'i2' }] });
 });
 
 test('every relation has its own shape, and inverse relations look the same', () => {

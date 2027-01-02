@@ -223,6 +223,34 @@ def insert_link(text: str, block: str, note: str, link: str) -> str | None:
     return text[: match.start()] + line + text[match.end() :]
 
 
+def cut_link(text: str, note: str, relation: str, block: str | None = None) -> str | None:
+    """Take a link out of its bullet, or the whole line when it only states that link.
+
+    None when no such line exists: a link inside the user's own sentences is theirs.
+    """
+    target = rf"\[\[{re.escape(note.removesuffix('.md'))}(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]"
+    mark = rf"\*{re.escape(RELATION_LABELS[relation])}\* {target}"
+    for match in re.finditer(r"^.*$", text, re.M):
+        line = match[0]
+        if block and not re.search(rf"[ \t]\^{re.escape(block)}[ \t]*$", line):
+            continue
+        if re.fullmatch(rf"[ \t]*[-*+] {mark}(?:: .*)?", line):
+            before, after = text[: match.start()].rstrip("\n"), text[match.end() + 1 :]
+            title = before.rpartition("\n")[2].rstrip()
+            emptied = re.match(r"\s*(?:#{1,2} |<!-- managed:end|\Z)", after)
+            if title not in {CONNECTIONS, SECTION_TITLES["related"]} or not emptied:
+                return text[: match.start()] + after
+            # The section held nothing else.
+            before, rest = before.rpartition("\n")[0].rstrip("\n"), after.lstrip("\n")
+            return before + ("\n\n" if rest.startswith("#") else "\n") + rest
+        shorter = re.sub(f"{ARROW}{mark} · ", ARROW, line, count=1)
+        if shorter == line:
+            shorter = re.sub(f"(?:{ARROW}| · ){mark}", "", line, count=1)
+        if shorter != line:
+            return text[: match.start()] + shorter + text[match.end() :]
+    return None
+
+
 def append_line(text: str, title: str, line: str) -> str:
     """Add a bullet to a section, creating the section in its place when it is missing."""
     managed = MANAGED_START in text and MANAGED_END in text

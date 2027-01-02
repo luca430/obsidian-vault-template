@@ -2,7 +2,7 @@ import { Component, ItemView, WorkspaceLeaf, setIcon } from 'obsidian';
 import { keepScroll } from '../dom';
 import { catalogue } from './catalogue';
 import { LogStore } from './index';
-import { Edge, Filters, KINDS, Kind, STATUSES, Status, arranges, matching } from './model';
+import { Connection, Edge, Entry, Filters, KINDS, Kind, STATUSES, Status, arranges, matching } from './model';
 import { Network } from './network';
 import { entryPanel, edgePanel, PanelHost } from './panel';
 
@@ -13,6 +13,8 @@ export interface LogHost {
   newLead(): void;
   newField(): void;
   newTopic(): void;
+  addLink(from: Entry, to: Entry): void;
+  removeLink(connection: Connection): void;
 }
 
 /** The Research Log: one selection and one set of filters behind two ways of looking. */
@@ -22,6 +24,8 @@ export class LogView extends ItemView {
   private count?: HTMLElement;
   private network?: Network;
   private edge?: string;
+  // The first entry of a new link, while the user looks for the second.
+  private from?: string;
   // Formulas and embeds rendered in the panel, released when it shows something else.
   private rendered?: Component;
   private stop?: () => void;
@@ -38,6 +42,7 @@ export class LogView extends ItemView {
 
   async onOpen(): Promise<void> {
     this.contentEl.empty(); this.contentEl.addClass('research-log');
+    this.contentEl.addEventListener('keydown', event => { if (event.key === 'Escape' && this.from) this.link(this.from); });
     this.contentEl.createEl('p', { text: 'Reading your notes…' });
     // A pane restored at startup opens before Obsidian knows the files of the vault.
     this.app.workspace.onLayoutReady(() => { void this.start(); });
@@ -96,9 +101,9 @@ export class LogView extends ItemView {
     add.createEl('button', { text: 'New field' }).addEventListener('click', () => this.host.newField());
     add.createEl('button', { text: 'New topic' }).addEventListener('click', () => this.host.newTopic());
     const body = el.createDiv({ cls: 'research-log-body' });
-    this.main = body.createDiv({ cls: `research-log-main is-${state.mode}` });
+    this.main = body.createDiv({ cls: `research-log-main is-${state.mode}${this.from ? ' is-linking' : ''}` });
     this.side = body.createDiv({ cls: 'research-log-panel' });
-    this.network = state.mode === 'network' ? new Network(this.main, this.store, path => this.select(path), edge => this.selectEdge(edge), () => this.edge, () => this.deselect()) : undefined;
+    this.network = state.mode === 'network' ? new Network(this.main, this.store, path => this.pick(path), edge => this.selectEdge(edge), () => this.edge, () => this.deselect()) : undefined;
     this.show(true); this.showPanel();
   }
 
@@ -108,7 +113,7 @@ export class LogView extends ItemView {
     if (this.network) { if (!fresh) this.network.draw(); }
     else {
       const main = this.main, focused = main.contains(document.activeElement);
-      keepScroll(main, () => { main.empty(); catalogue(main, this.store, path => this.select(path)); });
+      keepScroll(main, () => { main.empty(); catalogue(main, this.store, path => this.pick(path)); });
       if (focused) main.querySelector<HTMLElement>('.is-selected')?.focus({ preventScroll: true });
     }
     const { log, state } = this.store, all = [...log.entries.values()].filter(entry => !arranges(entry.kind)).length;
@@ -123,8 +128,24 @@ export class LogView extends ItemView {
     if (typing) { this.show(); this.showPanel(); } else keepScroll(this.contentEl, () => this.build());
   }
 
+  /** Starts a link from an entry, or gives it up. */
+  private link(path: string): void {
+    this.from = this.from ? undefined : path;
+    this.main?.classList.toggle('is-linking', !!this.from);
+    this.showPanel();
+  }
+
+  /** The user chose an entry: to read it, or as the other end of a link. */
+  private pick(path: string): void {
+    const { entries } = this.store.log, from = entries.get(this.from ?? ''), to = entries.get(path);
+    if (!from || !to || arranges(to.kind)) { this.select(path); return; }
+    this.link(from.path);
+    if (from !== to) this.host.addLink(from, to);
+  }
+
   select(path: string): void {
     const { state } = this.store;
+    if (this.from) this.link(this.from);
     this.edge = undefined; state.selected = path;
     this.store.see(path); this.store.save();
     this.show(); this.showPanel(true);
@@ -133,11 +154,13 @@ export class LogView extends ItemView {
 
   private deselect(): void {
     if (!this.edge && !this.store.state.selected) return;
+    this.from = undefined; this.main?.classList.toggle('is-linking', false);
     this.edge = undefined; this.store.state.selected = undefined;
     this.store.save(); this.show(); this.showPanel(true);
   }
 
   private selectEdge(edge: Edge): void {
+    if (this.from) this.link(this.from);
     this.edge = edge.key; this.network?.draw(); this.showPanel(true);
   }
 
@@ -147,9 +170,10 @@ export class LogView extends ItemView {
     if (this.rendered) this.removeChild(this.rendered);
     this.rendered = this.addChild(new Component());
     const host: PanelHost = {
-      app: this.app, store: this.store, component: this.rendered, select: path => this.select(path),
+      app: this.app, store: this.store, component: this.rendered, select: path => this.pick(path),
       openNote: path => this.host.openNote(path), setStatus: (path, status) => this.host.setStatus(path, status),
       redraw: () => { this.show(); this.showPanel(); },
+      linking: this.from, link: path => this.link(path), removeLink: connection => this.host.removeLink(connection),
     };
     const build = () => {
       side.empty();

@@ -210,6 +210,7 @@ export class ReviewsView extends ItemView {
     line.createEl('span', { text: `${from}→ ` });
     line.createEl('em', { text: text(link.relation) });
     line.createEl('strong', { text: ` ${text(target.label)}` });
+    if (link.yours === true) line.createEl('small', { text: ' (your link, kept in the new reading)' });
     if (target.waiting === true) line.createEl('small', { text: ' (added once that draft is approved)' });
     if (text(target.text)) markdown(this.app, text(target.text), body.createDiv({ cls: 'research-vault-quote' }), '', this);
     markdown(this.app, text(link.explanation), body.createDiv({ cls: 'setting-item-description' }), '', this);

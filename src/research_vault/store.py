@@ -220,6 +220,16 @@ class Store:
             for idea in self.reading(identity)["ideas"]:
                 for key in dict.fromkeys(filter(None, map(self.concept_of, idea["concepts"]))):
                     result.setdefault(key, {}).setdefault(identity, []).append(idea["id"])
+        # Linking an idea to a concept says that it involves the concept.
+        for link in self.state["links"].values():
+            identity, idea = link["source"].get("document"), link["source"].get("idea")
+            key = link["target"].get("concept")
+            if not uses_concept(link):
+                continue
+            if identity in self.read_documents() and idea in self.ideas(identity):
+                known = result.setdefault(key, {}).setdefault(identity, [])
+                if idea not in known:
+                    known.append(idea)
         return result
 
     def works(self, identities) -> set[str]:
@@ -248,6 +258,11 @@ class Store:
     def on_disk(self, name: str) -> str | None:
         path = inside(self.root, name)
         return path.read_text(encoding="utf-8").replace("\r\n", "\n") if path.exists() else None
+
+
+def uses_concept(link: dict) -> bool:
+    """Whether this is a link by which the user said that an idea involves a concept."""
+    return link.get("by") == "user" and link["placed"] is True and "concept" in link["target"]
 
 
 def status_of(state: dict, pending: list) -> str:

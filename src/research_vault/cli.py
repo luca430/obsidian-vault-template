@@ -46,6 +46,9 @@ def arguments() -> argparse.ArgumentParser:
     review = commands.add_parser("review", help="List pending reviews, or decide some of them")
     review.add_argument("action", choices=["list", "decide"])
     review.add_argument("--request-id", help="decide: the request file in .pipeline")
+    link = commands.add_parser("link", help="Write or remove a link chosen in the Research Log")
+    link.add_argument("action", choices=["add", "remove"])
+    link.add_argument("--request-id", help="The request file in .pipeline")
     reset = commands.add_parser(
         "reset",
         help="Start over: preview, then remove generated notes and stored results after a "
@@ -127,6 +130,15 @@ def review_command(args, pipeline) -> dict:
     return result
 
 
+def link_command(args, pipeline) -> dict:
+    path = request_file(pipeline.root, "link", args.request_id)
+    with lock(pipeline.root):
+        recover(pipeline.root)
+        result = pipeline.link(args.action, read_json(path))
+    path.unlink(missing_ok=True)
+    return result
+
+
 def reset_command(args, pipeline) -> dict:
     from . import reset
 
@@ -196,7 +208,9 @@ def run(args) -> int:
     if args.command == "settings":
         show(settings_command(args, root))
         return 0
-    config = Config.load(args.vault, allow_unconfigured=args.command in {"status", "review"})
+    config = Config.load(
+        args.vault, allow_unconfigured=args.command in {"status", "review", "link"}
+    )
     if args.command == "status" and not KEY.fullmatch(str(config.zotero.get("collection_key", ""))):
         show(
             {
@@ -226,6 +240,9 @@ def run(args) -> int:
         return 0
     if args.command == "review":
         show(review_command(args, pipeline))
+        return 0
+    if args.command == "link":
+        show(link_command(args, pipeline))
         return 0
     if args.command == "reset":
         show(reset_command(args, pipeline))

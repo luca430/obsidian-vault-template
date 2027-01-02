@@ -17,6 +17,7 @@ from .entries import (
     append_line,
     bullet,
     concept_managed,
+    cut_link,
     generated_note,
     has_block,
     insert_link,
@@ -68,6 +69,7 @@ def link_view(store, link: dict) -> dict:
         "relation": RELATION_LABELS[link["relation"]],
         "explanation": link["explanation"],
         "target": target_view(store, link["target"]),
+        "yours": link.get("by") == "user",
     }
 
 
@@ -482,6 +484,7 @@ def approve_concept(store, review: dict, item: dict) -> None:
         else:
             # Developing a lead: the same note, so its name and every link to it stay.
             name, meta = concept["note"], properties(old)
+            old = lift_links(store, key, old)
             own = "\n".join(r for r in body(old).splitlines() if not r.startswith("# ")).strip()
             text = generated_note(
                 {
@@ -497,6 +500,9 @@ def approve_concept(store, review: dict, item: dict) -> None:
             )
         concept.update(name=title, note=name, status="note")
         store.write_note(name, text)
+        for link in own_links(store, "target", key):
+            if "document" in link["source"] and link["placed"] is True:
+                list_source(store, link)
     concept["synthesized"] = sorted({*concept["synthesized"], *review["documents"]})
     accept_links(store, links, kept)
     accept_links(store, review["related"], related)
@@ -544,6 +550,29 @@ def place_links(store) -> None:
             link["placed"] = place(store, link)
 
 
+def own_links(store, end: str, concept: str) -> list[dict]:
+    return [
+        link
+        for link in store.state["links"].values()
+        if link.get("by") == "user" and link[end].get("concept") == concept
+    ]
+
+
+def lift_links(store, key: str, text: str) -> str:
+    """Take the user's links out of a rumor that becomes a concept; they are written again
+    in the section where every concept has them."""
+    for link in own_links(store, "source", key):
+        end = endpoint(store, link["target"])
+        shorter = cut_link(text, end[0], link["relation"]) if end else None
+        if link["placed"] is True and shorter is not None:
+            text, link["placed"] = shorter, False
+    return text
+
+
+def explained(link: str, why: str) -> str:
+    return f"- {link}: {one_line(why)}" if why else f"- {link}"
+
+
 def endpoint(store, end: dict) -> tuple[str, str, str | None] | None:
     """The note, label and block of one end of a link, or None while there is no note."""
     if "concept" in end:
@@ -573,14 +602,16 @@ def place(store, link: dict):
     note, label, _ = start
     text = store.notes[note]
     mark = relation_link(link["relation"], wikilink(*end))
-    explained = f"- {mark}: {one_line(link['explanation'])}"
+    line = explained(mark, link["explanation"])
     if "concept" in source:
         # One line per pair of concepts, whichever of the two proposed it.
         if not (linked_in(text, end[0]) or linked_in(store.notes[end[0]], note)):
-            text = append_line(text, SECTION_TITLES["related"], explained)
+            text = append_line(text, SECTION_TITLES["related"], line)
     elif store.documents[source["document"]]["kind"] == "personal":
-        if not linked_in(text, end[0]):
-            text = append_line(text, CONNECTIONS, explained)
+        # A link the user asks for is added even if the text already mentions the note.
+        known = text.partition(CONNECTIONS)[2] if link.get("by") == "user" else text
+        if not linked_in(known, end[0]):
+            text = append_line(text, CONNECTIONS, line)
     else:
         record, block = store.documents[source["document"]], source["idea"]
         idea = store.ideas(source["document"]).get(block)
@@ -598,16 +629,16 @@ def place(store, link: dict):
     if text != store.notes[note]:
         store.write_note(note, text)
     if "concept" in target and "document" in source and MANAGED_START in store.notes[end[0]]:
-        listed = store.notes[end[0]]
-        literature = listed.partition(SECTION_TITLES["literature"])[2].partition("\n## ")[0]
-        if not linked_in(literature, note):
-            where = wikilink(*(endpoint(store, source) or start))
-            store.write_note(
-                end[0],
-                append_line(
-                    listed,
-                    SECTION_TITLES["literature"],
-                    f"- {where}: {one_line(link['explanation'])}",
-                ),
-            )
+        list_source(store, link)
     return True
+
+
+def list_source(store, link: dict) -> None:
+    """Name the document of a link among the relevant literature of its concept."""
+    start, concept = endpoint(store, link["source"]), endpoint(store, link["target"])
+    if start is None or concept is None:
+        return
+    text, title = store.notes[concept[0]], SECTION_TITLES["literature"]
+    if not linked_in(text.partition(title)[2].partition("\n## ")[0], start[0]):
+        line = explained(wikilink(*start), link["explanation"])
+        store.write_note(concept[0], append_line(text, title, line))

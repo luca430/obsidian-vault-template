@@ -168,6 +168,21 @@ def pair_key(source: str, target: str, relation: str) -> list[str]:
     return [*sorted([source, target]), relation]
 
 
+def users_links(store) -> set[tuple]:
+    """What the user already linked; agents do not propose it again."""
+    return {
+        tuple(
+            pair_key(
+                link["source"].get("document") or link["source"]["concept"],
+                link["target"].get("document") or link["target"]["concept"],
+                link["relation"],
+            )
+        )
+        for link in store.state["links"].values()
+        if link.get("by") == "user" and link["placed"] in (True, False)
+    }
+
+
 def link_document(store, processor, focus: str, uses: dict, hubs: set[str]) -> list[dict]:
     """Ask for the links of one document."""
     record = store.documents[focus]
@@ -214,6 +229,7 @@ def link_document(store, processor, focus: str, uses: dict, hubs: set[str]) -> l
         for link in store.state["links"].values()
         if record["kind"] == "personal" and link["source"].get("document") == focus
     }
+    own = users_links(store)
     for link in result["links"]:
         if link["source"] not in ideas:
             continue
@@ -226,7 +242,7 @@ def link_document(store, processor, focus: str, uses: dict, hubs: set[str]) -> l
             continue  # An id that was not supplied names nothing.
         other = target.get("concept") or target["document"]
         key = (link["source"], other)
-        if other in linked:
+        if other in linked or tuple(pair_key(focus, other, link["relation"])) in own:
             continue
         if key in seen or pair_key(focus, other, link["relation"]) in store.state["rejected"]:
             continue
@@ -368,11 +384,12 @@ def propose_concept(store, processor, key, mode, documents, threshold, ready) ->
                     ],
                 }
             )
-    links = []
+    links, made = [], users_links(store)
     for use in result["uses"]:
         if use["idea"] in supplied and use["idea"] not in {u["n"] for u in links}:
             identity, idea = supplied[use["idea"]]
-            if pair_key(identity, key, use["relation"]) in store.state["rejected"]:
+            pair = pair_key(identity, key, use["relation"])
+            if pair in store.state["rejected"] or tuple(pair) in made:
                 continue
             links.append(
                 {
@@ -408,6 +425,7 @@ def propose_concept(store, processor, key, mode, documents, threshold, ready) ->
         for r in {r["concept"]: r for r in result["related"]}.values()
         if r["concept"] in others
         and pair_key(key, others[r["concept"]], r["relation"]) not in store.state["rejected"]
+        and tuple(pair_key(key, others[r["concept"]], r["relation"])) not in made
     ]
     store.write_review(
         {

@@ -285,3 +285,30 @@ test('the bundled distribution contains no settings and matches the build inputs
   assert.ok(generated.includes('Generated from obsidian-plugin/src'));
   assert.ok(!generated.includes('shell: true')); assert.ok(!generated.includes('.vault.delete(')); assert.ok(!generated.includes('.vault.modify('));
 });
+
+test('links made in the log reach Python as a one-time request, and a removal is confirmed', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'research-vault-link-')), plugin = new Plugin();
+  plugin.app.vault.adapter = new FileSystemAdapter(root); plugin.app.started = true;
+  plugin.app.files = [new TFile('My Notes/A.md', '# A\n\n- *applies* [[Concepts/B|B]]\n'), new TFile('Concepts/B.md', '# B\n')];
+  await plugin.onload(); const calls: unknown[] = []; let status = 'completed';
+  plugin.execute = async (action, _quiet, selection) => {
+    if (!selection?.linkRequestId) return undefined;
+    calls.push([action, JSON.parse(await readFile(path.join(root, '.pipeline', `link-request-${selection.linkRequestId}.json`), 'utf8'))]);
+    plugin.runner.snapshot.status = status as never; return {};
+  };
+  const view = (await plugin.openLog())!; await view.ready; Modal.opened = []; Notice.messages = [];
+  view.select('My Notes/A.md'); click(view.contentEl, 'Link to…');
+  tree(view.contentEl).find(node => node.classList.contains('research-log-row') && texts(node).includes('B'))!.events.get('click')!(); await settle();
+  status = 'failed'; click(Modal.opened[0].contentEl, 'Add link'); await settle(); await new Promise(resolve => setTimeout(resolve, 50));
+  assert.ok(button(Modal.opened[0].contentEl, 'Add link'), 'the window stays when nothing was written'); assert.deepEqual(Notice.messages, []);
+  status = 'completed'; click(Modal.opened[0].contentEl, 'Add link'); await settle(); await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(Notice.messages, ['Link added.']); assert.deepEqual(texts(Modal.opened[0].contentEl), []);
+  const link = { source: 'My Notes/A.md', target: 'Concepts/B.md', relation: 'applies' };
+  assert.deepEqual(calls.splice(0), [['addLink', { links: [link] }], ['addLink', { links: [link] }]]);
+  tree(view.contentEl).find(node => node.text === 'Network')!.parentElement!.events.get('click')!();
+  tree(view.contentEl).find(node => node.classList.contains('research-log-line'))!.events.get('click')!();
+  click(view.contentEl, 'Remove link'); assert.deepEqual(calls, []);
+  click(Modal.opened[1].contentEl, 'Remove link'); await settle(); await new Promise(resolve => setTimeout(resolve, 50));
+  assert.deepEqual(calls, [['removeLink', link]]); assert.deepEqual(await readdir(path.join(root, '.pipeline')), [], 'no request is left behind');
+  plugin.onunload();
+});

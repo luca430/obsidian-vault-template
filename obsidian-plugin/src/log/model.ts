@@ -49,6 +49,8 @@ export interface Entry {
 /** One written link: where it stands, what it says, and what it points to. */
 export interface Connection {
   source: string;
+  // The block name of the statement that carries the link, if it has one.
+  idea?: string;
   target: string;
   // One of RELATIONS, or '' for a plain link.
   relation: string;
@@ -62,7 +64,7 @@ export interface Edge { key: string; a: string; b: string; connections: Connecti
 export interface Log { entries: Map<string, Entry>; edges: Edge[]; byEntry: Map<string, Connection[]> }
 
 export type Resolve = (link: string, source: string) => string | undefined;
-export interface Parsed { entry: Entry; links: (Link & { relation: string; text: string; explanation: string })[] }
+export interface Parsed { entry: Entry; links: (Link & { relation: string; text: string; explanation: string; idea?: string })[] }
 
 const wikilink = /\[\[([^\]|#]*)(?:#([^\]|]*))?(?:\|([^\]]*))?\]\]/g;
 const texts = (value: unknown): string[] => (Array.isArray(value) ? value : [value])
@@ -135,7 +137,7 @@ export function parseNote(path: string, text: string, properties: Record<string,
       const why = only ? /^\s*:\s*(.+)$/.exec(line.slice(match.index! + match[0].length))?.[1].trim() ?? '' : '';
       links.push({
         target, block: match[2]?.startsWith('^') ? match[2].slice(1) : undefined, label: match[3] ?? '',
-        relation, text: only ? '' : said, explanation: why,
+        relation, text: only ? '' : said, explanation: why, ...(block ? { idea: block } : {}),
       });
     }
   }
@@ -184,7 +186,7 @@ export function buildLog(notes: Parsed[]): Log {
       if (!target) continue;
       const connection: Connection = {
         source: entry.path, target: link.target, relation: link.relation, text: link.text,
-        explanation: link.explanation, targetText: link.block ? target.facts[link.block] ?? '' : '',
+        explanation: link.explanation, targetText: link.block ? target.facts[link.block] ?? '' : '', ...(link.idea ? { idea: link.idea } : {}),
       };
       byEntry.get(entry.path)!.push(connection); byEntry.get(link.target)!.push(connection);
       const [a, b] = [entry.path, link.target].sort();

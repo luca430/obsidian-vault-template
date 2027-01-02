@@ -8,7 +8,8 @@ import { keepScroll, section } from './dom';
 import { Action, Runner, Selection, UpdateOptions } from './execution';
 import { appearance } from './log/appearance';
 import { LogStore } from './log/index';
-import { Status, kindOf } from './log/model';
+import { LinkModal } from './log/link';
+import { Connection, Status, kindOf } from './log/model';
 import { LOG_VIEW, LogView } from './log/view';
 import { ProjectSettingsModal } from './project-settings';
 import { RecordValue, Snapshot, isRecord, redact, statusDetails } from './protocol';
@@ -135,6 +136,8 @@ export default class ResearchVaultPlugin extends Plugin {
     this.registerView(LOG_VIEW, leaf => new LogView(leaf, this.log, {
       openNote: note => this.openNote(note), setStatus: (note, status) => { void this.setStatus(note, status); },
       newLead: () => this.newLead(), newField: () => this.newOnMap('field'), newTopic: () => this.newOnMap('topic'),
+      addLink: (from, to) => new LinkModal(this.app, this.log.log, from, to, request => this.changeLink('addLink', { ...request })).open(),
+      removeLink: connection => this.removeLink(connection),
     }));
     this.addSettingTab(new ResearchSettingTab(this.app, this));
     for (const id of Object.keys(COMMANDS) as CommandId[]) this.addCommand({ id, name: COMMANDS[id], callback: () => this.command(id) });
@@ -288,6 +291,23 @@ export default class ResearchVaultPlugin extends Plugin {
     const notes = (kind: 'field' | 'topic') => this.app.vault.getMarkdownFiles().filter(item => kindOf(item.path) === kind)
       .map(item => ({ path: item.path, title: this.log.log.entries.get(item.path)?.title ?? item.basename }));
     new LeadModal(this.app, { field: notes('field'), topic: notes('topic') }, found, (lead: Lead) => { void this.createNote('Concepts', lead.name, leadNote(lead)); }).open();
+  }
+
+  private removeLink({ source, target, relation, idea }: Connection): void {
+    const name = (path: string) => this.log.log.entries.get(path)?.label ?? path;
+    new ConfirmModal(this.app, 'Remove this link?', `“${name(source)} ${relation} ${name(target)}” is taken out of the note ${source}. The agents will not propose it again.`, 'Remove link',
+      () => { void this.changeLink('removeLink', { source, target, relation, ...(idea ? { idea } : {}) }); }).open();
+  }
+
+  /** Python writes links, also those of the user: all of them stand in the same lines and records. */
+  private async changeLink(action: 'addLink' | 'removeLink', request: RecordValue): Promise<boolean> {
+    try {
+      const result = await this.withRequest('link-request', request, id => this.execute(action, true, { linkRequestId: id }));
+      if (!result || this.runner.snapshot.status !== 'completed') return false;
+      new Notice(action === 'addLink' ? 'Link added.' : 'Link removed.');
+      await this.log.rebuild();
+      return true;
+    } catch (error) { new Notice(`Research Vault: ${redact(String(error)).slice(0, 300)}`); return false; }
   }
 
   newOnMap(kind: 'field' | 'topic'): void {

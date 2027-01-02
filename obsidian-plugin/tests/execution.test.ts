@@ -361,6 +361,8 @@ test('operations pass only validated literal arguments', () => {
   assert.deepEqual(actionArgs('organize', { controlId: id }), ['organize', '--control-id', id]);
   assert.deepEqual(actionArgs('reviews'), ['review', 'list']);
   assert.deepEqual(actionArgs('decide', { reviewRequestId: id }), ['review', 'decide', '--request-id', id]);
+  assert.deepEqual(actionArgs('addLink', { linkRequestId: id }), ['link', 'add', '--request-id', id]);
+  assert.deepEqual(actionArgs('removeLink', { linkRequestId: id }), ['link', 'remove', '--request-id', id]);
   assert.deepEqual(actionArgs('saveAgentSettings', { settingsRequestId: id }), ['settings', 'save', '--request-id', id]);
   assert.deepEqual(actionArgs('projectSettings', { localSetup: true }), ['settings', 'project', '--no-collections']);
   assert.deepEqual(actionArgs('projectSettings', { library: 'groups/123' }), ['settings', 'project', '--library', 'groups/123']);
@@ -371,6 +373,7 @@ test('operations pass only validated literal arguments', () => {
     ['update', { update: { reread: ['--retry'] } }], ['update', { update: { background: true }, controlId: id }],
     ['update', { controlId: '../bad' }], ['organize', { update: {} }], ['status', { update: {} }], ['status', { controlId: id }], ['decide', {}],
     ['decide', { reviewRequestId: '--all' }], ['status', { reviewRequestId: id }], ['saveAgentSettings', { settingsRequestId: '../bad' }],
+    ['addLink', {}], ['removeLink', { linkRequestId: '--all' }], ['decide', { reviewRequestId: id, linkRequestId: id }],
     ['status', { literature: true }], ['projectSettings', { library: '--help' }],
     ['projectSettings', { literature: { library: 'users/0', collection: '--help', subcollections: false } }],
     ['reset', {}], ['reset', { planToken: '--force' }], ['resetPlan', { planToken: token }], ['update', { keepCache: true }],

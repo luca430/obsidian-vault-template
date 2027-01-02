@@ -9,6 +9,7 @@ import { OutputParser, RecordValue, Snapshot, isRecord, outcome, progress, redac
 export const ACTION_ARGS = {
   update: ['sync'], organize: ['organize'], preview: ['sync', '--dry-run'],
   reviews: ['review', 'list'], decide: ['review', 'decide'],
+  addLink: ['link', 'add'], removeLink: ['link', 'remove'],
   status: ['status'], doctor: ['doctor'],
   resetPlan: ['reset'], reset: ['reset', '--execute'],
   agentSettings: ['settings', 'show'], saveAgentSettings: ['settings', 'save'],
@@ -25,7 +26,7 @@ export interface UpdateOptions {
 export interface CollectionChoice { library: string; collection: string; subcollections: boolean }
 export interface Selection {
   planToken?: string; keepCache?: boolean; controlId?: string;
-  settingsRequestId?: string; reviewRequestId?: string;
+  settingsRequestId?: string; reviewRequestId?: string; linkRequestId?: string;
   library?: string; localSetup?: boolean; literature?: true | CollectionChoice;
   update?: UpdateOptions;
 }
@@ -53,6 +54,10 @@ export function actionArgs(action: Action, selection: Selection = {}): string[] 
     if (!REQUEST.test(selection.reviewRequestId ?? '')) throw new Error('Invalid review request.');
     args.push('--request-id', selection.reviewRequestId!);
   } else only(selection.reviewRequestId, 'decide');
+  if (action === 'addLink' || action === 'removeLink') {
+    if (!REQUEST.test(selection.linkRequestId ?? '')) throw new Error('Invalid link request.');
+    args.push('--request-id', selection.linkRequestId!);
+  } else only(selection.linkRequestId, 'addLink');
   if (only(selection.library, 'projectSettings')) {
     if (!LIBRARY.test(selection.library!)) throw new Error('Enter a Zotero library such as users/0 or groups/123.');
     args.push('--library', selection.library!);

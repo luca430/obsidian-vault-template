@@ -22,7 +22,7 @@ from .store import body, initial_state
 
 # Pipeline entries that survive a reset: history, backups, the lock and pending requests.
 KEEP = {"logs", "backups", "run.lock", "cancel", ".gitkeep"}
-REQUEST = re.compile(r"(settings|review)-request-[a-f0-9]{32}\.json")
+REQUEST = re.compile(r"(settings|review|link)-request-[a-f0-9]{32}\.json")
 
 
 def additions(text: str) -> str:

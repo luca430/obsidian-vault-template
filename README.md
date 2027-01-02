@@ -48,7 +48,7 @@ writes into notes.
 | `Concepts/` | Notions that connect several works, and your rumors | The tool after your approval, and you |
 | `Fields/` | The few disciplines of the project; each entry belongs to one | You, and the tool after your approval |
 | `Topics/` | What the entries are about; an entry can have several | You, and the tool after your approval |
-| `My Notes/` | Your own notes | You (the tool only appends links you approve) |
+| `My Notes/` | Your own notes | You (the tool only appends links you approve or make) |
 | `Home.md` | Status and next step | The tool (its generated section), you (the rest) |
 
 **A paper note is short.** A gist of one or two sentences, then five to ten core ideas,
@@ -387,7 +387,8 @@ manuscripts and Zotero stay.
 ## The Research Log
 
 Open it from the sidebar or with the network icon in the ribbon. It reads only the
-Markdown notes, so it works without Python, and what you edit appears at once.
+Markdown notes, so it works without Python (only adding or removing links needs it), and
+what you edit appears at once.
 
 **Catalogue** lists every entry once, under its field, from A to Z. **Network** shows them as
 cards grouped by topic and joined by their links. Both share the search, the selection, the
@@ -415,7 +416,12 @@ formulas and the notes that link to it.
   Two entries share one line. With several links it shows a contradiction first, then
   another stated relationship; `+8` means that eight more links join the same two entries.
   Mentions count too, such as the sources a concept note cites. Click the line to see all.
-- Click a line to read the two statements it connects. A curved line only avoids a card
+- **Link to…** in the panel of an entry adds a link of your own: press it, then choose the
+  other entry, here or in the catalogue. Either the two share a concept, an existing one or a
+  new name that starts as a rumor, or one relates to the other. For a paper or a work you
+  also choose the idea that carries the link. See [Links you make](#links-you-make).
+- Click a line to read the two statements it connects, or to take a relationship out with
+  **Remove link**. A curved line only avoids a card
   that stands in between.
 - Point at a card or a line to highlight what it connects; the rest fades. Click an empty
   place to clear the selection.
@@ -433,6 +439,22 @@ moves to another place on the map only when you add or remove one of its topics.
 style and arrowhead of each relationship, line thickness, card size and spacing, the icon
 of each type, and the color of each topic. The lines above are the defaults,
 and **Restore defaults** brings them back. Notes are never changed.
+
+### Links you make
+
+Your links and those of the agents are the same thing. Python writes both, inside the idea
+of a paper, under *Related concepts* of a concept or under *Connections* of a note of yours,
+and remembers both:
+
+- The agents do not propose a link you made, nor one you removed, whoever had proposed it.
+- An idea you link to a concept counts as a use of it. The next **Update** develops a rumor,
+  or extends a concept, from the ideas you linked; as always, you review the draft.
+- When a paper is read again, the review offers your links with the new ideas. Untick one to
+  drop it.
+
+Making a link asks no agent, but it needs Python and waits for a running update. A paper
+with a new reading in Reviews must be decided first. A mention inside your own sentences is
+yours to edit in the note.
 
 Card positions, topic colors and what you have seen are stored in
 `.obsidian/plugins/research-vault/log-state.json`; deleting it loses only those.
@@ -801,6 +823,7 @@ The plugin runs `scripts/research.py`; you can too, with the vault's Python:
 | … `--provider codex\|claude` | Use one provider for this run only |
 | … `--background` | Detach; follow it with `status` |
 | `organize` | Suggest fields and topics for existing notes, as one review |
+| `link` | Write or remove a link; used by the Research Log |
 | `review list` | Pending reviews as JSON |
 | `review decide --request-id ID` | Apply the decisions the plugin left in `.pipeline/` |
 | `reset [--keep-cache]`, `reset --execute --plan-token TOKEN` | Preview and perform Start over |
