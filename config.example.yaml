@@ -57,10 +57,12 @@ llm:
   # and topics). Unless configured, overview and selection follow literature, vocabulary
   # follows concepts, and organizing follows linking.
   agents: {}
-  # Example mixed workflow (instead of agents: {}):
+  # Example with both providers (instead of agents: {}; keep default_provider: codex).
+  # Claude reads and condenses; Codex matches concepts, links, writes concept notes and
+  # suggests fields and topics. overview and selection follow literature.
   # agents:
-  #   literature: codex
-  #   linking: {provider: claude, model: sonnet}
+  #   literature: claude
+  #   manuscript: {provider: claude, model: claude-sonnet-5-6, reasoning_effort: high}
   # Each agent also accepts reasoning_effort, timeout_seconds, max_input_chars,
   # output_reserve_chars, max_output_tokens (Claude only), and retry_policy.
   # Example: literature: {provider: codex, model: YOUR_MODEL, reasoning_effort: high,
