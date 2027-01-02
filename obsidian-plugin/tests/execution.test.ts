@@ -358,6 +358,7 @@ test('operations pass only validated literal arguments', () => {
     ['sync', '--retry', '--reread', 'zotero:PAPER001', '--reread', 'work:draft-2026', '--control-id', id]);
   assert.deepEqual(actionArgs('update', { update: { background: true } }), ['sync', '--background']);
   assert.deepEqual(actionArgs('preview'), ['sync', '--dry-run']);
+  assert.deepEqual(actionArgs('organize', { controlId: id }), ['organize', '--control-id', id]);
   assert.deepEqual(actionArgs('reviews'), ['review', 'list']);
   assert.deepEqual(actionArgs('decide', { reviewRequestId: id }), ['review', 'decide', '--request-id', id]);
   assert.deepEqual(actionArgs('saveAgentSettings', { settingsRequestId: id }), ['settings', 'save', '--request-id', id]);
@@ -368,7 +369,7 @@ test('operations pass only validated literal arguments', () => {
   assert.deepEqual(actionArgs('reset', { planToken: token, keepCache: true }), ['reset', '--execute', '--plan-token', token, '--keep-cache']);
   for (const [action, selection] of [
     ['update', { update: { reread: ['--retry'] } }], ['update', { update: { background: true }, controlId: id }],
-    ['update', { controlId: '../bad' }], ['status', { update: {} }], ['status', { controlId: id }], ['decide', {}],
+    ['update', { controlId: '../bad' }], ['organize', { update: {} }], ['status', { update: {} }], ['status', { controlId: id }], ['decide', {}],
     ['decide', { reviewRequestId: '--all' }], ['status', { reviewRequestId: id }], ['saveAgentSettings', { settingsRequestId: '../bad' }],
     ['status', { literature: true }], ['projectSettings', { library: '--help' }],
     ['projectSettings', { literature: { library: 'users/0', collection: '--help', subcollections: false } }],

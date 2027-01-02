@@ -30,6 +30,7 @@ from .decisions import decide, listing
 from .documents import new_note_path, papers, personal_notes, stored_reading, works
 from .inference_errors import AllowanceExhausted, InferenceTimeout, OperationDeferred, RateLimited
 from .operations import deferred_operations
+from .organizing import place_drafts, place_notes, unplaced
 from .paths import environment
 from .processing import Processor
 from .recipes import content_recipe, stage_recipe
@@ -41,7 +42,7 @@ from .store import Store, status_of
 from .zotero import Zotero
 
 # What a rejected new reading restores, so that the note and its record stay in step.
-KEPT = ("role", "source", "decision", "coverage", "shown", "topics", "linked", "missing_pages")
+KEPT = ("role", "source", "decision", "coverage", "shown", "linked", "missing_pages")
 
 
 class Pipeline:
@@ -119,12 +120,14 @@ class Pipeline:
                 "source_changed": self.source_changed(store),
                 "warnings": store.state["warnings"],
             }
-        if (reasons or self.connections_due(store)) and hasattr(self.agent, "authenticate"):
+        if (reasons or self.connections_due(store) or unplaced(store)) and hasattr(
+            self.agent, "authenticate"
+        ):
             if isinstance(self.agent, LLMRunner):
                 self.agent.authenticate(
                     sorted(
                         {d.role for d in documents if d.identity in reasons}
-                        | {"selection", "vocabulary", "linking", "concepts"}
+                        | {"selection", "vocabulary", "linking", "concepts", "organizing"}
                     )
                 )
             else:
@@ -141,6 +144,15 @@ class Pipeline:
                     read.append(document.label)
             if self.connections_due(store):
                 errors = self.connect(store, processor)
+            if unplaced(store):
+                self.progress("Choosing fields and topics")
+                try:
+                    place_drafts(store, processor)
+                except BLOCKING:
+                    raise
+                except VaultError as exc:
+                    # The drafts can be reviewed without; the next update asks again.
+                    errors.append(f"Choosing fields and topics: {exc}")
         except BLOCKING as exc:
             stopped = str(exc)
         report = self.report(store, processor, read, errors, stopped, before)
@@ -152,6 +164,31 @@ class Pipeline:
         self.progress("complete" if report["complete"] else "incomplete")
         self.log("sync", report)
         return report
+
+    def organize(self) -> dict:
+        """Look again at the field and topics of existing notes; proposes one review."""
+        store = self.store()
+        self.processor = processor = Processor(
+            self.config, self.agent, None, self.progress, retry=True
+        )
+        if hasattr(self.agent, "authenticate"):
+            if isinstance(self.agent, LLMRunner):
+                self.agent.authenticate(["organizing"])
+            else:
+                self.agent.authenticate()
+        self.progress("Choosing fields and topics")
+        changes = place_notes(store, processor)
+        result = {
+            "complete": True,
+            "changes": changes,
+            "message": None if changes else "Every note already has a fitting field and topics.",
+            "pending_reviews": len(store.pending()),
+            "usage_by_agent": processor.usage_by_agent(),
+            "completed_at": now(),
+        }
+        self.progress("complete")
+        self.log("organize", result)
+        return result
 
     def follow_choice(self, store, known: set[str]) -> None:
         """Withdraw drafts of documents no longer chosen. Notes already written stay."""

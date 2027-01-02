@@ -163,26 +163,14 @@ export function sample(relation: string, look: LineLook): SVGSVGElement {
   return svg;
 }
 
-/** What the legend remembers: whether it is unfolded, and the relations not drawn. */
-export interface LegendState { legend: boolean; hidden: string[] }
-
-/** Explains lines and marks, and chooses which lines are drawn. It stays as the user left it. */
-export function legend(parent: HTMLElement, look: Look, state: LegendState, folded: () => void, chosen: () => void): void {
+/** Explains lines and marks. It stays folded or unfolded as the user left it. */
+export function legend(parent: HTMLElement, look: Look, state: { legend: boolean }, folded: () => void): void {
   const box = parent.createEl('details', { cls: 'research-log-legend' });
   box.open = state.legend;
-  const summary = box.createEl('summary');
-  // Also said when folded: a missing line must not look like a missing link.
-  const title = () => summary.setText(state.hidden.length ? `Legend · ${state.hidden.length} hidden` : 'Legend');
-  title();
+  box.createEl('summary', { text: 'Legend' });
   box.addEventListener('toggle', () => { if (state.legend !== box.open) { state.legend = box.open; folded(); } });
   for (const [relation, meaning] of LINES) {
-    const row = box.createEl('label', { cls: 'research-log-legend-row' });
-    const input = row.createEl('input', { type: 'checkbox' });
-    input.checked = !state.hidden.includes(relation);
-    input.addEventListener('change', () => {
-      state.hidden = LINES.map(([key]) => key).filter(key => key === relation ? !input.checked : state.hidden.includes(key));
-      title(); chosen();
-    });
+    const row = box.createDiv({ cls: 'research-log-legend-row' });
     row.appendChild(sample(relation, look.lines[relation]));
     row.createEl('span', { text: meaning });
   }

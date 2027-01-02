@@ -17,6 +17,8 @@ SCHEMA = 3
 READINGS, REVIEWS = ".pipeline/readings", ".pipeline/reviews"
 # All of the user's registered works are one project: its chapters count as one work.
 OWN_WORK = "own-work"
+# Where the user keeps the map: see organizing.py.
+FIELDS, TOPICS = "Fields", "Topics"
 
 
 def initial_state() -> dict:
@@ -223,12 +225,12 @@ class Store:
     def works(self, identities) -> set[str]:
         return {self.documents[i]["work"] for i in identities}
 
-    def questions(self) -> dict[str, str]:
-        """The user's central questions: note path -> title."""
+    def shelf(self, folder: str) -> dict[str, str]:
+        """The user's fields or topics: note path -> title."""
         return {
             name: heading(name, text)
             for name, text in sorted(self.notes.items())
-            if name.startswith("Questions/") and properties(text).get("central", True) is not False
+            if name.startswith(f"{folder}/")
         }
 
     def save(self) -> None:

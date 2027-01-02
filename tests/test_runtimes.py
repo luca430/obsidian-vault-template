@@ -375,6 +375,8 @@ def test_each_agent_uses_its_own_provider_and_model(vault, monkeypatch):
     assert {(r["role"], r["provider"], r["model"]) for r in runs(pipeline)} == {
         ("literature", "codex", "codex-test"),
         ("linking", "claude", "claude-link-test"),
+        # Without a choice of its own it follows the linking agent.
+        ("organizing", "claude", "claude-link-test"),
         ("vocabulary", "claude", "claude-default"),
     }
     # Nothing is new: neither the agents nor their logins are asked again.

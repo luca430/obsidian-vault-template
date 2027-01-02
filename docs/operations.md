@@ -7,7 +7,8 @@
 | `.pipeline/readings/`, `.pipeline/reviews/`, `.pipeline/state.json` | `sync` | After each document and each step |
 | Notes in `Literature/`, `My Work/`, `Concepts/`, and `## Connections` in `My Notes/` | `review decide` | Only for what the user accepted |
 | `Home.md`, between its dashboard markers | `sync`, `review decide`, `reset` | With every save |
-| `Questions/`, rumors, a note's `status` property | The plugin | When the user creates a rumor or question, or changes a status |
+| `Fields/`, `Topics/` | The plugin, `review decide` | When the user creates one, or approves one that an agent proposed |
+| Rumors, a note's `status` property | The plugin | When the user creates a rumor or changes a status |
 | `log-state.json` in the plugin folder | The plugin | Card positions, colors, filters, what was viewed |
 
 Every Python write goes through one write-ahead journal, so notes and state change
@@ -36,6 +37,19 @@ An interrupted write leaves `.pipeline/transaction.json`. The next `sync` or
 `review decide` completes the recovery before doing anything else. Never delete that file,
 `state.json` or the lock by hand.
 
+- **Fields and topics could not be suggested:** the drafts can be reviewed without. The next
+  update asks again for those still waiting.
+
+## Fields and topics
+
+`organize` looks again at the `field` and `topics` of generated notes, without reading a
+source, and leaves one review; a second request replaces an undecided one. Notes of the user
+and rumors are not part of it. An unchanged vault gives the same answer from the cache.
+
+Vaults from earlier versions may have notes in `Questions/`. They stay, but the tool no longer
+reads them, nor the `investigations` property. Topics written as plain text count only once a
+topic with that name exists. The map of the cards is drawn anew.
+
 ## Background updates
 
 `sync --background` starts a detached process and returns. It takes the same lock.
@@ -49,7 +63,7 @@ process could not write its end; press **Update** again.
 removes exactly that list. It refuses to run when the list changed, when an interrupted
 write is pending, or when tracked files have uncommitted changes. Every file is first
 copied into a ZIP in `.pipeline/backups/` with a SHA-256 manifest, and the archive is read
-back and verified. Personal notes, rumors the user wrote, central questions, configuration,
+back and verified. Personal notes, rumors the user wrote, fields, topics, configuration,
 manuscripts and Zotero are never part of the list.
 
 ### Restore a backup

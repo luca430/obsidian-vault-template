@@ -8,12 +8,13 @@ export const roles: Record<string, [string, string]> = {
   overview: ['Reads opening pages', 'The gist of a book or long review from its opening pages.'],
   manuscript: ['Reads your own works', 'The gist, core ideas and open questions of your manuscripts.'],
   selection: ['Condenses long documents', 'Chooses the gist and core ideas of a document that was read in several parts.'],
-  linking: ['Finds links', 'Compares the ideas of a document with those of your other notes: which are related, how, and why. Also suggests central questions and topics.'],
+  linking: ['Finds links', 'Compares the ideas of a document with those of your other notes: which are related, how, and why.'],
   vocabulary: ['Matches concept names', 'Recognizes the same notion under different names.'],
   concepts: ['Writes concept notes', 'Drafts a concept from the works that use it.'],
+  organizing: ['Suggests fields and topics', 'Places new papers and concepts on your map, and proposes a topic when none fits. Runs once per update.'],
 };
 // Mirrors config.INHERITS: an agent without its own entry follows another agent's choices.
-const inherits: Record<string, string> = { overview: 'literature', selection: 'literature', vocabulary: 'concepts' };
+const inherits: Record<string, string> = { overview: 'literature', selection: 'literature', vocabulary: 'concepts', organizing: 'linking' };
 const labels: Record<string, string> = { codex: 'Codex', claude: 'Claude Code' };
 const providerDefault = '__provider_default__';
 type Save = (request: RecordValue) => Promise<RecordValue | boolean | undefined>;

@@ -6,13 +6,14 @@ from copy import deepcopy
 import yaml
 
 from .config import KEY, Config, load_yaml, tagged_summary_only
+from .dashboard import render
 from .documents import bibliographic, short_label
 from .paths import accessible, local_path
 from .recipes import OCR_RUN_SETTINGS
 from .settings_yaml import replace_yaml_field
 from .sources import ocr_diagnostics, ocr_languages
-from .storage import VaultError, commit, digest, inside
-from .store import load_state
+from .storage import VaultError, commit, digest, inside, replace_section
+from .store import Store, load_state
 from .zotero import Zotero
 
 # Which items are read: in full, only their opening pages, or never.
@@ -189,6 +190,7 @@ def inspect_project(
         raise VaultError("Configuration changed while loading project settings. Try again.")
     return {
         "plan_token": token,
+        "main_question": config.main_question,
         "zotero": {
             "library": z.get("library", "users/0"),
             "collection_key": z.get("collection_key") or "",
@@ -212,11 +214,20 @@ def inspect_project(
     }
 
 
+def _home(config):
+    """Home.md with the new main question, or None when it has no status section."""
+    text = _text(config.root, "Home.md")
+    try:
+        return text and replace_section(text, "dashboard", render(Store(config)))
+    except VaultError:
+        return None
+
+
 def save_project(config, request):
     required = {"plan_token", "source_roots", "works"}
     if (
         not isinstance(request, dict)
-        or set(request) - {"zotero", *CHOICES, "include_new", "ocr"} != required
+        or set(request) - {"main_question", "zotero", *CHOICES, "include_new", "ocr"} != required
     ):
         raise VaultError("Invalid project settings request")
     if request["plan_token"] != _token(config.root):
@@ -237,6 +248,14 @@ def save_project(config, request):
         data["zotero"] = {**config.zotero, **z}
     data["source_roots"] = request["source_roots"]
     fields = ["source_roots"]
+    if "main_question" in request:
+        question = request["main_question"]
+        if not isinstance(question, str):
+            raise VaultError("The main question must be a text")
+        question = " ".join(question.split())
+        if question != config.main_question:
+            data["project"] = {"main_question": question}
+            fields.append("project")
     literature = dict(data.get("literature", {}))
     for field in CHOICES:
         if field in request:
@@ -312,6 +331,8 @@ def save_project(config, request):
         changes["config.yaml"] = updated
     if works != previous_works:
         changes["works.yaml"] = replace_yaml_field(works_text, "works", works)
+    if "project" in fields and (home := _home(proposed)) is not None:
+        changes["Home.md"] = home
     if request["plan_token"] != _token(config.root):
         raise VaultError("Configuration changed while validating settings. Reload and try again.")
     if changes:

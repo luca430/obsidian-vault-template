@@ -1,6 +1,6 @@
 {
   "collapse-filter": false,
-  "search": "path:\"Literature/\" OR path:\"Concepts/\" OR path:\"My Notes/\" OR path:\"My Work/\" OR path:\"Questions/\"",
+  "search": "path:\"Literature/\" OR path:\"Concepts/\" OR path:\"My Notes/\" OR path:\"My Work/\" OR path:\"Fields/\" OR path:\"Topics/\"",
   "showTags": false,
   "showAttachments": false,
   "hideUnresolved": true,

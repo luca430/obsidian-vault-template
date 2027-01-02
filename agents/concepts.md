@@ -30,4 +30,7 @@ RELATION other", only where the ideas support it. It may be empty.
 When `existing` is supplied, the note is already written: return only statements that add
 something new, and leave the other sections empty.
 
+`main_question`, when supplied, is what the user's project asks. It only helps to judge
+which supported statements matter most; it supports none, and the note does not answer it.
+
 Write mathematics as LaTeX, `$...$`, with standard commands.

@@ -21,7 +21,7 @@ import yaml
 
 from .storage import VaultError, VaultFiles, frontmatter, markdown, replace_section
 
-FOLDERS = ("Literature", "My Work", "My Notes", "Concepts", "Questions")
+FOLDERS = ("Literature", "My Work", "My Notes", "Concepts", "Fields", "Topics")
 RELATION_LABELS = {
     "applies": "applies",
     "generalizes": "generalizes",

@@ -3,26 +3,23 @@ import { activate, named } from '../dom';
 import { badges } from './catalogue';
 import { LogStore } from './index';
 import { CARD, HEX, Hex, Point, center, freeNear, hexAt, keyOf, outline } from './hex';
-import { Card, Place, Places, arrange, placeNew } from './layout';
 import { Drawn, Route, drawn, legend, labels, lineGroup, reshape, route, spread } from './lines';
-import { Edge, Entry, KINDS, mainConnection, matching } from './model';
-import { arrangeQuestions, placeByQuestion } from './questions';
+import { Edge, Entry, KINDS, arranges, mainConnection, matching } from './model';
+import { Card, Place, placeByTopic } from './topics';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const zooms = { min: 0.15, max: 2 };
 
-/** Network Mode: entries as cards that stay where they are, joined by the written links. */
+/** Network Mode: entries as cards on the map of their topics, joined by the written links. */
 export class Network {
   private stage: HTMLElement;
   private world: HTMLElement;
-  // The hexagons and the tinted regions of the questions, behind everything.
+  // The hexagons and the tinted regions of the topics, behind everything.
   private ground: SVGSVGElement;
   private areas: SVGElement[] = [];
   private svg: SVGSVGElement;
   private cards = new Map<string, HTMLElement>();
   private lines = new Map<string, SVGGElement>();
-  // Every edge, and those with a drawn relation; places never depend on what is hidden.
-  private ties: Edge[] = [];
   private edges: Edge[] = [];
   private ways = new Map<string, Drawn & { way: Route }>();
   // The same ways as drawn, with ends apart.
@@ -34,7 +31,7 @@ export class Network {
   constructor(
     el: HTMLElement, private store: LogStore,
     private select: (path: string) => void, private selectEdge: (edge: Edge) => void, private selectedEdge: () => string | undefined,
-    confirmArrange: (proceed: () => void) => void, private clear: () => void,
+    private clear: () => void,
   ) {
     this.stage = el.createDiv({ cls: 'research-log-stage' });
     this.world = this.stage.createDiv({ cls: 'research-log-world' });
@@ -45,13 +42,12 @@ export class Network {
     for (const [icon, label, action] of [
       ['plus', 'Zoom in', () => this.zoom(1.25)], ['minus', 'Zoom out', () => this.zoom(0.8)],
       ['maximize', 'Show everything', () => this.fit()],
-      ['layout-grid', 'Rearrange all cards', () => confirmArrange(() => this.rearrange())],
     ] as [string, string, () => void][]) {
       const button = tools.createEl('button', { cls: 'clickable-icon' });
       button.setAttribute('aria-label', label); setIcon(button, icon);
       button.addEventListener('click', action);
     }
-    legend(el, store.look, store.state, () => store.save(), () => { store.save(); this.draw(); });
+    legend(el, store.look, store.state, () => store.save());
     this.pan();
     this.draw();
   }
@@ -59,16 +55,12 @@ export class Network {
   /** Redraws after a change of notes, filters or selection; cards do not move. */
   draw(): void {
     const { state, log } = this.store;
-    this.entries = [...log.entries.values()].filter(entry => entry.kind !== 'question');
+    this.entries = [...log.entries.values()].filter(entry => !arranges(entry.kind));
     const shown = new Set(this.entries.map(entry => entry.path));
-    this.ties = log.edges.filter(edge => shown.has(edge.a) && shown.has(edge.b));
-    this.edges = this.ties.flatMap(edge => {
-      const connections = edge.connections.filter(connection => !state.hidden.includes(drawn(connection).relation));
-      return connections.length ? [{ ...edge, connections }] : [];
-    });
+    this.edges = log.edges.filter(edge => shown.has(edge.a) && shown.has(edge.b));
     // Places of notes that are absent for a moment, as while syncing, are kept.
-    const before = this.places, placed = (this.byQuestion ? placeByQuestion : placeNew)(before, this.placed(), this.ties);
-    if (Object.keys(placed).some(path => placed[path] !== before[path])) { this.places = { ...before, ...placed }; this.store.save(); }
+    const before = state.map, placed = placeByTopic(before, this.placed(), this.edges);
+    if (Object.keys(placed).some(path => placed[path] !== before[path])) { state.map = { ...before, ...placed }; this.store.save(); }
     const focused = [...this.cards].find(([, card]) => card === document.activeElement)?.[0];
     for (const card of this.cards.values()) card.remove();
     for (const line of this.lines.values()) line.remove();
@@ -83,18 +75,11 @@ export class Network {
     if (state.camera) this.apply(); else this.fit();
   }
 
-  private placed(): Card[] {
-    return this.entries.map(entry => ({ path: entry.path, groups: entry.investigations }));
-  }
+  private placed(): Card[] { return this.entries.map(entry => ({ path: entry.path, groups: entry.topics })); }
+  private place(path: string): Place { return this.store.state.map[path]; }
 
-  private get byQuestion(): boolean { return this.store.state.arrange === 'question'; }
-  // Each arrangement has its own places, so that trying the other one loses nothing.
-  private get places(): Places { return this.byQuestion ? this.store.state.areas : this.store.state.places; }
-  private set places(places: Places) { if (this.byQuestion) this.store.state.areas = places; else this.store.state.places = places; }
-  private place(path: string): Place { return this.places[path]; }
-
-  /** The ground: a hexagon for each card and, by question, the region of each question. Regions
-   * overlap where cards have several questions; their borders run beside each other there.
+  /** The ground: a hexagon for each card and the region of each topic. Regions overlap where
+   * cards have several topics; their borders run beside each other there.
    * What the filters leave out fades, as its cards do. */
   private drawAreas(): void {
     for (const area of this.areas) area.remove();
@@ -105,23 +90,23 @@ export class Network {
       if (color) area.style.setProperty('--entry-color', color);
       this.ground.appendChild(area); this.areas.push(area);
     };
-    const regions = new Map<string, Hex[]>(), bright = new Set<string>(), chosen = this.store.state.filters.investigation;
+    const regions = new Map<string, Hex[]>(), bright = new Set<string>(), chosen = this.store.state.filters.topic;
     for (const { path, groups } of this.placed()) {
       const hex = hexAt(this.place(path));
-      if (this.byQuestion) for (const group of groups.length ? groups : ['']) {
+      for (const group of groups.length ? groups : ['']) {
         regions.set(group, [...regions.get(group) ?? [], hex]);
-        // Of the questions of a card that is shown, only the one looked for stands out.
+        // Of the topics of a card that is shown, only the one looked for stands out.
         if (this.matches.has(path) && (!chosen || group === (chosen === 'none' ? '' : chosen))) bright.add(group);
       }
-      add('research-log-cell', [hex], this.byQuestion ? 22 : 4, this.matches.has(path));
+      add('research-log-cell', [hex], 22, this.matches.has(path));
     }
     const lanes = new Map<string, number>();
-    for (const [question, hexes] of [...regions].sort(([, a], [, b]) => b.length - a.length)) {
+    for (const [topic, hexes] of [...regions].sort(([, a], [, b]) => b.length - a.length)) {
       const own = new Set(hexes.map(keyOf)), used = [...lanes].filter(([other]) => regions.get(other)!.some(hex => own.has(keyOf(hex)))).map(([, lane]) => lane);
       let lane = 0;
       while (used.includes(lane)) lane++;
-      lanes.set(question, lane);
-      add('research-log-area', hexes, 4 + 7 * lane, bright.has(question), this.store.color(question || undefined));
+      lanes.set(topic, lane);
+      add('research-log-area', hexes, 4 + 7 * lane, bright.has(topic), this.store.color(topic || undefined));
     }
     // The border of a region that stands out is not covered by a faded one.
     for (const area of this.areas) if (!area.classList.contains('is-dimmed')) this.ground.appendChild(area);
@@ -129,14 +114,14 @@ export class Network {
 
   private card(entry: Entry, matches: boolean): void {
     const card = this.world.createDiv({ cls: `research-log-card is-${entry.status ?? entry.kind}${matches ? '' : ' is-dimmed'}` });
-    card.style.setProperty('--entry-color', this.store.color(entry.investigations[0]));
+    card.style.setProperty('--entry-color', this.store.color(entry.topics[0]));
     // As many lines of the title as the card has room for.
     card.style.setProperty('--research-log-title-lines', String(Math.max(1, Math.floor((CARD.height - 40) / 16))));
-    // The edge of the card has the color of each of its questions.
-    if (entry.investigations.length > 1) {
-      const part = 100 / entry.investigations.length;
-      card.createDiv({ cls: 'research-log-card-edge' }).style.setProperty('background', `linear-gradient(${entry.investigations
-        .map((question, index) => `${this.store.color(question)} ${index * part}% ${(index + 1) * part}%`).join(', ')})`);
+    // The edge of the card has the color of each of its topics.
+    if (entry.topics.length > 1) {
+      const part = 100 / entry.topics.length;
+      card.createDiv({ cls: 'research-log-card-edge' }).style.setProperty('background', `linear-gradient(${entry.topics
+        .map((topic, index) => `${this.store.color(topic)} ${index * part}% ${(index + 1) * part}%`).join(', ')})`);
     }
     card.style.width = `${CARD.width}px`; card.style.height = `${CARD.height}px`;
     const head = card.createDiv({ cls: 'research-log-card-head' });
@@ -207,8 +192,8 @@ export class Network {
       this.lines.get(item.key)?.classList.toggle('is-near', on);
       if (on) { near.add(item.a); near.add(item.b); }
     }
-    // A question stands out with its cards.
-    if (!edge && focus && this.byQuestion) for (const { path, groups } of this.placed()) if (groups.includes(focus)) near.add(path);
+    // A topic stands out with its cards, and so does a field.
+    if (!edge && focus) for (const { path, groups } of this.placed()) if (groups.includes(focus) || this.store.log.entries.get(path)?.field === focus) near.add(path);
     // A card without lines stands out alone.
     if (!edge && focus && this.cards.has(focus)) near.add(focus);
     this.world.classList.toggle('has-focus', near.size > 0);
@@ -235,8 +220,8 @@ export class Network {
         const dx = next.clientX - start.x, dy = next.clientY - start.y;
         if (!moved && Math.hypot(dx, dy) < 5) return;
         moved = true;
-        // A card put somewhere by hand stays there, also when the others are rearranged.
-        this.places[entry.path] = { ...origin, x: origin.x + dx / zoom, y: origin.y + dy / zoom, pinned: true };
+        // A card put somewhere by hand stays there, also when its topics change.
+        this.store.state.map[entry.path] = { ...origin, x: origin.x + dx / zoom, y: origin.y + dy / zoom, pinned: true };
         this.move(card, this.place(entry.path));
         this.drawLines(entry.path);
         this.drawAreas();
@@ -247,7 +232,7 @@ export class Network {
         if (moved) {
           // It lands in the hexagon it is over, or the nearest free one.
           const others = this.entries.filter(other => other.path !== entry.path).map(other => this.place(other.path));
-          this.places[entry.path] = { ...this.place(entry.path), ...freeNear(others, this.place(entry.path)) };
+          this.store.state.map[entry.path] = { ...this.place(entry.path), ...freeNear(others, this.place(entry.path)) };
           this.move(card, this.place(entry.path));
           this.store.save(); this.drawLines(); this.drawAreas();
         } else if (last.type === 'pointerup') this.select(entry.path);
@@ -323,11 +308,5 @@ export class Network {
     if (seen.x > 60 && seen.y > 40 && seen.x < width - 60 && seen.y < height - 40) return;
     this.store.state.camera = { zoom, x: width / 2 - middle.x * zoom, y: height / 2 - middle.y * zoom };
     this.apply(); this.store.save();
-  }
-
-  private rearrange(): void {
-    this.places = { ...this.places, ...(this.byQuestion ? arrangeQuestions : arrange)(this.places, this.placed(), this.ties) };
-    this.store.state.camera = undefined;
-    this.store.save(); this.draw();
   }
 }

@@ -67,8 +67,8 @@ def test_an_update_writes_no_note_until_the_review_is_approved(vault):
         "year": 1998,
         "zotero": "zotero://select/library/items/PAPER001",
         "status": "in-progress",
-        "investigations": [],
-        "topics": ["Synthetic topic"],
+        "field": None,
+        "topics": ["[[Topics/Synthetic topic]]"],
     }
     assert "**Gist:** Gist of First." in first and "What remains open?" in first
     reference = "([p. 1](zotero://open-pdf/library/items/PDF00001?page=1))"
@@ -133,7 +133,7 @@ def test_a_draft_no_longer_chosen_is_withdrawn_but_a_note_stays(vault):
 def test_edits_and_unticked_items_of_the_review_are_respected(vault):
     root, *_, pipeline = vault
     two_linked_papers(vault)
-    (root / "Questions/What is heat.md").write_text("---\nkind: question\n---\n# What is heat?\n")
+    (root / "Topics/Heat.md").write_text("---\nkind: topic\n---\n# Heat and work\n")
     pipeline.sync()
     first, second = reviews(pipeline)
     pipeline.decide(
@@ -145,8 +145,7 @@ def test_edits_and_unticked_items_of_the_review_are_respected(vault):
                     "gist": "My gist.",
                     "idea_texts": {"i1": "My wording."},
                     "questions": [],
-                    "central_questions": ["Questions/What is heat.md"],
-                    "topics": ["Mine"],
+                    "topics": ["Topics/Heat.md"],
                 },
                 {"id": second["id"], "decision": "approved", "links": []},
             ]
@@ -156,7 +155,7 @@ def test_edits_and_unticked_items_of_the_review_are_respected(vault):
     assert "**Gist:** My gist." in text and "- My wording. (" in text
     assert "Open questions" not in text
     meta = properties(text)
-    assert meta["investigations"] == ["[[Questions/What is heat]]"] and meta["topics"] == ["Mine"]
+    assert meta["topics"] == ["[[Topics/Heat]]"]
     assert "[[Literature/First" not in note(root, SECOND)
     # The refused link is not asked again, even after a new reading of the paper.
     pipeline.sync(reread=["zotero:PAPER002"])

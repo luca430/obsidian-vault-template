@@ -96,8 +96,27 @@ SCHEMAS = {
                     }
                 )
             ),
-            "central_questions": array(STRING),
-            "topics": array(STRING),
+        }
+    ),
+    "organizing": obj(
+        {
+            "new_fields": array(obj({"name": STRING, "about": STRING})),
+            "new_topics": array(obj({"name": STRING, "about": STRING})),
+            "entries": array(
+                obj(
+                    {
+                        "id": {**STRING, "description": "Id of a supplied entry."},
+                        "field": {
+                            "type": "string",
+                            "description": "Id of a field or name of a new one; empty for none.",
+                        },
+                        "topics": {
+                            **array(STRING),
+                            "description": "Ids of topics or names of new ones, main one first.",
+                        },
+                    }
+                )
+            ),
         }
     ),
     "concepts": obj(

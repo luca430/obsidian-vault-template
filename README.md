@@ -46,7 +46,8 @@ writes into notes.
 | `Literature/` | One short note per paper | The tool, after your approval |
 | `My Work/` | One note per manuscript of yours, in the same form | The tool, after your approval |
 | `Concepts/` | Notions that connect several works, and your rumors | The tool after your approval, and you |
-| `Questions/` | The central questions of the project | You |
+| `Fields/` | The few disciplines of the project; each entry belongs to one | You, and the tool after your approval |
+| `Topics/` | What the entries are about; an entry can have several | You, and the tool after your approval |
 | `My Notes/` | Your own notes | You (the tool only appends links you approve) |
 | `Home.md` | Status and next step | The tool (its generated section), you (the rest) |
 
@@ -67,7 +68,13 @@ applications to your project. Every statement names its source. Two works that s
 idea are linked directly instead. All your own manuscripts and notes count as one work.
 Papers read later add to the right section, again after your approval.
 
-**Rumors** are topics you met and want to explore later. Create one with **New rumor**; it
+**Fields and topics draw the map.** A *field* says where an entry lives: stochastic
+thermodynamics, information geometry. Fields do not overlap, and an entry has at most one. A
+*topic* says what it is about: the first law, entropy. An entry has up to three, the main one
+first. In the terms of *Outer Wilds*, fields are the planets and topics the curiosities. A
+concept is narrower than both: a single notion with a note and a card of its own.
+
+**Rumors** are notions you met and want to explore later. Create one with **New rumor**; it
 grows into a full concept, in the same note, once your documents say enough about it. Every
 other note is *documented*: it says what its source says, which need not be true. In the
 properties of a note these are `status: lead` and `status: in-progress`.
@@ -263,6 +270,11 @@ through the steps; the highlighted button is the next one.
 
 ### 1. Project Setup
 
+At the top you can write the **main question** of the project. It is optional. The agents
+that look for links, write concept notes and suggest topics use it to judge what matters to
+you. It is never evidence, and agents that read papers do not see it, so you can change it at
+any time without reading anything again. `Home.md` shows it.
+
 1. **Zotero collection.** With Zotero open, choose the collection. After the first
    update a vault stays tied to it; for another project create another vault.
 2. **Papers to read.** The papers of the collection appear as soon as you choose it.
@@ -299,21 +311,33 @@ selected.
 update** lists what would be read, without asking any agent.
 
 Before the first update, make sure your material may be sent to the provider you chose:
-extracted text of the ticked papers, manuscripts and your notes in `My Notes/` are sent to
-it. Start with a handful of papers, and add the rest when you like the result.
+extracted text of the ticked papers, manuscripts, your notes in `My Notes/`, the notes in
+`Fields/` and `Topics/` and the main question are sent to it. Start with a handful of papers, and add the rest when you like the result.
 
-It also helps to write three to six **central questions** first (**New question**). Each
-gives its papers and concepts a color, and agents suggest which question a paper belongs to.
-A good question is broad enough for several papers, with a few sentences on what belongs to
-it:
+It also helps to add your **fields** first (**New field**), usually three to seven. Since they
+must not overlap, say in a sentence or two what belongs to each and what does not:
 
-> **How do cities change the local climate?**
-> Measurements and models of temperature, wind and rain in built areas, and what causes the
-> differences from the countryside. Not global climate change itself.
+> **Information geometry**
+> Metrics, connections and divergences on families of probability distributions. Not their
+> use in thermodynamics, unless the geometry is the main result.
 
-A question added later is suggested only for documents linked after that. For earlier notes,
-add it to their `investigations` property yourself, as a link to the question's note, such as
-`"[[How do cities change the local climate]]"`.
+**Topics** can be added in the same way (**New topic**), or you let them grow: at the end of
+each update an agent suggests a field and topics for every new paper and concept. It uses
+yours where one fits and proposes a new one, marked **New**, only where none does. You decide
+in the review, and a new one becomes a note only if you approve it. Avoid a topic with the
+name of a field: it would hold the whole field and separate nothing.
+
+**More → Suggest fields and topics** looks again at the notes you already have, for example
+after you add a topic or when a vault comes from an earlier version. It reads no paper again
+and ends in one review, where you tick the changes you want.
+
+Your own notes and rumors are never tagged by the tool. Set their properties yourself, as
+links to the notes:
+
+```yaml
+field: "[[Fields/Information geometry]]"
+topics: ["[[Topics/Entropy]]", "[[Topics/First law]]"]
+```
 
 ## Daily use
 
@@ -325,7 +349,7 @@ add it to their `investigations` property yourself, as a link to the question's 
 
 ### Reviews
 
-Each paper is one review: gist, core ideas, open questions, links, central questions and
+Each paper is one review: gist, core ideas, open questions, links, its field and its
 topics. Untick what you do not want and click a text to edit it. Then **Approve** or
 **Reject**.
 
@@ -353,11 +377,11 @@ new reading is a draft; approving it replaces the gist, ideas and questions, and
 
 All are in the command palette under **Research Vault**: Update, Update in background,
 Retry failed work, Preview next update, Read a document again, Stop update, Open Reviews,
-Open Research Log, Show this note in the Research Log, New rumor, New central question,
-Check setup, Start over.
+Open Research Log, Show this note in the Research Log, New rumor, New field, New topic,
+Suggest fields and topics, Check setup, Start over.
 
 **Start over** deletes the notes the tool generated, all reviews and its memory, after
-showing the list and writing a verified backup. Your notes, rumors, questions, settings,
+showing the list and writing a verified backup. Your notes, rumors, fields, topics, settings,
 manuscripts and Zotero stay.
 
 ## The Research Log
@@ -365,13 +389,15 @@ manuscripts and Zotero stay.
 Open it from the sidebar or with the network icon in the ribbon. It reads only the
 Markdown notes, so it works without Python, and what you edit appears at once.
 
-**Catalogue** lists entries by central question, topic or type, with search, filters and
-sorting. **Network** shows them as cards joined by their links. Both share the
-selection, the filters and the panel on the right, which shows the selected note with its
+**Catalogue** lists every entry once, under its field, from A to Z. **Network** shows them as
+cards grouped by topic and joined by their links. Both share the search, the selection, the
+filters and the panel on the right, which shows the selected note with its
 formulas and the notes that link to it.
 
+- A filter leaves entries out of the catalogue. In the network it only fades the others, so
+  the map stays the same.
 - Every card stands in the middle of a hexagon.
-- Color is the central question, the main one first when a card has several; the icon is
+- Color is the topic, the main one first when a card has several; the icon is
   the type. The status is *rumor* (dashed card with a badge) or *documented*; change it in
   the panel.
 - A dot marks what is new or changed since you last opened it; `?` counts open questions.
@@ -386,8 +412,6 @@ formulas and the notes that link to it.
   | *same idea as* | Pink, double line |
   | mentions (no stated relationship) | Gray, dotted |
 
-  Untick a relationship in the legend to hide its lines. Cards stay where they are.
-
   Two entries share one line. With several links it shows a contradiction first, then
   another stated relationship; `+8` means that eight more links join the same two entries.
   Mentions count too, such as the sources a concept note cites. Click the line to see all.
@@ -395,25 +419,22 @@ formulas and the notes that link to it.
   that stands in between.
 - Point at a card or a line to highlight what it connects; the rest fades. Click an empty
   place to clear the selection.
-- Cards never move by themselves. A new card appears next to what it connects to. A card
+- Cards never move by themselves. A new card joins the region of its topics. A card
   you drag goes to the free hexagon nearest to where you drop it and is pinned;
-  **Rearrange all cards** moves only the others.
+  **Unpin card** in the panel puts it back with its topics.
 
-The last list above the network chooses how the cards stand. **Arranged by links** keeps
-connected cards together. **Grouped by question** draws a map: each central question is a
-region of hexagons with a border in its color. A card with several questions, all those in
-its `investigations` property, stands where their regions overlap. Cards without a question
-stand apart. With many overlaps a region can end up in more than one piece. Click a card to
-see the names of its questions on the right. Choose a question at the top to fade the regions
-of the others. A card moves to another place on the map only
-when you add or remove one of its questions. Each arrangement remembers its own positions.
+The network is a map of the topics: each is a region of hexagons with a border in its color.
+A card with several topics stands where their regions overlap. Cards without a topic stand
+apart. With many overlaps a region can end up in more than one piece. Click a card to see the
+names of its field and topics on the right; click one of those to highlight its cards. A card
+moves to another place on the map only when you add or remove one of its topics.
 
 **Settings → Research Vault → Research Log appearance** changes how it looks: color, line
 style and arrowhead of each relationship, line thickness, card size and spacing, the icon
-of each type, and the color of each central question. The lines above are the defaults,
+of each type, and the color of each topic. The lines above are the defaults,
 and **Restore defaults** brings them back. Notes are never changed.
 
-Card positions, question colors and what you have seen are stored in
+Card positions, topic colors and what you have seen are stored in
 `.obsidian/plugins/research-vault/log-state.json`; deleting it loses only those.
 
 Obsidian's own graph view works too. Its starter settings color notes by folder.
@@ -429,6 +450,7 @@ Obsidian's own graph view works too. Its starter settings color notes by folder.
 | Matches concept names | `vocabulary` | When an update brings new notions |
 | Finds links | `linking` | Once per newly read document or changed note of yours |
 | Writes concept notes | `concepts` | Once per proposed concept or addition |
+| Suggests fields and topics | `organizing` | Once per update with new papers or concepts, or on request |
 
 Every agent has a recommended model for each provider, used unless you choose another:
 
@@ -441,13 +463,15 @@ Every agent has a recommended model for each provider, used unless you choose an
 | `vocabulary` | `claude-sonnet-5-6`, medium | `gpt-6.2-sol`, medium |
 | `linking` | `claude-sonnet-5-6`, high | `gpt-6.2-sol`, high |
 | `concepts` | `claude-opus-5-6`, medium | `gpt-6.2-sol`, medium |
+| `organizing` | `claude-sonnet-5-6`, medium | `gpt-6.2-sol`, medium |
 
 These are starting points, not measured results. If links are weak, raise `linking`
 first; if notes miss the point, raise `literature`.
 
 - Settings combine from weakest to strongest: the provider section, the recommendation,
   `llm.defaults`, then the agent's own entry. `overview` and `selection` follow
-  `literature`, and `vocabulary` follows `concepts`, until they have their own.
+  `literature`, `vocabulary` follows `concepts`, and `organizing` follows `linking`, until
+  they have their own.
 - `model: null` for an agent (**CLI default** in the plugin) asks for the CLI's default.
 - Changing a model never redoes finished work.
 - After a timeout, raise that agent's timeout under **Limits, timeout and retries**.
@@ -606,10 +630,11 @@ Each agent accepts `provider`, `model`, `reasoning_effort`, `timeout_seconds`,
 `max_input_chars`, `output_reserve_chars`, `max_output_tokens` (Claude only) and
 `retry_policy` (`max_attempts`, `retry_after_seconds`).
 
-### Processing
+### Project and processing
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
+| `project.main_question` | empty | What the project asks, at most 1000 characters; context for the agents that connect |
 | `processing.concept_threshold` | 3 | Different works that must use a notion before it gets a note |
 | `processing.link_candidates` | 80 | Ideas of other works offered to the linking agent per document |
 | `processing.chunk_chars` | 60000 | A longer document is read in parts of about this size |
@@ -718,6 +743,7 @@ The rules every part follows are in [AGENTS.md](AGENTS.md). In short:
 4. Find links between each new document and the ideas of all others.
 5. Propose a concept when enough different works use a notion, develop rumors, and propose
    additions to existing concepts.
+6. Suggest a field and topics for the new papers and concepts, all in one request.
 
 Each document is saved as soon as it is read. Steps that are done are not repeated, and a
 document or setting that did not change costs nothing.
@@ -728,7 +754,7 @@ document or setting that did not change costs nothing.
 AGENTS.md, agents/         Common rules and the instructions of each agent
 config.example.yaml        Documented configuration (copied to config.yaml)
 works.example.yaml         Documented manuscript registry (copied to works.yaml)
-Literature/ My Work/ Concepts/ Questions/ My Notes/   Research folders, empty here
+Literature/ My Work/ Concepts/ Fields/ Topics/ My Notes/   Research folders, empty here
 Templates/                 Personal note template
 scripts/                   new_project.py, research.py (command line), restore_backup.py
 src/research_vault/        The Python package
@@ -774,6 +800,7 @@ The plugin runs `scripts/research.py`; you can too, with the vault's Python:
 | … `--reread ID` | Read `zotero:KEY` or `work:ID` again as a draft; repeatable |
 | … `--provider codex\|claude` | Use one provider for this run only |
 | … `--background` | Detach; follow it with `status` |
+| `organize` | Suggest fields and topics for existing notes, as one review |
 | `review list` | Pending reviews as JSON |
 | `review decide --request-id ID` | Apply the decisions the plugin left in `.pipeline/` |
 | `reset [--keep-cache]`, `reset --execute --plan-token TOKEN` | Preview and perform Start over |

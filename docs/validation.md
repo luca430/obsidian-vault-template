@@ -4,19 +4,22 @@
 
 Run on Linux (WSL2) with synthetic PDFs, a mocked Zotero and mocked agents:
 
-- **Python: 294 tests.** They cover complete updates from documents to notes; that an update
+- **Python: 306 tests.** They cover complete updates from documents to notes; that an update
   writes no note before approval; links that wait for the other note; concepts from three
   works, with own chapters counted once; rumors that develop in place; additions to existing
   concepts; edited, renamed and deleted notes; interrupted and resumed runs; allowance and
-  retry limits; re-reading; paper choice; OCR and unread pages; quotes that are not on the
+  retry limits; re-reading; paper choice; fields and topics suggested, chosen, created and applied to
+  existing notes; the main question; OCR and unread pages; quotes that are not on the
   cited page; invented sources; settings; both agent command lines; transactions, locks,
   backup, start over and restore.
-- **Plugin: 84 tests** with a mocked Obsidian: command arguments, native and WSL execution,
+- **Plugin: 85 tests** with a mocked Obsidian: command arguments, native and WSL execution,
   the guided sidebar, project setup and paper choice, reviews and their decisions, reading
-  notes into the Research Log, stable card positions, grouping by question, stored state, and both views.
+  notes into the Research Log, stable card positions, the map of topics, the
+  catalogue by field, filters that fade or exclude, stored state, and both views.
 - Ruff, the strict TypeScript check and the plugin build.
 
-The Research Log, Reviews, Project Setup and sidebar were also rendered in a browser from
+Before fields and topics replaced the central questions, the Research Log, Reviews, Project
+Setup and sidebar were also rendered in a browser from
 notes that the Python code had written, in a light and a dark theme, with a stand-in for
 Obsidian.
 
@@ -42,7 +45,7 @@ This was ordinary use by one person, not a systematic test.
 2. Choose the collection. The papers appear before saving. Tick three to five that you know
    well, and save.
 3. **More → Check setup** reports no blocking problem.
-4. **New question**: add one or two central questions.
+4. **New field** and **New topic**: add one or two of each.
 5. **More → Preview next update** lists exactly the ticked papers.
 6. **Update**. Progress moves; **Stop** ends it, and a second **Update** continues.
 7. In **Reviews**, compare one paper with its PDF: is the gist right, are these the core

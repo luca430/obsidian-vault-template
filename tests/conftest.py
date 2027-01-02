@@ -32,9 +32,8 @@ LINKING = {
     "focus": {"title": "", "kind": "literature", "ideas": []},
     "candidates": [],
     "concepts": [],
-    "central_questions": [],
 }
-NO_LINKS = {"links": [], "central_questions": [], "topics": ["Synthetic topic"]}
+NO_LINKS = {"links": []}
 
 
 class FakeZotero:
@@ -81,7 +80,8 @@ class FakeAgent:
         self.ideas = {}  # title -> [(text, [concept names], core)]
         self.links = []  # (words of the source idea, words of the target, relation)
         self.synonyms = {}  # new name -> preferred name
-        self.questions, self.topics = [], ["Synthetic topic"]
+        self.places = {}  # title -> (field, [topics]), by name
+        self.topics = ["Synthetic topic"]  # of every other entry
         self.fail_role = None
         self.error = VaultError("Synthetic agent failure")
         self.callback = None
@@ -148,11 +148,30 @@ class FakeAgent:
                 if source_words in idea["text"]
                 for target, text in targets
                 if target_words in text
-            ],
-            "central_questions": [
-                q["id"] for q in payload["central_questions"] if q["title"] in self.questions
-            ],
-            "topics": self.topics,
+            ]
+        }
+
+    def organizing(self, payload):
+        """Uses the id of what was supplied and describes what is new, as instructed."""
+        ids = {row["name"]: row["id"] for key in ("fields", "topics") for row in payload[key]}
+        entries, new = [], {"fields": {}, "topics": {}}
+        for entry in payload["entries"]:
+            field, topics = self.places.get(entry["title"], ("", self.topics))
+            for key, names in (("fields", [field] if field else []), ("topics", topics)):
+                new[key].update({n: f"About {n}." for n in names if n not in ids})
+            entries.append(
+                {
+                    "id": entry["id"],
+                    "field": ids.get(field, field),
+                    "topics": [ids.get(t, t) for t in topics],
+                }
+            )
+        return {
+            **{
+                f"new_{key}": [{"name": n, "about": a} for n, a in rows.items()]
+                for key, rows in new.items()
+            },
+            "entries": entries,
         }
 
     def concepts(self, payload):
@@ -176,7 +195,7 @@ def vault(tmp_path):
     shutil.copy(REPO / "AGENTS.md", root / "AGENTS.md")
     shutil.copy(REPO / ".vault-defaults/Home.md", root / "Home.md")
     shutil.copytree(REPO / "agents", root / "agents")
-    for folder in ("Literature", "Concepts", "My Work", "My Notes", "Questions"):
+    for folder in ("Literature", "Concepts", "My Work", "My Notes", "Fields", "Topics"):
         (root / folder).mkdir()
     source = tmp_path / "sources"
     source.mkdir()
@@ -228,7 +247,7 @@ def git_init(root):
 
     git("init", "-q")
     (root / ".gitignore").write_text(
-        "Literature/\nConcepts/\nMy Work/\nMy Notes/\n.pipeline/\nHome.md\n"
+        "Literature/\nConcepts/\nMy Work/\nMy Notes/\nFields/\nTopics/\n.pipeline/\nHome.md\n"
     )
     git("add", ".")
     git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "start")

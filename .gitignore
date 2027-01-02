@@ -19,8 +19,12 @@ My Work/*
 !My Work/.gitkeep
 My Notes/*
 !My Notes/.gitkeep
+Fields/*
+!Fields/.gitkeep
+Topics/*
+!Topics/.gitkeep
+# Used by earlier versions; notes of the user may still be there.
 Questions/*
-!Questions/.gitkeep
 # Per-vault files the pipeline or Obsidian rewrite; pristine copies live in
 # .vault-defaults/ and are installed where missing (scripts/research.py init).
 /Home.md

@@ -127,9 +127,11 @@ def test_numeric_citation_allowance_does_not_admit_links(text):
 def test_math_cannot_mask_links_in_a_different_json_field(opener, closer):
     link = {"source": "i1", "target": "I1", "relation": "applies", "explanation": opener}
     result = {
-        "links": [link, {**link, "explanation": "[note](Concepts/note.md)"}],
-        "central_questions": [closer],
-        "topics": [],
+        "links": [
+            link,
+            {**link, "explanation": "[note](Concepts/note.md)"},
+            {**link, "explanation": closer},
+        ]
     }
     with pytest.raises(VaultError, match="links or reserved"):
         validate_output("linking", result)

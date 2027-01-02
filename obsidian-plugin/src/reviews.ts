@@ -17,6 +17,12 @@ export interface ReviewHost {
   confirm(title: string, message: string, label: string, proceed: () => void): void;
 }
 
+/** Where an entry belongs: existing fields and topics by the path of their note, proposed
+ * ones by their title. The first topic is the main one and gives the entry its color. */
+export interface Place { field: string; topics: string[] }
+const placeOf = (row: RecordValue): Place => ({ field: text(row.field), topics: strings(row.topics) });
+const placed = ({ field, topics }: Place): RecordValue => ({ field: field || null, topics: [...topics] });
+
 /** What the user keeps of one review. Starts as everything the review offers. */
 export interface Draft {
   title: string;
@@ -27,30 +33,30 @@ export interface Draft {
   links: Set<string>;
   related: Set<string>;
   questions: Set<string>;
-  // Central questions; the first is the main one and gives the entry its color.
-  investigations: string[];
-  topics: string;
+  place: Place;
+  // The notes of a review of places, each with what the user chooses for it.
+  places: Map<string, Place>;
 }
 
 const statements = (review: RecordValue): RecordValue[] => records(review.sections).flatMap(section => records(section.statements));
 const linksOf = (review: RecordValue): RecordValue[] => records(review.kind === 'concept' ? review.uses : review.links);
 
 export function draftOf(review: RecordValue): Draft {
-  const items = review.kind === 'concept' ? statements(review) : records(review.ideas);
+  const items = review.kind === 'concept' ? statements(review) : records(review.ideas), entries = review.kind === 'organize' ? records(review.entries) : [];
   return {
     title: text(review.title), gist: text(review.gist),
-    items: new Set(items.map(item => text(item.id))), texts: new Map(),
+    items: new Set([...items, ...entries].map(item => text(item.id))), texts: new Map(),
     links: new Set(linksOf(review).map(link => text(link.id))),
     related: new Set(records(review.related).map(link => text(link.id))),
     questions: new Set(strings(review.questions)),
-    investigations: records(review.central_questions).filter(q => q.suggested === true).map(q => text(q.note)),
-    topics: strings(review.topics).join(', '),
+    place: placeOf(review), places: new Map(entries.map(entry => [text(entry.id), placeOf(entry)])),
   };
 }
 
 export function decisionOf(review: RecordValue, draft: Draft): RecordValue {
   const kept = (rows: RecordValue[], set: Set<string>) => rows.map(row => text(row.id)).filter(id => set.has(id));
   const decision: RecordValue = { id: review.id, decision: 'approved' };
+  if (review.kind === 'organize') return { ...decision, entries: kept(records(review.entries), draft.items).map(id => ({ id, ...placed(draft.places.get(id)!) })) };
   if (review.kind === 'links') return { ...decision, links: kept(records(review.links), draft.links) };
   const edited = (rows: RecordValue[]) => Object.fromEntries(rows.map(row => [text(row.id), draft.texts.get(text(row.id))] as const)
     .filter((row): row is [string, string] => row[1] !== undefined && draft.items.has(row[0])));
@@ -59,6 +65,7 @@ export function decisionOf(review: RecordValue, draft: Draft): RecordValue {
       ...decision, ...(review.mode === 'new' ? { title: draft.title } : {}),
       statements: kept(statements(review), draft.items), statement_texts: edited(statements(review)),
       links: kept(records(review.uses), draft.links), related: kept(records(review.related), draft.related),
+      ...(review.mode === 'update' ? {} : placed(draft.place)),
     };
   }
   return {
@@ -66,8 +73,7 @@ export function decisionOf(review: RecordValue, draft: Draft): RecordValue {
     ideas: kept(records(review.ideas), draft.items), idea_texts: edited(records(review.ideas)),
     links: records(review.links).filter(link => draft.links.has(text(link.id)) && draft.items.has(text(link.idea))).map(link => text(link.id)),
     questions: strings(review.questions).filter(question => draft.questions.has(question)),
-    central_questions: draft.investigations,
-    topics: draft.topics.split(',').map(topic => topic.trim()).filter(Boolean),
+    ...placed(draft.place),
   };
 }
 
@@ -75,6 +81,7 @@ const groups = [
   ['paper', 'Papers and works', 'Each becomes a note with the ideas and links you keep.'],
   ['links', 'New links', 'Found later between notes you already have.'],
   ['concept', 'Concepts', 'Notions used by several works, or rumors you asked about.'],
+  ['organize', 'Fields and topics', 'A better place on the map for notes you already have.'],
 ] as const;
 
 export class ReviewsView extends ItemView {
@@ -154,7 +161,7 @@ export class ReviewsView extends ItemView {
     if (text(review.label) && review.label !== review.title) title.createEl('small', { text: ` ${text(review.label)}` });
     title.addEventListener('click', () => { this.open = open ? undefined : id; this.render(); });
     if (!open) return;
-    if (review.kind === 'concept') this.concept(card, review); else this.paper(card, review);
+    if (review.kind === 'concept') this.concept(card, review); else if (review.kind === 'organize') this.organize(card, review); else this.paper(card, review);
     const waiting = strings(review.waiting_for);
     if (waiting.length) card.createEl('p', { text: `Decide these drafts first: ${waiting.join(', ')}.`, cls: 'research-vault-warning' });
     new Setting(card.createDiv({ cls: 'research-vault-modal-footer' }))
@@ -162,6 +169,7 @@ export class ReviewsView extends ItemView {
         const reject = () => { void this.decide([{ id, decision: 'rejected' }]); };
         const [question, effect] = review.kind === 'concept' && review.mode === 'lead' ? ['Reject this draft?', 'Your rumor stays as it is. A new draft comes when another document adds to it.']
           : review.kind === 'concept' ? ['Reject this concept?', 'No note is changed, and this proposal does not come back.']
+          : review.kind === 'organize' ? ['Reject these suggestions?', 'No note is changed. You can ask for new suggestions at any time.']
           : review.kind === 'links' ? ['Reject these links?', 'No note is changed, and these links are not proposed again.']
             : review.replaces === true ? ['Reject the new reading?', 'The note stays as it is.']
               : ['Reject this draft?', 'No note is written. You can ask for a new reading later.'];
@@ -258,29 +266,56 @@ export class ReviewsView extends ItemView {
       const body = this.tick(card, draft.questions.has(question), 'Keep this question', value => { if (value) draft.questions.add(question); else draft.questions.delete(question); });
       markdown(this.app, question, body, '', this);
     }
-    const central = records(review.central_questions);
-    if (central.length) {
-      card.createEl('h4', { text: 'Your central questions' });
-      new Setting(card).setName('Main question').setDesc('Gives this entry its color in the Research Log.').addDropdown(input => {
-        input.addOption('', 'None');
-        for (const question of central) input.addOption(text(question.note), text(question.title));
-        input.setValue(draft.investigations[0] ?? '').onChange(value => {
-          const rest = draft.investigations.slice(1).filter(note => note !== value);
-          draft.investigations = value ? [value, ...rest] : [];
-          this.render();
-        });
+    card.createEl('h4', { text: 'Field and topics' });
+    this.place(card, review, draft.place);
+  }
+
+  /** The field and topics of one entry; `place` is changed by what the user chooses. */
+  private place(card: HTMLElement, review: RecordValue, place: Place): void {
+    const choices = isRecord(review.choices) ? review.choices : {}, fields = records(choices.fields), topics = records(choices.topics);
+    const title = (row: RecordValue) => `${row.new === true ? 'New: ' : ''}${text(row.title)}`;
+    const pick = (name: string, description: string, none: string, rows: RecordValue[], value: string, change: (value: string) => void) => {
+      new Setting(card).setName(name).setDesc(description).addDropdown(input => {
+        input.addOption('', none);
+        for (const row of rows) input.addOption(text(row.value), title(row));
+        input.setValue(value).onChange(next => { change(next); this.render(); });
       });
-      const main = draft.investigations[0];
-      if (main) {
-        for (const question of central.filter(row => row.note !== main)) {
-          const path = text(question.note);
-          this.tick(card, draft.investigations.includes(path), `Also: ${text(question.title)}`, value => {
-            draft.investigations = value ? [...draft.investigations, path] : draft.investigations.filter(note => note !== path);
-          }).setText(`Also: ${text(question.title)}`);
-        }
+    };
+    pick('Field', 'The one discipline it belongs to. The catalogue lists it there.', 'None', fields, place.field, value => { place.field = value; });
+    pick('Main topic', 'Gives this entry its color in the Research Log.', 'None', topics, place.topics[0] ?? '', value => {
+      const rest = place.topics.slice(1).filter(topic => topic !== value);
+      place.topics = value ? [value, ...rest] : [];
+    });
+    if (place.topics.length) {
+      for (const row of topics.filter(row => place.topics.indexOf(text(row.value)) > 0)) {
+        this.tick(card, true, `Also: ${title(row)}`, () => { place.topics = place.topics.filter(topic => topic !== row.value); }).setText(`Also: ${title(row)}`);
+      }
+      const others = topics.filter(row => !place.topics.includes(text(row.value)));
+      if (others.length) pick('Another topic', '', 'Add…', others, '', value => { if (value) place.topics = [...place.topics, value]; });
+    }
+    for (const [kind, rows, chosen] of [['field', fields, [place.field]], ['topic', topics, place.topics]] as const) {
+      for (const row of rows.filter(row => row.new === true && chosen.includes(text(row.value)))) {
+        card.createEl('p', { text: `New ${kind} “${text(row.title)}”: ${text(row.about)} Approving adds its note.`, cls: 'setting-item-description' });
       }
     }
-    new Setting(card).setName('Topics').setDesc('Separated by commas.').addText(input => input.setValue(draft.topics).onChange(value => { draft.topics = value; }));
+  }
+
+  private organize(card: HTMLElement, review: RecordValue): void {
+    const id = text(review.id), draft = this.draft(review), choices = isRecord(review.choices) ? review.choices : {};
+    const names = new Map([...records(choices.fields), ...records(choices.topics)].map(row => [text(row.value), `${text(row.title)}${row.new === true ? ' (new)' : ''}`]));
+    const say = (place: Place) => `${names.get(place.field) ?? 'no field'} · ${place.topics.map(topic => names.get(topic) ?? topic).join(', ') || 'no topic'}`;
+    for (const entry of records(review.entries)) {
+      const key = text(entry.id), place = draft.places.get(key)!, editing = `${id} ${key}`, kept = draft.items.has(key);
+      const body = this.tick(card, kept, `Change ${text(entry.label)}`, value => { if (value) draft.items.add(key); else draft.items.delete(key); });
+      body.createEl('strong', { text: text(entry.label) });
+      if (entry.title !== entry.label) body.createEl('small', { text: ` ${text(entry.title)}` });
+      body.createEl('p', { text: `Now: ${say(placeOf(isRecord(entry.now) ? entry.now : {}))}`, cls: 'setting-item-description' });
+      body.createEl('p', { text: `→ ${say(place)}` });
+      if (!kept) continue;
+      if (this.editing.has(editing)) this.place(body, review, place);
+      const button = body.createEl('button', { text: this.editing.has(editing) ? 'Done' : 'Change' });
+      button.addEventListener('click', () => { if (!this.editing.delete(editing)) this.editing.add(editing); this.render(); });
+    }
   }
 
   private concept(card: HTMLElement, review: RecordValue): void {
@@ -309,5 +344,6 @@ export class ReviewsView extends ItemView {
     const related = records(review.related);
     if (related.length) card.createEl('h4', { text: 'Related concepts' });
     for (const link of related) { const key = text(link.id); this.link(card, link, draft.related.has(key), change(draft.related, key)); }
+    if (review.mode !== 'update') { card.createEl('h4', { text: 'Field and topics' }); this.place(card, review, draft.place); }
   }
 }

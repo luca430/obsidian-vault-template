@@ -1,12 +1,18 @@
-/** The map of the central questions: each has a region of hexagons, and a card with several
- * questions stands where their regions overlap. */
+/** The map of the topics: each has a region of hexagons, and a card with several topics stands
+ * where their regions overlap. New cards join their region, and the others stay. */
 import { HEX, Hex, Point, around, hexAt, keyOf, placeIn, unit } from './hex';
-import { Card, Place, Places, Tie } from './layout';
+
+/** Where a card stands, and the topics it was placed for. */
+export interface Place extends Point { pinned?: boolean; groups?: string[] }
+export type Places = Record<string, Place>;
+export interface Tie { a: string; b: string }
+/** A card with its topics, the main one first. */
+export interface Card { path: string; groups: string[] }
 
 interface Piece { path: string; groups: string[]; ties: Piece[]; hex: Hex; at: Point; fixed: boolean; mark?: number }
-// Cards without a question form a region of their own, apart from the others.
+// Cards without a topic form a region of their own, apart from the others.
 const regions = (card: Card): string[] => card.groups.length ? card.groups : [''];
-/** How different the questions of two neighbours are: 0 for the same ones, 1 when they share none. */
+/** How different the topics of two neighbours are: 0 for the same ones, 1 when they share none. */
 const unlike = (a: string[], b: string[]): number => { const common = a.filter(group => b.includes(group)).length; return 1 - common / (a.length + b.length - common); };
 // The same project always gives the same picture: chance starts from a fixed number.
 const chance = (seed: number) => () => {
@@ -39,7 +45,7 @@ class Board {
     for (const group of piece.groups) this.members.set(group, this.mates(group).filter(other => other !== piece));
   }
 
-  /** A card the user moved keeps its hexagon, and does not pull its questions there. */
+  /** A card the user moved keeps its hexagon, and does not pull its topics there. */
   private count({ groups, at, fixed }: Piece, sign: number): void {
     if (!fixed) for (const group of groups) {
       let sum = this.sums.get(group);
@@ -56,7 +62,7 @@ class Board {
     this.put(piece, hex);
   }
 
-  /** What it costs that the regions of these questions are in pieces. */
+  /** What it costs that the regions of these topics are in pieces. */
   broken(groups: Iterable<string>): number {
     let extra = 0;
     for (const group of groups) {
@@ -117,7 +123,7 @@ function anchors(cards: Card[], random: () => number): Map<string, Point> {
 }
 
 /** A new map of all cards; those the user moved stay where they are. */
-export function arrangeQuestions(existing: Places, cards: Card[], ties: Tie[]): Places {
+export function arrangeTopics(existing: Places, cards: Card[], ties: Tie[]): Places {
   const sorted = [...cards].sort((a, b) => a.path.localeCompare(b.path));
   // A few beginnings for a small map, where each is quick; the best result counts.
   const tries = sorted.length > 150 ? 1 : 4;
@@ -138,7 +144,7 @@ function attempt(existing: Places, cards: Card[], ties: Tie[], random: () => num
     pieces.set(card.path, piece); board.add(piece);
   };
   for (const card of cards) if (existing[card.path]?.pinned) settle(card, hexAt(existing[card.path]), true);
-  // Cards of many questions first: they belong in the middle, and the others stand around them.
+  // Cards of many topics first: they belong in the middle, and the others stand around them.
   for (const card of cards.filter(card => !pieces.has(card.path)).sort((a, b) => b.groups.length - a.groups.length)) {
     const own = regions(card).map(group => middles.get(group)!);
     settle(card, free({ x: own.reduce((sum, p) => sum + p.x, 0) / own.length, y: own.reduce((sum, p) => sum + p.y, 0) / own.length }), false);
@@ -180,8 +186,8 @@ function nearest(board: Board, start: Hex): Hex {
 }
 
 const same = (a: string[] = [], b: string[]): boolean => a.length === b.length && a.every(group => b.includes(group));
-/** Adds new cards to the map, also those whose questions changed; no other card moves. */
-export function placeByQuestion(existing: Places, cards: Card[], ties: Tie[]): Places {
+/** Adds new cards to the map, also those whose topics changed; no other card moves. */
+export function placeByTopic(existing: Places, cards: Card[], ties: Tie[]): Places {
   const places: Places = {}, waiting: Card[] = [];
   for (const card of cards) {
     const old = existing[card.path];
@@ -190,7 +196,7 @@ export function placeByQuestion(existing: Places, cards: Card[], ties: Tie[]): P
     else waiting.push(card);
   }
   if (!waiting.length) return places;
-  if (!Object.values(places).some(place => !place.pinned) && waiting.length > Object.keys(places).length) return arrangeQuestions(places, cards, ties);
+  if (!Object.values(places).some(place => !place.pinned) && waiting.length > Object.keys(places).length) return arrangeTopics(places, cards, ties);
   const board = new Board(), pieces = new Map<string, Piece>();
   const add = (card: Card, hex: Hex, fixed: boolean): Piece => {
     const piece: Piece = { path: card.path, groups: regions(card), ties: [], hex, at: unit(hex), fixed };

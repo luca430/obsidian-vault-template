@@ -2,8 +2,8 @@
 
 Removes the notes the tool generated, and the pipeline's readings, reviews and state, and
 optionally the cache of agent outputs. The generated status section of Home.md is cleared
-(and backed up). It never touches personal notes, leads and central questions, which the
-user wrote, nor settings, agent instructions, manuscript sources or Zotero. A preview
+(and backed up). It never touches personal notes, leads, fields and topics, which are
+the user's, nor settings, agent instructions, manuscript sources or Zotero. A preview
 lists everything first; execution requires the preview's token, a clean tracked Git tree
 and a verified ZIP backup of every removed file.
 """
@@ -126,7 +126,9 @@ def fresh_home(pipeline) -> str | None:
     path = inside(pipeline.root, "Home.md")
     if not path.is_file():
         return None
-    empty = SimpleNamespace(state=initial_state(), documents={}, concepts={}, pending=list)
+    empty = SimpleNamespace(
+        config=pipeline.config, state=initial_state(), documents={}, concepts={}, pending=list
+    )
     try:
         return replace_section(path.read_text(encoding="utf-8"), "dashboard", render(empty))
     except VaultError:

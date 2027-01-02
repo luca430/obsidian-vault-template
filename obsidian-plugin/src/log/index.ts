@@ -1,59 +1,39 @@
 import { App, TAbstractFile, TFile, parseYaml } from 'obsidian';
 import { isRecord } from '../protocol';
-import { Filters, Group, Log, Parsed, STATUSES, Sort, buildLog, kindOf, noFilters, parseNote, splitNote } from './model';
-import { HEX, Point, freeNear, setSizes } from './hex';
-import { Places } from './layout';
+import { Filters, Log, Parsed, STATUSES, buildLog, kindOf, noFilters, parseNote, splitNote } from './model';
+import { HEX, setSizes } from './hex';
+import { Places } from './topics';
 import { Look, PALETTE, css, defaultLook, isColor } from './look';
-import { LINES } from './relations';
 
 /** What the plugin remembers about the Research Log. Everything else is in the notes. */
 export interface LogState {
   mode: 'catalogue' | 'network';
   selected?: string;
   filters: Filters;
-  group: Group;
-  sort: Sort;
   closed: string[];
-  places: Places;
-  // How the network stands, and the places of the cards when grouped by question.
-  arrange: 'links' | 'question';
-  areas: Places;
+  // Where the cards stand on the map of the topics.
+  map: Places;
   // The distance between hexagons the places were made for.
   pitch: number;
   legend: boolean;
-  // The relations whose lines are not drawn.
-  hidden: string[];
   camera?: { x: number; y: number; zoom: number };
   // The version of each entry when it was last opened.
   viewed: Record<string, string>;
-  // The color of each central question, kept when others are added: a number of COLORS when
+  // The color of each topic, kept when others are added: a number of COLORS when
   // the plugin chose it, or the color the user chose.
   colors: Record<string, number | string>;
 }
 export const emptyState = (): LogState => ({
-  mode: 'catalogue', filters: noFilters(), group: 'investigation', sort: 'title', closed: [], places: {}, arrange: 'links', areas: {}, pitch: HEX.pitch, legend: true, hidden: [], viewed: {}, colors: {},
+  mode: 'catalogue', filters: noFilters(), closed: [], map: {}, pitch: HEX.pitch, legend: true, viewed: {}, colors: {},
 });
 export const COLORS = Object.keys(PALETTE).filter(name => name !== 'gray');
 
 /** Spreads the places over the current hexagons: the same picture with other gaps. */
 function regrid(state: LogState): void {
   if (state.pitch === HEX.pitch) return;
-  for (const key of ['places', 'areas'] as const) {
-    const old = state.pitch;
-    state[key] = Object.fromEntries(Object.entries(state[key]).map(([path, place]) => [path, { ...place, x: place.x * HEX.pitch / old, y: place.y * HEX.pitch / old }]));
-  }
+  const scale = HEX.pitch / state.pitch;
+  state.map = Object.fromEntries(Object.entries(state.map).map(([path, place]) => [path, { ...place, x: place.x * scale, y: place.y * scale }]));
   state.pitch = HEX.pitch; state.camera = undefined;
-}
-
-// The square grid of states saved before the grid itself was saved with them.
-const FIRST_CELL = { x: 250, y: 126 };
-/** Moves cards from a square grid to the nearest hexagons, in about the same picture; those
- * the user moved choose first. */
-function fromSquares(places: Places, cell: Point): Places {
-  const scale = HEX.pitch * Math.sqrt(Math.sqrt(3) / 2 / (cell.x * cell.y)), result: Places = {};
-  const order = Object.entries(places).sort(([a, p], [b, q]) => Number(!!q.pinned) - Number(!!p.pinned) || p.y - q.y || p.x - q.x || a.localeCompare(b));
-  for (const [path, place] of order) result[path] = { ...freeNear(Object.values(result), { x: place.x * scale, y: place.y * scale }), ...(place.pinned ? { pinned: true } : {}) };
-  return result;
 }
 
 function readPlaces(value: unknown): Places {
@@ -71,8 +51,6 @@ export function readState(value: unknown): LogState {
   if (!isRecord(value)) return state;
   if (value.mode === 'network') state.mode = 'network';
   if (typeof value.selected === 'string') state.selected = value.selected;
-  if (['investigation', 'topic', 'kind'].includes(String(value.group))) state.group = value.group as Group;
-  if (['title', 'newest', 'oldest', 'connections'].includes(String(value.sort))) state.sort = value.sort as Sort;
   if (isRecord(value.filters)) {
     for (const key of Object.keys(state.filters) as (keyof Filters)[]) {
       const item = value.filters[key];
@@ -87,18 +65,10 @@ export function readState(value: unknown): LogState {
     state.camera = { x: Number(camera.x), y: Number(camera.y), zoom: Math.min(2, Math.max(0.15, Number(camera.zoom))) };
   }
   if (value.legend === false) state.legend = false;
-  if (Array.isArray(value.hidden)) { const hidden: unknown[] = value.hidden; state.hidden = LINES.map(([relation]) => relation).filter(relation => hidden.includes(relation)); }
-  state.places = readPlaces(value.places); state.areas = readPlaces(value.areas);
+  // Maps of earlier versions stood for links or questions; the topics get a new one.
+  state.map = readPlaces(value.map);
   if (Number.isFinite(value.pitch) && Number(value.pitch) > 0) state.pitch = Number(value.pitch);
-  else {
-    const saved = value.cell, valid = isRecord(saved) && [saved.x, saved.y].every(n => Number.isFinite(n) && Number(n) > 0);
-    const cell = valid ? { x: Number(saved.x), y: Number(saved.y) } : FIRST_CELL;
-    state.places = fromSquares(state.places, cell);
-    // Regions that can overlap need a new map; only what the user put somewhere stays there.
-    state.areas = fromSquares(Object.fromEntries(Object.entries(state.areas).filter(([, place]) => place.pinned)), cell);
-    state.camera = undefined;
-  }
-  if (value.arrange === 'question') state.arrange = 'question';
+  if (!isRecord(value.map)) state.camera = undefined;
   if (isRecord(value.viewed)) for (const [path, version] of Object.entries(value.viewed)) if (typeof version === 'string') state.viewed[path] = version;
   if (isRecord(value.colors)) for (const [path, color] of Object.entries(value.colors)) if (Number.isInteger(color)) state.colors[path] = Number(color); else if (isColor(color)) state.colors[path] = color;
   regrid(state);
@@ -153,12 +123,12 @@ export class LogStore {
 
   /** A renamed note keeps its place, its color and what was seen of it. */
   renamed(file: TAbstractFile, old: string): void {
-    for (const table of [this.state.places, this.state.areas, this.state.viewed, this.state.colors] as Record<string, unknown>[]) {
+    for (const table of [this.state.map, this.state.viewed, this.state.colors] as Record<string, unknown>[]) {
       if (old in table) { table[file.path] = table[old]; delete table[old]; }
     }
-    for (const place of Object.values(this.state.areas)) if (place.groups) place.groups = place.groups.map(group => group === old ? file.path : group);
+    for (const place of Object.values(this.state.map)) if (place.groups) place.groups = place.groups.map(group => group === old ? file.path : group);
     if (this.state.selected === old) this.state.selected = file.path;
-    if (this.state.filters.investigation === old) this.state.filters.investigation = file.path;
+    for (const key of ['field', 'topic'] as const) if (this.state.filters[key] === old) this.state.filters[key] = file.path;
     if (this.loaded) this.save();
     this.touched(file);
   }
@@ -195,18 +165,18 @@ export class LogStore {
   }
 
   private assignColors(): void {
-    const questions = [...this.log.entries.values()].filter(entry => entry.kind === 'question').map(entry => entry.path).sort();
+    const topics = [...this.log.entries.values()].filter(entry => entry.kind === 'topic').map(entry => entry.path).sort();
     const colors = this.state.colors;
-    for (const path of questions) {
+    for (const path of topics) {
       if (path in colors) continue;
-      const used = questions.filter(other => other in colors).map(other => typeof colors[other] === 'number' ? colors[other] : COLORS.indexOf(colors[other]));
+      const used = topics.filter(other => other in colors).map(other => typeof colors[other] === 'number' ? colors[other] : COLORS.indexOf(colors[other]));
       const free = COLORS.findIndex((_, index) => !used.includes(index));
       colors[path] = free >= 0 ? free : used.length % COLORS.length;
       this.save();
     }
   }
 
-  /** The color of a central question: a name of the palette or a #rrggbb. */
+  /** The color of a topic: a name of the palette or a #rrggbb. */
   colorName(path: string): string {
     const color = this.state.colors[path] ?? 'gray';
     return typeof color === 'number' ? COLORS[color % COLORS.length] : color;
@@ -214,7 +184,7 @@ export class LogStore {
 
   paint(path: string, color: string): void { this.state.colors[path] = color; this.save(); }
 
-  /** The CSS color of an entry: that of its main central question. */
+  /** The CSS color of an entry: that of its main topic. */
   color(path: string | undefined): string {
     return path === undefined || !(path in this.state.colors) ? 'var(--text-faint)' : css(this.colorName(path));
   }

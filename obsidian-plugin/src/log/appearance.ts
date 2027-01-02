@@ -84,17 +84,17 @@ function content(el: HTMLElement, host: AppearanceHost, rebuild: () => void): vo
     setting.addButton(button => button.setButtonText('Choose').onClick(() => new IconPicker(host.app, icon => change(() => { look.icons[kind] = icon; })).open()));
   }
 
-  const questions = section(el, 'Colors of your central questions', host.open);
-  const list = questions.createDiv();
-  const rows = [...store.log.entries.values()].filter(entry => entry.kind === 'question');
-  if (!rows.length) list.createEl('p', { text: 'No central questions yet. Add one with New question in the Research Log.', cls: 'setting-item-description' });
+  const topics = section(el, 'Colors of your topics', host.open);
+  const list = topics.createDiv();
+  const rows = [...store.log.entries.values()].filter(entry => entry.kind === 'topic');
+  if (!rows.length) list.createEl('p', { text: 'No topics yet. Add one with New topic in the Research Log, or approve one that an update suggests.', cls: 'setting-item-description' });
   for (const entry of rows) {
     const setting = new Setting(list).setName(entry.title), dot = setting.controlEl.createEl('span', { cls: 'research-log-swatch' });
     const paint = () => dot.style.setProperty('--entry-color', store.color(entry.path));
     paint(); color(setting, store.colorName(entry.path), value => { store.paint(entry.path, value); paint(); });
   }
 
-  new Setting(el).setName('Default appearance').setDesc('Arrows, cards, spacing and icons. The colors of your central questions stay.')
+  new Setting(el).setName('Default appearance').setDesc('Arrows, cards, spacing and icons. The colors of your topics stay.')
     .addButton(button => button.setButtonText('Restore defaults').onClick(() => host.confirm(
       'Restore the default appearance?', 'Your changes to arrows, cards, spacing and icons are lost. Notes and the arrangement of the cards stay.', 'Restore',
       () => change(() => { Object.assign(look, defaultLook()); }))));

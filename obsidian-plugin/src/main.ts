@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { AgentSettingsModal } from './agent-settings';
-import { ConfirmModal, DocumentPicker, Lead, LeadModal, PreviewModal, QuestionModal, StartOverModal, leadNote, noteName } from './dialogs';
+import { ConfirmModal, DocumentPicker, Lead, LeadModal, MapModal, PreviewModal, StartOverModal, leadNote, noteName } from './dialogs';
 import { keepScroll, section } from './dom';
 import { Action, Runner, Selection, UpdateOptions } from './execution';
 import { appearance } from './log/appearance';
@@ -20,7 +20,8 @@ export const COMMANDS = {
   sidebar: 'Open sidebar', 'project-settings': 'Project Setup', 'agent-settings': 'Agent Settings',
   update: 'Update', 'update-background': 'Update in background', retry: 'Retry failed work', preview: 'Preview next update',
   reread: 'Read a document again', interrupt: 'Stop update', reviews: 'Open Reviews', log: 'Open Research Log',
-  'show-in-log': 'Show this note in the Research Log', 'new-lead': 'New rumor', 'new-question': 'New central question',
+  'show-in-log': 'Show this note in the Research Log', 'new-lead': 'New rumor', 'new-field': 'New field', 'new-topic': 'New topic',
+  organize: 'Suggest fields and topics',
   status: 'Refresh status', doctor: 'Check setup', dashboard: 'Open Home', 'start-over': 'Start over',
 } as const;
 type CommandId = keyof typeof COMMANDS;
@@ -98,8 +99,8 @@ export class ResearchView extends ItemView {
       for (const row of state.sourceChanged) new Setting(el).setName(row.label).setDesc(row.title).addButton(button => button.setButtonText('Read again').setDisabled(busy).onClick(() => plugin.readAgain(row.id, row.label)));
     }
     const more = section(el, 'More', this.expanded).createDiv({ cls: 'research-vault-controls' });
-    for (const id of ['preview', 'update-background', 'reread', 'new-lead', 'new-question', 'status', 'doctor', 'dashboard', 'start-over'] as const) {
-      this.button(more, COMMANDS[id], () => plugin.command(id), busy && !['new-lead', 'new-question', 'dashboard'].includes(id));
+    for (const id of ['preview', 'update-background', 'reread', 'new-lead', 'new-field', 'new-topic', 'organize', 'status', 'doctor', 'dashboard', 'start-over'] as const) {
+      this.button(more, COMMANDS[id], () => plugin.command(id), busy && !['new-lead', 'new-field', 'new-topic', 'dashboard'].includes(id));
     }
     const details = section(el, 'Details', this.expanded);
     if (state.lastSuccess) details.createEl('p', { text: `Last complete update: ${new Date(state.lastSuccess).toLocaleString()}` });
@@ -133,8 +134,7 @@ export default class ResearchVaultPlugin extends Plugin {
     this.registerView(REVIEW_VIEW, leaf => new ReviewsView(leaf, this.reviewHost()));
     this.registerView(LOG_VIEW, leaf => new LogView(leaf, this.log, {
       openNote: note => this.openNote(note), setStatus: (note, status) => { void this.setStatus(note, status); },
-      newLead: () => this.newLead(), newQuestion: () => this.newQuestion(),
-      confirm: (title, message, label, proceed) => new ConfirmModal(this.app, title, message, label, proceed).open(),
+      newLead: () => this.newLead(), newField: () => this.newOnMap('field'), newTopic: () => this.newOnMap('topic'),
     }));
     this.addSettingTab(new ResearchSettingTab(this.app, this));
     for (const id of Object.keys(COMMANDS) as CommandId[]) this.addCommand({ id, name: COMMANDS[id], callback: () => this.command(id) });
@@ -181,13 +181,13 @@ export default class ResearchVaultPlugin extends Plugin {
     // These work while Python is busy; the others need it for themselves.
     const free: Partial<Record<CommandId, () => void>> = {
       sidebar: () => { void this.openSidebar(); }, log: () => { void this.openLog(); }, 'show-in-log': () => this.showInLog(),
-      'new-lead': () => this.newLead(), 'new-question': () => this.newQuestion(), dashboard: () => this.openNote('Home.md'),
+      'new-lead': () => this.newLead(), 'new-field': () => this.newOnMap('field'), 'new-topic': () => this.newOnMap('topic'), dashboard: () => this.openNote('Home.md'),
       interrupt: () => { void this.runner.interrupt().catch(error => new Notice(`Cannot stop the update: ${redact(String(error))}`)); },
     };
     const single: Partial<Record<CommandId, () => unknown>> = {
       'project-settings': () => this.openProjectSettings(), 'agent-settings': () => this.openAgentSettings(),
       update: () => this.update(), 'update-background': () => this.update({ background: true }), retry: () => this.update({ retry: true }),
-      preview: () => this.preview(), reread: () => this.chooseDocument(), reviews: () => this.openReviews(),
+      preview: () => this.preview(), reread: () => this.chooseDocument(), organize: () => this.organize(), reviews: () => this.openReviews(),
       status: () => this.execute('status'), doctor: () => this.checkSetup(), 'start-over': () => this.openStartOver(),
     };
     if (free[id]) { free[id]!(); return; }
@@ -215,6 +215,15 @@ export default class ResearchVaultPlugin extends Plugin {
   async preview(): Promise<void> {
     const report = await this.execute('preview', true);
     if (report && !this.runner.disposed && this.runner.snapshot.status === 'completed') new PreviewModal(this.app, report, () => this.command('update')).open();
+  }
+
+  /** Looks again at where existing notes belong; the user decides in a review. */
+  async organize(): Promise<void> {
+    const report = await this.execute('organize', true);
+    if (!report || this.runner.disposed || this.runner.snapshot.status !== 'completed') return;
+    const changes = Number(report.changes) || 0;
+    new Notice(changes ? `A new field or topics suggested for ${plural(changes, 'note')}. Decide in Reviews.` : 'Every note already has a fitting field and topics.');
+    if (changes) await this.openReviews(); else await this.reviewsPane()?.reload();
   }
 
   async checkSetup(): Promise<void> {
@@ -269,21 +278,21 @@ export default class ResearchVaultPlugin extends Plugin {
 
   showInLog(): void {
     const file = this.app.workspace.getActiveFile();
-    if (!file || !kindOf(file.path)) { new Notice('Open a paper, concept, question or note of yours first.'); return; }
+    if (!file || !kindOf(file.path)) { new Notice('Open a paper, concept, field, topic or note of yours first.'); return; }
     void this.openLog().then(async view => { await view?.ready; view?.select(file.path); });
   }
 
   newLead(): void {
     const file = this.app.workspace.getActiveFile();
     const found = file && kindOf(file.path) ? `[[${file.path.replace(/\.md$/, '')}|${file.basename.replace(/[|\]]/g, ' ')}]]` : '';
-    const questions = this.app.vault.getMarkdownFiles().filter(item => kindOf(item.path) === 'question')
+    const notes = (kind: 'field' | 'topic') => this.app.vault.getMarkdownFiles().filter(item => kindOf(item.path) === kind)
       .map(item => ({ path: item.path, title: this.log.log.entries.get(item.path)?.title ?? item.basename }));
-    new LeadModal(this.app, questions, found, (lead: Lead) => { void this.createNote('Concepts', lead.name, leadNote(lead)); }).open();
+    new LeadModal(this.app, { field: notes('field'), topic: notes('topic') }, found, (lead: Lead) => { void this.createNote('Concepts', lead.name, leadNote(lead)); }).open();
   }
 
-  newQuestion(): void {
-    new QuestionModal(this.app, (question, about) => {
-      void this.createNote('Questions', question, `---\nkind: question\n---\n# ${question.replace(/\s+/g, ' ').trim()}\n${about.trim() ? `\n${about.trim()}\n` : ''}`);
+  newOnMap(kind: 'field' | 'topic'): void {
+    new MapModal(this.app, kind, (name, about) => {
+      void this.createNote(kind === 'field' ? 'Fields' : 'Topics', name, `---\nkind: ${kind}\n---\n# ${name.replace(/\s+/g, ' ').trim()}\n${about.trim() ? `\n${about.trim()}\n` : ''}`);
     }).open();
   }
 
@@ -322,7 +331,7 @@ export default class ResearchVaultPlugin extends Plugin {
         // The result already lists what is left, so the next decision need not wait for a status.
         if (runner.snapshot.counts && Array.isArray(result?.reviews)) runner.snapshot.counts.reviews = result.reviews.length;
         if (result) runner.snapshot.nextStep = undefined;
-      } else if (['update', 'reset', 'saveProjectSettings'].includes(action) && !runner.disposed) {
+      } else if (['update', 'organize', 'reset', 'saveProjectSettings'].includes(action) && !runner.disposed) {
         // Python alone knows the state of the vault; a status must not hide how this command ended.
         const finished = { ...runner.snapshot };
         const status = await runner.run(vault, settings, process.platform, 'status').catch(() => undefined);
@@ -438,7 +447,7 @@ export class ResearchSettingTab extends PluginSettingTab {
   display(): void {
     const el = this.containerEl, { plugin } = this, { settings } = plugin; el.empty();
     for (const [name, description, id] of [
-      ['Project Setup', 'The Zotero collection, the papers to read, your own works and OCR.', 'project-settings'],
+      ['Project Setup', 'The main question, the Zotero collection, the papers to read, your own works and OCR.', 'project-settings'],
       ['Agent Settings', 'Sign-in status, models and limits of each agent.', 'agent-settings'],
       ['Research sidebar', 'Setup, updates and reviews, step by step.', 'sidebar'],
     ] as const) {
@@ -446,7 +455,7 @@ export class ResearchSettingTab extends PluginSettingTab {
     }
     el.createEl('h3', { text: 'Research Log appearance' });
     const look = el.createDiv();
-    // The central questions are known once the notes are read.
+    // The topics are known once the notes are read.
     void plugin.log.load().then(() => {
       look.empty();
       appearance(look, {

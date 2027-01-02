@@ -169,12 +169,10 @@ def pair_key(source: str, target: str, relation: str) -> list[str]:
 
 
 def link_document(store, processor, focus: str, uses: dict, hubs: set[str]) -> list[dict]:
-    """Ask for the links of one document, and record its suggested questions and topics."""
+    """Ask for the links of one document."""
     record = store.documents[focus]
     ideas = store.ideas(focus)
     limit = processor.config.processing("link_candidates")
-    questions = {f"Q{n}": name for n, name in enumerate(store.questions(), 1)}
-    topics = sorted({t for r in store.documents.values() for t in r.get("topics", [])})
     noted = {
         f"C{n}": key
         for n, key in enumerate((k for k, c in store.concepts.items() if c.get("note")), 1)
@@ -184,6 +182,7 @@ def link_document(store, processor, focus: str, uses: dict, hubs: set[str]) -> l
             f"I{n}": pair for n, pair in enumerate(candidate_ideas(store, focus, limit), 1)
         }
         payload = {
+            **processor.config.question_payload(),
             "focus": {
                 "title": record["title"],
                 "kind": KIND_LABELS[record["kind"]],
@@ -203,22 +202,11 @@ def link_document(store, processor, focus: str, uses: dict, hubs: set[str]) -> l
             ],
             "concepts": [{"id": n, "name": store.concepts[k]["name"]} for n, k in noted.items()],
             "shared_concepts": sorted(store.concepts[k]["name"] for k in hubs),
-            "central_questions": [
-                {"id": n, "title": store.questions()[q], "text": body(store.notes[q])[:1500]}
-                for n, q in questions.items()
-            ],
-            "topics": topics,
         }
         if limit <= 10 or fits(processor.config, "linking", payload):
             break
         limit //= 2
     result = processor.run("linking", payload)
-    record["suggested_questions"] = [
-        questions[q] for q in dict.fromkeys(result["central_questions"]) if q in questions
-    ]
-    record["topics"] = [
-        " ".join(t.split())[:60] for t in dict.fromkeys(result["topics"]) if t.strip()
-    ][:3]
     links, seen = [], set()
     # A changed personal note keeps its approved links; they are not proposed again.
     linked = {
@@ -343,6 +331,7 @@ def propose_concept(store, processor, key, mode, documents, threshold, ready) ->
         )
     }
     payload = {
+        **processor.config.question_payload(),
         "name": concept["name"],
         "aliases": store.names_of(key),
         "ideas": [

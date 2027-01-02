@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .entries import plain
 from .store import status_of
 
 STATUS_LABELS = {
@@ -49,7 +50,9 @@ def render(store) -> str:
     n = counts(store)
     report = store.state.get("last_report") or {}
     status = status_of(store.state, store.pending())
+    question = plain(store.config.main_question)
     lines = [
+        *([f"**Main question:** {question}", ""] if question else []),
         f"**Status:** {STATUS_LABELS[status]}",
         "",
         f"**Next step:** {next_step(store)}",

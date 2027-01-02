@@ -6,8 +6,7 @@ and only by what that decision accepted.
 
 from __future__ import annotations
 
-from collections import Counter
-
+from . import organizing
 from .connect import pair_key
 from .entries import (
     CONNECTIONS,
@@ -22,7 +21,6 @@ from .entries import (
     has_block,
     insert_link,
     linked_in,
-    names,
     note_path,
     one_line,
     plain,
@@ -95,11 +93,17 @@ def undecided(store, review: dict) -> list[str]:
 
 
 def view(store, review: dict) -> dict:
+    if review["kind"] == "organize":
+        return organize_view(store, review)
     shown = {k: review[k] for k in ("id", "kind", "created_at")}
     if review["kind"] == "concept":
         concept = store.concepts[review["concept"]]
+        places = (
+            placement_view(store, review, concept["note"]) if review["mode"] != "update" else {}
+        )
         return {
             **shown,
+            **places,
             "mode": review["mode"],
             "title": concept["name"],
             "waiting_for": [store.documents[d]["label"] for d in undecided(store, review)],
@@ -159,16 +163,59 @@ def view(store, review: dict) -> dict:
         "kept_ideas": sum(not i["core"] and i["id"] not in linked for i in reading["ideas"]),
         "questions": reading["questions"],
         "links": [link_view(store, link) for link in review["links"]],
-        "central_questions": [
-            {"note": q, "title": title, "suggested": q in record.get("suggested_questions", [])}
-            for q, title in store.questions().items()
-        ],
-        "topics": record.get("topics", []),
+        **placement_view(store, review, record["note"]),
+    }
+
+
+def placement(store, review: dict, note: str | None) -> dict:
+    """The field and topics a draft suggests; without a suggestion, those of its note."""
+    if "organization" in review:
+        return organizing.known(store, review["organization"])
+    return organizing.current(store, note)
+
+
+def placement_view(store, review: dict, note: str | None) -> dict:
+    value = placement(store, review, note)
+    return {
+        "field": value["field"],
+        "topics": value["topics"],
+        "choices": organizing.choices(store, [value]),
+    }
+
+
+def organize_view(store, review: dict) -> dict:
+    """Existing notes with their place now and the suggested one."""
+    rows, values = [], []
+    for key, stored in review["entries"].items():
+        note = organizing.note_of(store, key)
+        if note is None:
+            continue  # Deleted meanwhile.
+        value, now_says = organizing.known(store, stored), organizing.current(store, note)
+        values.append(value)
+        record = store.documents.get(key)
+        rows.append(
+            {
+                "id": key,
+                "label": record["label"] if record else store.concepts[key]["name"],
+                "title": record["title"] if record else store.concepts[key]["name"],
+                "note": note,
+                "now": {k: now_says[k] for k in ("field", "topics")},
+                "field": value["field"],
+                "topics": value["topics"],
+            }
+        )
+    return {
+        "id": review["id"],
+        "kind": "organize",
+        "created_at": review["created_at"],
+        "title": "Fields and topics",
+        "entries": rows,
+        "choices": organizing.choices(store, values),
     }
 
 
 def listing(store) -> dict:
-    order = {"paper": 0, "links": 1, "concept": 2}
+    order = {"paper": 0, "links": 1, "concept": 2, "organize": 3}
     pending = sorted(store.pending(), key=lambda r: (order[r["kind"]], r["number"]))
     return {"reviews": [view(store, r) for r in pending]}
 
@@ -220,11 +267,14 @@ def decide(store, request) -> dict:
     if len({r["id"] for r, _ in selected}) != len(selected):
         raise VaultError("A review was decided twice in one request")
     # Papers first: a concept decided in the same batch then finds their notes.
-    selected.sort(key=lambda pair: pair[0]["kind"] == "concept")
+    selected.sort(key=lambda pair: ("concept", "organize").count(pair[0]["kind"]))
     before = set(store.changes)
     for review, item in selected:
         approved = item["decision"] == "approved"
-        if review["kind"] == "concept":
+        if review["kind"] == "organize":
+            if approved:
+                approve_places(store, review, item)
+        elif review["kind"] == "concept":
             (approve_concept if approved else reject_concept)(store, review, item)
         else:
             (approve_document if approved else reject_document)(store, review, item)
@@ -293,10 +343,6 @@ def approve_document(store, review: dict, item: dict) -> None:
             for i in reading["ideas"]
         ],
     }
-    questions = text_list(item, "central_questions", record.get("suggested_questions", []))
-    if not set(questions) <= set(store.questions()):
-        raise VaultError("A central question no longer exists; reload the reviews")
-    topics = [plain(t) for t in text_list(item, "topics", record.get("topics", []))]
     managed = source_managed(
         record["title"],
         byline(record),
@@ -309,10 +355,7 @@ def approve_document(store, review: dict, item: dict) -> None:
         reading["questions"],
         record.get("coverage", ""),
     )
-    values = {
-        "investigations": [f"[[{q.removesuffix('.md')}]]" for q in questions],
-        "topics": topics,
-    }
+    values = organizing.accept(store, placement(store, review, record["note"]), item)
     old = store.notes.get(record["note"])
     if old is None:
         data = record["metadata"]
@@ -344,7 +387,7 @@ def approve_document(store, review: dict, item: dict) -> None:
                 link["placed"] = "replaced"
     store.write_note(record["note"], text)
     store.write_reading(identity, reading)
-    record.update(decision="approved", shown=sorted(ideas), topics=topics)
+    record.update(decision="approved", shown=sorted(ideas))
     accept_links(
         store,
         review["links"],
@@ -420,6 +463,7 @@ def approve_concept(store, review: dict, item: dict) -> None:
         store.write_note(concept["note"], text)
     else:
         managed = concept_managed(title, sections)
+        places = organizing.accept(store, placement(store, review, concept["note"]), item)
         old = store.notes.get(concept.get("note") or "")
         if old is None:
             name = note_path("Concepts", title, store.root)
@@ -431,7 +475,7 @@ def approve_concept(store, review: dict, item: dict) -> None:
                     "generated": True,
                     "kind": "concept",
                     "status": "in-progress",
-                    **themes(store, review["documents"]),
+                    **places,
                 },
                 managed,
             )
@@ -441,8 +485,8 @@ def approve_concept(store, review: dict, item: dict) -> None:
             own = "\n".join(r for r in body(old).splitlines() if not r.startswith("# ")).strip()
             text = generated_note(
                 {
-                    **themes(store, review["documents"]),
                     **meta,
+                    **places,
                     "id": key,
                     "generated": True,
                     "kind": "concept",
@@ -466,19 +510,28 @@ def reject_concept(store, review: dict, item: dict) -> None:
         concept["synthesized"] = sorted({*concept["synthesized"], *review["documents"]})
 
 
-def themes(store, documents: list[str]) -> dict:
-    """A concept starts with the investigations and topics most common in its sources."""
-    questions, topics = Counter(), Counter()
-    for identity in documents:
-        meta = properties(store.notes.get(store.documents[identity]["note"], ""))
-        # The first investigation of a note is its main one.
-        for rank, question in enumerate(names(meta.get("investigations"))):
-            questions[question] += 1 / (rank + 1)
-        topics.update(names(meta.get("topics")))
-    return {
-        "investigations": [q for q, _ in questions.most_common(2)],
-        "topics": [t for t, _ in topics.most_common(2)],
-    }
+def approve_places(store, review: dict, item: dict) -> None:
+    """Give the notes the user ticked the field and topics they chose; nothing else."""
+    rows = item.get("entries")
+    if rows is None:
+        rows = [{"id": key} for key in review["entries"]]
+    if (
+        not isinstance(rows, list)
+        or any(not isinstance(row, dict) for row in rows)
+        or not {row.get("id") for row in rows} <= set(review["entries"])
+    ):
+        raise VaultError("The review changed: reload it before deciding (entries)")
+    offered = [organizing.known(store, value) for value in review["entries"].values()]
+    about = {name: text for value in offered for name, text in value["about"].items()}
+    for row in rows:
+        note = organizing.note_of(store, row["id"])
+        if note is None:
+            continue  # Deleted meanwhile.
+        # Any proposal of the review can be chosen for any of its entries.
+        value = {**organizing.known(store, review["entries"][row["id"]]), "about": about}
+        text = set_properties(store.notes[note], organizing.accept(store, value, row))
+        if text != store.notes[note]:
+            store.write_note(note, text)
 
 
 # --- writing approved links ---------------------------------------------------------

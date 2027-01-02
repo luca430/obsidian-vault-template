@@ -1,8 +1,8 @@
 import { Component, ItemView, WorkspaceLeaf, setIcon } from 'obsidian';
 import { keepScroll } from '../dom';
 import { catalogue } from './catalogue';
-import { LogState, LogStore } from './index';
-import { Edge, Filters, Group, KINDS, STATUSES, Sort, Status, matching } from './model';
+import { LogStore } from './index';
+import { Edge, Filters, KINDS, Kind, STATUSES, Status, arranges, matching } from './model';
 import { Network } from './network';
 import { entryPanel, edgePanel, PanelHost } from './panel';
 
@@ -11,8 +11,8 @@ export interface LogHost {
   openNote(path: string): void;
   setStatus(path: string, status: Status): void;
   newLead(): void;
-  newQuestion(): void;
-  confirm(title: string, message: string, label: string, proceed: () => void): void;
+  newField(): void;
+  newTopic(): void;
 }
 
 /** The Research Log: one selection and one set of filters behind two ways of looking. */
@@ -80,30 +80,25 @@ export class LogView extends ItemView {
       input.addEventListener('change', () => { change(input.value); this.store.save(); this.show(); });
     };
     const filter = (key: keyof Filters) => (value: string) => { (state.filters as unknown as Record<string, string>)[key] = value; };
-    const questions = [...log.entries.values()].filter(entry => entry.kind === 'question');
-    if (state.filters.investigation && state.filters.investigation !== 'none' && !log.entries.has(state.filters.investigation)) state.filters.investigation = '';
-    choice('Central question', state.filters.investigation, [['', 'All questions'], ...questions.map((q): [string, string] => [q.path, q.title]), ['none', 'No central question']], filter('investigation'));
-    choice('Type', state.filters.kind, [['', 'All types'], ...Object.entries(KINDS).map(([key, kind]): [string, string] => [key, kind.plural])], filter('kind'));
+    for (const kind of ['field', 'topic'] as const) {
+      const notes = [...log.entries.values()].filter(entry => entry.kind === kind).sort((a, b) => a.title.localeCompare(b.title)), chosen = state.filters[kind];
+      if (chosen && chosen !== 'none' && !notes.some(note => note.path === chosen)) state.filters[kind] = '';
+      choice(KINDS[kind].label, state.filters[kind], [['', `All ${kind}s`], ...notes.map((note): [string, string] => [note.path, note.title]), ['none', `No ${kind}`]], filter(kind));
+    }
+    const kinds = (Object.keys(KINDS) as Kind[]).filter(kind => !arranges(kind));
+    if (state.filters.kind && !kinds.includes(state.filters.kind)) state.filters.kind = '';
+    choice('Type', state.filters.kind, [['', 'All types'], ...kinds.map((kind): [string, string] => [kind, KINDS[kind].plural])], filter('kind'));
     choice('Status', state.filters.status, [['', 'Any status'], ...Object.entries(STATUSES)], filter('status'));
     choice('Show only', state.filters.only, [['', 'Everything'], ['new', 'New or changed'], ['questions', 'With open questions'], ['unlinked', 'Not linked yet']], filter('only'));
-    if (state.mode === 'catalogue') {
-      choice('Group by', state.group, [['investigation', 'By question'], ['topic', 'By topic'], ['kind', 'By type']], value => { state.group = value as Group; });
-      choice('Sort by', state.sort, [['title', 'A to Z'], ['newest', 'Newest first'], ['oldest', 'Oldest first'], ['connections', 'Most linked']], value => { state.sort = value as Sort; });
-    }
-    else {
-      choice('Arrange cards', state.arrange, [['links', 'Arranged by links'], ['question', 'Grouped by question']], value => {
-        state.arrange = value as LogState['arrange']; state.camera = undefined;
-      });
-    }
     this.count = bar.createEl('small');
     const add = bar.createDiv({ cls: 'research-vault-controls' });
     add.createEl('button', { text: 'New rumor' }).addEventListener('click', () => this.host.newLead());
-    add.createEl('button', { text: 'New question' }).addEventListener('click', () => this.host.newQuestion());
+    add.createEl('button', { text: 'New field' }).addEventListener('click', () => this.host.newField());
+    add.createEl('button', { text: 'New topic' }).addEventListener('click', () => this.host.newTopic());
     const body = el.createDiv({ cls: 'research-log-body' });
     this.main = body.createDiv({ cls: `research-log-main is-${state.mode}` });
     this.side = body.createDiv({ cls: 'research-log-panel' });
-    this.network = state.mode === 'network' ? new Network(this.main, this.store, path => this.select(path), edge => this.selectEdge(edge), () => this.edge,
-      proceed => this.host.confirm('Rearrange all cards?', `${state.arrange === 'question' ? 'The map of the central questions is drawn again.' : 'Cards get new places so that connected ones stand together.'} Pinned cards, the ones you moved yourself, stay.`, 'Rearrange', proceed), () => this.deselect()) : undefined;
+    this.network = state.mode === 'network' ? new Network(this.main, this.store, path => this.select(path), edge => this.selectEdge(edge), () => this.edge, () => this.deselect()) : undefined;
     this.show(true); this.showPanel();
   }
 
@@ -116,7 +111,8 @@ export class LogView extends ItemView {
       keepScroll(main, () => { main.empty(); catalogue(main, this.store, path => this.select(path)); });
       if (focused) main.querySelector<HTMLElement>('.is-selected')?.focus({ preventScroll: true });
     }
-    this.count?.setText(`${matching(this.store.log, this.store.state.filters, this.store.state.viewed).length} of ${this.store.log.entries.size}`);
+    const { log, state } = this.store, all = [...log.entries.values()].filter(entry => !arranges(entry.kind)).length;
+    this.count?.setText(`${matching(log, state.filters, state.viewed).length} of ${all}`);
   }
 
   /** Notes changed: the same place, filters and selection, with the new content. */
@@ -164,9 +160,9 @@ export class LogView extends ItemView {
       else {
         side.createEl('h3', { text: 'Research Log' });
         side.createEl('p', { text: 'Choose an entry to read it here. In the network, choose a line to see why two entries are connected.' });
-        if (![...this.store.log.entries.values()].some(item => item.kind === 'question')) {
-          side.createEl('p', { text: 'Tip: write three to six central questions with New question. Each gives its entries a color.' });
-        }
+        const kinds = new Set([...this.store.log.entries.values()].map(item => item.kind));
+        if (!kinds.has('field')) side.createEl('p', { text: 'Tip: add the few fields of your project with New field. The catalogue lists each entry under one of them.' });
+        if (!kinds.has('topic')) side.createEl('p', { text: 'Tip: add topics with New topic, or approve those an update suggests. Each has a color and a region in the network.' });
       }
     };
     if (top) { build(); side.scrollTop = 0; } else keepScroll(side, build);

@@ -46,6 +46,7 @@ export function workId(title: string, taken: string[]): string {
 export class ProjectSettingsModal extends Modal {
   private zotero: RecordValue;
   private library: string;
+  private question: string;
   private catalog: RecordValue;
   private works: RecordValue[];
   private savedWorks: Set<RecordValue>;
@@ -75,6 +76,7 @@ export class ProjectSettingsModal extends Modal {
     super(app);
     this.zotero = isRecord(report.zotero) ? { ...report.zotero } : {};
     this.library = text(this.zotero.library) || 'users/0';
+    this.question = text(report.main_question);
     this.catalog = report;
     this.works = records(report.works).map(work => ({ ...work }));
     this.savedWorks = new Set(this.works);
@@ -144,6 +146,8 @@ export class ProjectSettingsModal extends Modal {
   private build(): void {
     const el = this.contentEl; el.empty();
     el.createEl('h2', { text: 'Project setup' });
+    new Setting(el).setName('Main question').setDesc('Optional. What the project asks, in a sentence or two. The agents that link, write concepts and choose topics use it to judge what matters; it is never evidence, and changing it reads nothing again.')
+      .addTextArea(input => { input.setPlaceholder('For example, how do cities change the local climate?').setValue(this.question).setDisabled(this.busy).onChange(value => { this.question = value; }); input.inputEl.addClass('research-vault-question'); });
     this.buildCollection(el);
     this.buildPapers(el);
     this.buildWorks(el);
@@ -342,7 +346,7 @@ export class ProjectSettingsModal extends Modal {
     const saved = elsewhere ? { full: [], summary_only: [], skip: [] }
       : { full: list(this.report.full), summary_only: list(this.report.summary_only), skip: list(this.report.skip) };
     return {
-      plan_token: this.report.plan_token,
+      plan_token: this.report.plan_token, main_question: this.question,
       // Unchanged, it is left out: other settings can be saved while Zotero is closed.
       ...(moved && this.collection() ? { zotero: this.zotero } : {}),
       source_roots: this.roots.split(/\r?\n/).map(line => line.trim()).filter(Boolean),

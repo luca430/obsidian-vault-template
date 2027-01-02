@@ -83,7 +83,7 @@ export class StartOverModal extends Modal {
     const el = this.contentEl; el.empty();
     const keepCache = this.keepCache, plan = this.plans.get(keepCache);
     el.createEl('h2', { text: 'Start over' });
-    el.createEl('p', { text: 'Removes the notes the tool generated, all reviews and its memory, after a verified backup. Your own notes, rumors, central questions, settings, manuscripts and Zotero stay.' });
+    el.createEl('p', { text: 'Removes the notes the tool generated, all reviews and its memory, after a verified backup. Your own notes, rumors, fields, topics, settings, manuscripts and Zotero stay.' });
     new Setting(el).setName('Keep the answers of the agents')
       .setDesc('Unchanged work is reused instead of paid for again.')
       .addToggle(toggle => toggle.setValue(keepCache).setDisabled(plan === undefined).onChange(value => {
@@ -122,55 +122,69 @@ export function noteName(title: string): string {
 }
 const line = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
+const linkTo = (path: string): string => `[[${path.replace(/\.md$/, '')}]]`;
+
 /** A rumor, as the user calls it: a note with the status `lead`. */
-export interface Lead { name: string; why: string; found: string; question: string }
+export interface Lead { name: string; why: string; found: string; field: string; topic: string }
 export function leadNote(lead: Lead): string {
   return ['---', 'kind: concept', 'status: lead',
-    ...(lead.question ? [`investigations: ${JSON.stringify([`[[${lead.question.replace(/\.md$/, '')}]]`])}`] : []),
+    ...(lead.field ? [`field: ${JSON.stringify(linkTo(lead.field))}`] : []), ...(lead.topic ? [`topics: ${JSON.stringify([linkTo(lead.topic)])}`] : []),
     '---', `# ${line(lead.name)}`, '',
     ...(lead.why.trim() ? [`**Why it matters:** ${line(lead.why)}`, ''] : []),
     ...(lead.found.trim() ? [`**Found in:** ${line(lead.found)}`, ''] : [])].join('\n');
 }
 
 export class LeadModal extends Modal {
-  constructor(app: App, private questions: { path: string; title: string }[], private found: string, private create: (lead: Lead) => void) { super(app); }
+  constructor(app: App, private map: Record<'field' | 'topic', { path: string; title: string }[]>, private found: string, private create: (lead: Lead) => void) { super(app); }
   onOpen(): void {
-    const el = this.contentEl, lead: Lead = { name: '', why: '', found: this.found, question: '' };
+    const el = this.contentEl, lead: Lead = { name: '', why: '', found: this.found, field: '', topic: '' };
     el.createEl('h2', { text: 'New rumor' });
-    el.createEl('p', { text: 'A topic you met and want to explore later. It becomes a full concept when your documents say enough about it.' });
-    new Setting(el).setName('Topic').addText(input => input.setPlaceholder('For example, large deviations').onChange(value => { lead.name = value; }));
+    el.createEl('p', { text: 'A notion you met and want to explore later. It becomes a full concept when your documents say enough about it.' });
+    new Setting(el).setName('Name').addText(input => input.setPlaceholder('For example, large deviations').onChange(value => { lead.name = value; }));
     new Setting(el).setName('Where you found it').setDesc('Optional. A note link, a paper or a conversation.').addText(input => input.setValue(lead.found).onChange(value => { lead.found = value; }));
     new Setting(el).setName('Why it may matter').setDesc('Optional.').addTextArea(input => input.onChange(value => { lead.why = value; }));
-    if (this.questions.length) {
-      new Setting(el).setName('Central question').addDropdown(input => {
+    for (const [kind, name] of [['field', 'Field'], ['topic', 'Topic']] as const) {
+      if (!this.map[kind].length) continue;
+      new Setting(el).setName(name).addDropdown(input => {
         input.addOption('', 'None');
-        for (const question of this.questions) input.addOption(question.path, question.title);
-        input.onChange(value => { lead.question = value; });
+        for (const note of this.map[kind]) input.addOption(note.path, note.title);
+        input.onChange(value => { lead[kind] = value; });
       });
     }
     new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
       .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
       .addButton(button => button.setButtonText('Add rumor').setCta().onClick(() => {
-        if (!noteName(lead.name)) { new Notice('Give the rumor a topic.'); return; }
+        if (!noteName(lead.name)) { new Notice('Give the rumor a name.'); return; }
         this.close(); this.create(lead);
       }));
   }
   onClose(): void { this.contentEl.empty(); }
 }
 
-export class QuestionModal extends Modal {
-  constructor(app: App, private create: (question: string, about: string) => void) { super(app); }
+/** What a new field or topic is, in the words of the interface. */
+const MAP = {
+  field: {
+    title: 'New field', about: 'The few disciplines your project draws on. Each paper and concept belongs to one of them, so they should not overlap.',
+    example: 'For example, information geometry', hint: 'Optional. A few sentences on what belongs to it, and what does not, help the agents.',
+  },
+  topic: {
+    title: 'New topic', about: 'What several papers and concepts are about. An entry can have a few topics; each topic has a color and a region in the network.',
+    example: 'For example, entropy', hint: 'Optional. A few sentences help the agents recognize what belongs to it.',
+  },
+};
+export class MapModal extends Modal {
+  constructor(app: App, private kind: 'field' | 'topic', private create: (name: string, about: string) => void) { super(app); }
   onOpen(): void {
-    const el = this.contentEl; let question = '', about = '';
-    el.createEl('h2', { text: 'New central question' });
-    el.createEl('p', { text: 'Three to six questions describe a project well. Each gives its papers and concepts a color, and agents suggest which question a new paper belongs to.' });
-    new Setting(el).setName('Question').addText(input => input.onChange(value => { question = value; }));
-    new Setting(el).setName('What it is about').setDesc('Optional. A few sentences help the agents recognize what belongs to it.').addTextArea(input => input.onChange(value => { about = value; }));
+    const el = this.contentEl, words = MAP[this.kind]; let name = '', about = '';
+    el.createEl('h2', { text: words.title });
+    el.createEl('p', { text: words.about });
+    new Setting(el).setName('Name').addText(input => input.setPlaceholder(words.example).onChange(value => { name = value; }));
+    new Setting(el).setName('What belongs to it').setDesc(words.hint).addTextArea(input => input.onChange(value => { about = value; }));
     new Setting(el.createDiv({ cls: 'research-vault-modal-footer' }))
       .addButton(button => button.setButtonText('Cancel').onClick(() => this.close()))
-      .addButton(button => button.setButtonText('Add question').setCta().onClick(() => {
-        if (!noteName(question)) { new Notice('Write the question.'); return; }
-        this.close(); this.create(question, about);
+      .addButton(button => button.setButtonText(`Add ${this.kind}`).setCta().onClick(() => {
+        if (!noteName(name)) { new Notice(`Give the ${this.kind} a name.`); return; }
+        this.close(); this.create(name, about);
       }));
   }
   onClose(): void { this.contentEl.empty(); }

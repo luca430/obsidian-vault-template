@@ -32,6 +32,9 @@ OCR_DEFAULTS = {
     "min_text_chars": 10,
 }
 
+# Longer texts belong in a note; the question goes into many requests.
+MAIN_QUESTION_CHARS = 1000
+
 KEY = re.compile(r"^[A-Z0-9]{8}$")
 ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$")
 RUNTIME_FIELDS = {
@@ -70,6 +73,7 @@ RECOMMENDED = {
         "vocabulary": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
         "linking": {"model": "gpt-6.2-sol", "reasoning_effort": "high", "timeout_seconds": 1200},
         "concepts": {"model": "gpt-6.2-sol", "reasoning_effort": "medium", "timeout_seconds": 1200},
+        "organizing": {"model": "gpt-6.2-sol", "reasoning_effort": "medium"},
     },
     "claude": {
         "literature": {
@@ -95,6 +99,7 @@ RECOMMENDED = {
             "reasoning_effort": "medium",
             "timeout_seconds": 1200,
         },
+        "organizing": {"model": "claude-sonnet-5-6", "reasoning_effort": "medium"},
     },
 }
 ROLES = (
@@ -105,9 +110,15 @@ ROLES = (
     "vocabulary",
     "linking",
     "concepts",
+    "organizing",
 )
 # An agent without its own llm.agents entry follows the explicit choices of another.
-INHERITS = {"overview": "literature", "selection": "literature", "vocabulary": "concepts"}
+INHERITS = {
+    "overview": "literature",
+    "selection": "literature",
+    "vocabulary": "concepts",
+    "organizing": "linking",
+}
 # Zotero parent-item tag selecting summary-only processing (see Config.summary_only).
 SUMMARY_ONLY_TAG = "research-vault:summary-only"
 
@@ -146,6 +157,7 @@ class Config:
             path = inside(root, "config.yaml")
             data = {} if allow_unconfigured and not path.exists() else load_yaml(path)
         for field in (
+            "project",
             "zotero",
             "codex",
             "claude",
@@ -157,6 +169,14 @@ class Config:
         ):
             if not isinstance(data.get(field, {}), dict):
                 raise VaultError(f"{field} must be a mapping")
+        project = data.get("project", {})
+        question = project.get("main_question") or ""
+        if set(project) - {"main_question"}:
+            raise VaultError("project accepts only main_question")
+        if not isinstance(question, str) or len(question) > MAIN_QUESTION_CHARS:
+            raise VaultError(
+                f"project.main_question must be a text of at most {MAIN_QUESTION_CHARS} characters"
+            )
         z = data.get("zotero", {})
         if not isinstance(z.get("base_url", "http://localhost:23119/api/"), str):
             raise VaultError("Zotero base_url must be a string")
@@ -236,6 +256,14 @@ class Config:
         for role in ROLES:
             config.runtime(role)
         return config
+
+    @property
+    def main_question(self) -> str:
+        """What the project asks, or nothing; context for agents, never evidence."""
+        return " ".join((self.data.get("project", {}).get("main_question") or "").split())
+
+    def question_payload(self) -> dict:
+        return {"main_question": self.main_question} if self.main_question else {}
 
     @staticmethod
     def validate_llm(data: dict) -> None:

@@ -132,7 +132,7 @@ test('a new project: collections load by themselves, papers right after choosing
   const request = saved()!;
   assert.deepEqual(request.zotero, { library: 'users/0', collection_key: 'COLLECT1', include_subcollections: false });
   assert.deepEqual([request.full, request.summary_only, request.skip, request.include_new], [['PAPER001'], ['PAPER003'], [], false]);
-  assert.deepEqual(Object.keys(request).sort(), ['full', 'include_new', 'ocr', 'plan_token', 'skip', 'source_roots', 'summary_only', 'works', 'zotero']);
+  assert.deepEqual(Object.keys(request).sort(), ['full', 'include_new', 'main_question', 'ocr', 'plan_token', 'skip', 'source_roots', 'summary_only', 'works', 'zotero']);
 });
 
 test('search narrows the papers, and bulk ticking acts on what was found', async () => {
@@ -165,6 +165,13 @@ test('a work needs only a title and a file; registered ones keep their identity'
   await click(el, 'Save'); await settle();
   assert.deepEqual(saved()!.works, [known, { id: 'cafe-theory', title: 'Café theory', document_type: 'manuscript', status: 'draft', source_type: 'pdf', source_path: '/w/paper.pdf' }]);
   assert.equal(workId('Café theory', ['cafe-theory']), 'cafe-theory-2'); assert.equal(workId('理論', []), 'work');
+});
+
+test('the main question is optional and saved with the other settings', async () => {
+  const { el, saved } = setup(project({ main_question: 'Old?' })); await settle();
+  assert.equal(field(el, 'Main question').value, 'Old?');
+  choose(el, 'Main question', 'What is heat?'); await click(el, 'Save'); await settle(); assert.equal(saved()!.main_question, 'What is heat?');
+  const none = setup(project()); await settle(); await click(none.el, 'Save'); await settle(); assert.equal(none.saved()!.main_question, '');
 });
 
 test('a problem with Zotero is shown and does not lose other settings', async () => {
@@ -204,18 +211,36 @@ test('starting over lists what goes at once and deletes only that plan on confir
 
 test('a rumor records where it was found; an existing note is opened, never replaced', async () => {
   const plugin = new Plugin(); await plugin.onload(); Modal.opened = [];
-  const source = new TFile('Literature/First paper.md'); plugin.app.files = [source, new TFile('Questions/Q.md', '# Why?')]; plugin.app.workspace.active = source;
+  const source = new TFile('Literature/First paper.md'); plugin.app.files = [source, new TFile('Fields/F.md', '# F'), new TFile('Topics/Q.md', '# Why?')]; plugin.app.workspace.active = source;
   plugin.newLead();
   const el = Modal.opened[0].contentEl;
   assert.equal(field(el, 'Where you found it').value, '[[Literature/First paper|First paper]]');
-  choose(el, 'Topic', 'Large: deviations?'); choose(el, 'Why it may matter', 'Rare\nevents'); choose(el, 'Central question', 'Questions/Q.md');
+  choose(el, 'Name', 'Large: deviations?'); choose(el, 'Why it may matter', 'Rare\nevents'); choose(el, 'Field', 'Fields/F.md'); choose(el, 'Topic', 'Topics/Q.md');
   click(el, 'Add rumor'); await settle();
   const created = plugin.app.files.find(file => file.path === 'Concepts/Large deviations.md')!;
-  assert.equal(created.text, '---\nkind: concept\nstatus: lead\ninvestigations: ["[[Questions/Q]]"]\n---\n# Large: deviations?\n\n**Why it matters:** Rare events\n\n**Found in:** [[Literature/First paper|First paper]]\n');
+  assert.equal(created.text, '---\nkind: concept\nstatus: lead\nfield: "[[Fields/F]]"\ntopics: ["[[Topics/Q]]"]\n---\n# Large: deviations?\n\n**Why it matters:** Rare events\n\n**Found in:** [[Literature/First paper|First paper]]\n');
   created.change('mine now');
-  plugin.newLead(); choose(Modal.opened[1].contentEl, 'Topic', 'large deviations'); click(Modal.opened[1].contentEl, 'Add rumor'); await settle();
-  assert.equal(created.text, 'mine now'); assert.equal(plugin.app.files.length, 3);
-  assert.equal(noteName('../a/b: c? '), 'a b c'); assert.ok(!leadNote({ name: 'X', why: '', found: '', question: '' }).includes('investigations'));
+  plugin.newLead(); choose(Modal.opened[1].contentEl, 'Name', 'large deviations'); click(Modal.opened[1].contentEl, 'Add rumor'); await settle();
+  assert.equal(created.text, 'mine now'); assert.equal(plugin.app.files.length, 4);
+  assert.equal(noteName('../a/b: c? '), 'a b c'); assert.ok(!/field|topics/.test(leadNote({ name: 'X', why: '', found: '', field: '', topic: '' })));
+  plugin.onunload();
+});
+
+test('fields and topics are notes of the user; suggestions for existing notes open as a review', async () => {
+  const plugin = new Plugin(); await plugin.onload(); Modal.opened = []; Notice.messages = [];
+  plugin.command('new-field'); const field1 = Modal.opened[0].contentEl;
+  click(field1, 'Add field'); assert.deepEqual(Notice.messages, ['Give the field a name.']);
+  choose(field1, 'Name', 'Information geometry'); choose(field1, 'What belongs to it', 'Metrics. Not thermodynamics.'); click(field1, 'Add field'); await settle();
+  plugin.command('new-topic'); choose(Modal.opened[1].contentEl, 'Name', 'First law'); click(Modal.opened[1].contentEl, 'Add topic'); await settle();
+  assert.deepEqual(plugin.app.files.map(file => [file.path, file.text]), [
+    ['Fields/Information geometry.md', '---\nkind: field\n---\n# Information geometry\n\nMetrics. Not thermodynamics.\n'], ['Topics/First law.md', '---\nkind: topic\n---\n# First law\n'],
+  ]);
+  let changes = 2, opened = 0; const actions: string[] = [];
+  plugin.execute = async action => { actions.push(action); plugin.runner.snapshot.status = 'completed'; return { complete: true, changes }; };
+  plugin.openReviews = async () => { opened++; };
+  Notice.messages = []; plugin.command('organize'); await settle(); changes = 0; plugin.command('organize'); await settle();
+  assert.deepEqual([actions, opened], [['organize', 'organize'], 1]);
+  assert.deepEqual(Notice.messages, ['A new field or topics suggested for 2 notes. Decide in Reviews.', 'Every note already has a fitting field and topics.']);
   plugin.onunload();
 });
 
@@ -228,8 +253,8 @@ test('plugin settings open the same windows as the sidebar', async () => {
   plugin.onunload();
 });
 
-test('the appearance settings change arrows, cards, icons and question colors', async () => {
-  const plugin = new Plugin(); plugin.app.files = [new TFile('Questions/Q.md', '# Why?')]; await plugin.onload();
+test('the appearance settings change arrows, cards, icons and topic colors', async () => {
+  const plugin = new Plugin(); plugin.app.files = [new TFile('Topics/Q.md', '# Why?')]; await plugin.onload();
   const tab = new ResearchSettingTab(plugin.app, plugin); tab.display(); await settle();
   const el = tab.containerEl as unknown as Element;
   const after = (label: string, index: number) => { const all = tree(el), at = all.findIndex(node => node.tag === 'label' && node.text === label); return all.slice(at + 1).filter(node => node.tag === 'select' || node.tag === 'input')[index]; };
@@ -239,7 +264,7 @@ test('the appearance settings change arrows, cards, icons and question colors', 
   try {
     const { look } = plugin.settings;
     assert.deepEqual([look.lines.applies, look.lines.supports.color, look.sizes.cardWidth], [{ color: 'green', stroke: 'dashed', head: 'filled' }, '#112233', 240]);
-    assert.equal(plugin.log.colorName('Questions/Q.md'), 'pink');
+    assert.equal(plugin.log.colorName('Topics/Q.md'), 'pink');
     Modal.opened = []; click(el, 'Choose', 3);
     const picker = Modal.opened.at(-1) as unknown as IconPicker;
     const icons = new IconPicker(plugin.app, icon => { look.icons.concept = icon; });
@@ -247,7 +272,7 @@ test('the appearance settings change arrows, cards, icons and question colors', 
     picker.onChooseSuggestion('flame'); assert.equal(look.icons.concept, 'flame');
     assert.deepEqual(loadSettings(JSON.parse(JSON.stringify((plugin as unknown as { stored: unknown }).stored)), 'linux').look, look, 'everything is saved');
     click(el, 'Restore defaults'); click(Modal.opened.at(-1)!.contentEl, 'Restore'); await settle();
-    assert.deepEqual(plugin.settings.look, defaultLook()); assert.equal(plugin.log.colorName('Questions/Q.md'), 'pink');
+    assert.deepEqual(plugin.settings.look, defaultLook()); assert.equal(plugin.log.colorName('Topics/Q.md'), 'pink');
   } finally { setSizes(defaultLook().sizes); plugin.onunload(); }
 });
 

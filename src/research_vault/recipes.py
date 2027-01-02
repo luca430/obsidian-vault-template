@@ -16,8 +16,9 @@ VERSIONS = {
     "manuscript": 5,
     "selection": 1,
     "vocabulary": 1,
-    "linking": 4,
-    "concepts": 3,
+    "linking": 5,
+    "concepts": 4,
+    "organizing": 1,
 }
 NAMESPACES = {
     "literature": "readings",
@@ -27,6 +28,7 @@ NAMESPACES = {
     "vocabulary": "vocabulary",
     "linking": "links",
     "concepts": "concepts",
+    "organizing": "maps",
 }
 
 

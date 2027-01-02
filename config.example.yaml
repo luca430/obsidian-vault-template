@@ -1,4 +1,9 @@
 # Copy to config.yaml (ignored by Git); fill in your own collection key.
+project:
+  # Optional: what this project asks. Gives context to the agents that link, write concept
+  # notes and choose topics; never used as evidence. Changing it rereads nothing.
+  main_question: ""
+
 zotero:
   base_url: http://localhost:23119/api/
   library: users/0 # Personal local library; groups/<numeric-id> also supported.
@@ -48,8 +53,9 @@ llm:
   defaults: {} # Override provider settings; agent settings override these defaults.
   # Agents: literature (reads papers), overview (opening pages only), manuscript (your own
   # texts), selection (core ideas of a long document), vocabulary (matches concept names),
-  # linking (finds connections), concepts (writes concept notes). overview and selection
-  # follow literature, and vocabulary follows concepts, unless configured.
+  # linking (finds connections), concepts (writes concept notes), organizing (suggests fields
+  # and topics). Unless configured, overview and selection follow literature, vocabulary
+  # follows concepts, and organizing follows linking.
   agents: {}
   # Example mixed workflow (instead of agents: {}):
   # agents:

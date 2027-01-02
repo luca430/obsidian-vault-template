@@ -8,6 +8,8 @@ import { button, choose, click, settle, texts, tree } from './helpers';
 const link = (id: string, idea: string, extra: RecordValue = {}): RecordValue => ({
   id, idea, relation: 'applies', explanation: `Because ${id}`, target: { label: 'Other 2001', kind: 'literature', text: 'Its idea', waiting: false }, ...extra,
 });
+const choice = (value: string, title: string, about = '') => ({ value, title, about, new: !!about });
+const choices = { fields: [choice('Fields/F.md', 'F'), choice('Fields/G.md', 'G')], topics: [choice('Topics/A.md', 'A'), choice('Topics/B.md', 'B'), choice('Heat', 'Heat', 'What is hot.')] };
 const paper = (id = 'p1'): RecordValue => ({
   id, kind: 'paper', title: `Title ${id}`, label: 'Author 1998', document_kind: 'literature', note: 'Literature/T.md', replaces: false,
   gist: 'The gist.', coverage: '', kept_ideas: 3,
@@ -17,23 +19,25 @@ const paper = (id = 'p1'): RecordValue => ({
     { id: 'i7', text: 'Only linked', core: false, unverified: false, references: [], quotes: [] },
   ],
   links: [link('k1', 'i1'), link('k2', 'i7')], questions: ['Open?'],
-  central_questions: [{ note: 'Questions/A.md', title: 'A?', suggested: true }, { note: 'Questions/B.md', title: 'B?', suggested: false }], topics: ['heat'],
+  field: 'Fields/F.md', topics: ['Topics/A.md', 'Heat'], choices,
 });
 const concept = (mode: string, waiting: string[] = []): RecordValue => ({
   id: 'c1', kind: 'concept', mode, title: 'Energy balance', waiting_for: waiting,
   sections: [{ key: 'definition', title: 'Definition', statements: [{ id: 's1', text: 'It is.', sources: [{ label: 'Author 1998', text: 'First' }] }, { id: 's2', text: 'Also.', sources: [] }] }],
   uses: [link('u1', 'i1', { from: 'Author 1998', text: 'First' })], related: [link('r1', '')],
+  ...(mode === 'update' ? {} : { field: null, topics: ['Heat'], choices }),
 });
 
 test('an untouched review is approved as offered', () => {
   assert.deepEqual(decisionOf(paper(), draftOf(paper())), {
     id: 'p1', decision: 'approved', gist: 'The gist.', ideas: ['i1', 'i2', 'i7'], idea_texts: {}, links: ['k1', 'k2'],
-    questions: ['Open?'], central_questions: ['Questions/A.md'], topics: ['heat'],
+    questions: ['Open?'], field: 'Fields/F.md', topics: ['Topics/A.md', 'Heat'],
   });
   assert.deepEqual(decisionOf({ ...paper(), kind: 'links' }, draftOf(paper())), { id: 'p1', decision: 'approved', links: ['k1', 'k2'] });
   assert.deepEqual(decisionOf(concept('new'), draftOf(concept('new'))), {
-    id: 'c1', decision: 'approved', title: 'Energy balance', statements: ['s1', 's2'], statement_texts: {}, links: ['u1'], related: ['r1'],
+    id: 'c1', decision: 'approved', title: 'Energy balance', statements: ['s1', 's2'], statement_texts: {}, links: ['u1'], related: ['r1'], field: null, topics: ['Heat'],
   });
+  assert.ok(!('topics' in decisionOf(concept('update'), draftOf(concept('update')))), 'an addition leaves the place of the note');
   assert.ok(!('title' in decisionOf(concept('lead'), draftOf(concept('lead')))), 'a lead keeps the name of its note');
 });
 
@@ -78,11 +82,13 @@ test('choices and edits reach the decision, and the next review opens', async ()
   tree(el).find(node => node.classList.contains('research-vault-editable'))!.events.get('click')!();
   const editor = tree(el).find(node => node.tag === 'textarea')!;
   editor.value = 'My gist.'; editor.events.get('input')!();
-  choose(el, 'Topics', 'heat, work,, '); choose(el, 'Main question', 'Questions/B.md');
+  assert.ok(texts(el).includes('New topic “Heat”: What is hot. Approving adds its note.'));
+  choose(el, 'Field', ''); choose(el, 'Main topic', 'Heat'); choose(el, 'Another topic', 'Topics/B.md'); choose(el, 'Another topic', 'Topics/A.md');
+  untick(box(el, 'Also: B'));
   click(el, 'Approve'); await settle();
   assert.deepEqual(decided, [[{
     id: 'p1', decision: 'approved', gist: 'My gist.', ideas: ['i1', 'i7'], idea_texts: {}, links: ['k2'], questions: ['Open?'],
-    central_questions: ['Questions/B.md'], topics: ['heat', 'work'],
+    field: null, topics: ['Heat', 'Topics/A.md'],
   }]]);
   assert.ok(texts(el).includes('▾ Title p2'));
 });
@@ -113,4 +119,17 @@ test('approving all skips concepts that wait for a draft; rejecting asks first',
   assert.ok(!texts(el).some(text => text.startsWith('Approve all')), 'one ready concept needs no bulk action');
   click(el, 'Reject'); await settle();
   assert.deepEqual(decided[1], [{ id: 'c1', decision: 'rejected' }]); assert.deepEqual(confirmed[1], 'Reject this concept?');
+});
+
+test('places of existing notes are kept, changed or left one by one', async () => {
+  const entry = (id: string, label: string) => ({ id, label, title: label, now: { field: null, topics: ['Topics/A.md'] }, field: 'Fields/F.md', topics: ['Heat'] });
+  const { view, el, decided, confirmed } = open({ reviews: [{ id: 'o1', kind: 'organize', title: 'Fields and topics', entries: [entry('a', 'One'), entry('b', 'Two'), entry('c', 'Three')], choices }] });
+  await view.reload();
+  assert.deepEqual(['Now: no field · A', '→ F · Heat (new)'].map(line => texts(el).filter(text => text === line).length), [3, 3]);
+  untick(box(el, 'Change Two')); assert.ok(!texts(el).includes('Main topic'));
+  click(el, 'Change', 1); choose(el, 'Main topic', 'Topics/B.md'); assert.ok(texts(el).includes('→ F · B')); click(el, 'Done');
+  click(el, 'Reject'); await settle(); assert.deepEqual([confirmed, decided.shift()], [['Reject these suggestions?'], [{ id: 'o1', decision: 'rejected' }]]);
+  const again = open({ reviews: [{ id: 'o1', kind: 'organize', title: 'Fields and topics', entries: [entry('a', 'One'), entry('b', 'Two')], choices }] });
+  await again.view.reload(); untick(box(again.el, 'Change Two')); click(again.el, 'Approve'); await settle();
+  assert.deepEqual(again.decided, [[{ id: 'o1', decision: 'approved', entries: [{ id: 'a', field: 'Fields/F.md', topics: ['Heat'] }] }]]);
 });

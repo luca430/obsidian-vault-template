@@ -25,9 +25,6 @@ sharpest candidate over several similar ones. `shared_concepts` lists notions th
 their own concept note: do not link two ideas merely because both use one of them.
 Do not link ideas of the same work.
 
-Also return, for the focus document as a whole:
-
-- `central_questions`: the ids of the user's central questions it helps to answer, most
-  relevant first. Leave empty when it helps with none.
-- `topics`: one to three short names of the research area, for a catalogue. Reuse the
-  supplied `topics` whenever one fits; propose a new one only when none does.
+`main_question`, when supplied, is what the user's project asks. Between links that are
+equally true, prefer those that help to answer it. It is no evidence: never propose a link
+because of it, and never answer it.

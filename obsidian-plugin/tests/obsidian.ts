@@ -210,6 +210,7 @@ class Toggle {
 }
 class TextControl {
   constructor(private el: Element) {}
+  get inputEl(): Element { return this.el; }
   setValue(value: string): this { this.el.value=value; return this; }
   setPlaceholder(_value: string): this { return this; }
   setDisabled(value: boolean): this { this.el.disabled=value; return this; }

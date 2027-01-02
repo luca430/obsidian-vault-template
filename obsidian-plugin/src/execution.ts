@@ -7,7 +7,7 @@ import { ResearchSettings, defaultPython } from './settings';
 import { OutputParser, RecordValue, Snapshot, isRecord, outcome, progress, redact } from './protocol';
 
 export const ACTION_ARGS = {
-  update: ['sync'], preview: ['sync', '--dry-run'],
+  update: ['sync'], organize: ['organize'], preview: ['sync', '--dry-run'],
   reviews: ['review', 'list'], decide: ['review', 'decide'],
   status: ['status'], doctor: ['doctor'],
   resetPlan: ['reset'], reset: ['reset', '--execute'],
@@ -77,7 +77,7 @@ export function actionArgs(action: Action, selection: Selection = {}): string[] 
       args.push('--reread', id);
     }
   }
-  if (only(selection.controlId, 'update')) {
+  if (only(selection.controlId, 'update', 'organize')) {
     if (!REQUEST.test(selection.controlId!)) throw new Error('Invalid update control identifier.');
     args.push('--control-id', selection.controlId!);
   }
@@ -277,7 +277,7 @@ export class Runner {
     if (this.disposed) throw new Error('Research Vault is unloaded.');
     if (this.busy || activeVaults.has(key)) throw new Error('A Research Vault command is already running in this vault.');
     activeVaults.add(key); this.busy = true;
-    if (action === 'update' && !selection?.update?.background) {
+    if (action === 'organize' || (action === 'update' && !selection?.update?.background)) {
       this.control = { vault, id: randomBytes(16).toString('hex'), interrupted: false };
       selection = { ...selection, controlId: this.control.id };
     }

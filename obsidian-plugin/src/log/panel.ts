@@ -1,7 +1,7 @@
 import { App, Component, TFile, setIcon } from 'obsidian';
 import { activate, markdown } from '../dom';
 import { LogStore } from './index';
-import { Edge, Entry, KINDS, RELATIONS, STATUSES, Status, splitNote } from './model';
+import { Edge, Entry, KINDS, RELATIONS, STATUSES, Status, arranges, splitNote } from './model';
 
 export interface PanelHost {
   app: App;
@@ -19,7 +19,7 @@ function button(el: HTMLElement, label: string, action: () => void): void {
 
 function chip(el: HTMLElement, host: PanelHost, entry: Entry): void {
   const link = el.createEl('span', { cls: 'research-log-chip' });
-  link.style.setProperty('--entry-color', host.store.color(entry.investigations[0]));
+  link.style.setProperty('--entry-color', host.store.color(entry.topics[0]));
   setIcon(link.createEl('span', { cls: 'research-log-icon' }), host.store.look.icons[entry.kind]);
   link.createEl('span', { text: entry.label });
   activate(link, `${KINDS[entry.kind].label}: ${entry.title}`, () => host.select(entry.path));
@@ -43,12 +43,13 @@ export function readable(text: string): string {
 export function entryPanel(el: HTMLElement, host: PanelHost, entry: Entry): void {
   const { store } = host;
   const head = el.createDiv({ cls: 'research-log-panel-head' });
-  head.style.setProperty('--entry-color', store.color(entry.investigations[0]));
+  head.style.setProperty('--entry-color', store.color(entry.topics[0]));
   head.createEl('small', { text: KINDS[entry.kind].label });
   head.createEl('h3', { text: entry.title });
-  if (entry.kind !== 'question') {
-    const investigations = entry.investigations.flatMap(path => store.log.entries.get(path) ?? []);
-    if (investigations.length) { const row = head.createDiv(); for (const question of investigations) chip(row, host, question); }
+  if (!arranges(entry.kind)) {
+    const places = [entry.field ?? '', ...entry.topics].flatMap(path => store.log.entries.get(path) ?? []);
+    if (places.length) { const row = head.createDiv(); for (const place of places) chip(row, host, place); }
+    if (entry.manyFields) head.createEl('p', { text: 'This note names several fields. Only the first one counts.', cls: 'research-vault-warning' });
   }
   const actions = head.createDiv({ cls: 'research-vault-controls' });
   button(actions, 'Open note', () => host.openNote(entry.path));
@@ -59,17 +60,18 @@ export function entryPanel(el: HTMLElement, host: PanelHost, entry: Entry): void
     status.value = entry.status;
     status.addEventListener('change', () => host.setStatus(entry.path, status.value as Status));
   }
-  if (store.state.places[entry.path]?.pinned) {
-    button(actions, 'Unpin card', () => { delete store.state.places[entry.path].pinned; store.save(); host.redraw(); });
+  if (store.state.map[entry.path]?.pinned) {
+    // Without a place, the card is put back in the region of its topics.
+    button(actions, 'Unpin card', () => { delete store.state.map[entry.path]; store.save(); host.redraw(); });
   }
   const body = el.createDiv({ cls: 'research-log-note' });
   const file = store.note(entry.path);
   if (file instanceof TFile) {
     void host.app.vault.cachedRead(file).then(text => say(body, host, readable(text), entry.path));
   }
-  const members = entry.kind === 'question' ? [...store.log.entries.values()].filter(other => other.kind !== 'question' && other.investigations.includes(entry.path)) : [];
+  const members = arranges(entry.kind) ? [...store.log.entries.values()].filter(other => !arranges(other.kind) && (other.field === entry.path || other.topics.includes(entry.path))) : [];
   if (members.length) {
-    el.createEl('h4', { text: `Entries of this question (${members.length})` });
+    el.createEl('h4', { text: `Entries of this ${entry.kind} (${members.length})` });
     const row = el.createDiv(); for (const member of members) chip(row, host, member);
   }
   // Links written here are already in the text above; these come from other notes.

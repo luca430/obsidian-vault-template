@@ -1,6 +1,6 @@
 /** Notes as entries and connections. Only reads Markdown; knows nothing of Obsidian or Python. */
 
-export type Kind = 'literature' | 'manuscript' | 'personal' | 'concept' | 'question';
+export type Kind = 'literature' | 'manuscript' | 'personal' | 'concept' | 'field' | 'topic';
 export type Status = 'lead' | 'in-progress';
 // The names the user sees; notes keep the values, which the pipeline knows a rumor by.
 export const STATUSES: Record<Status, string> = { lead: 'Rumor', 'in-progress': 'Documented' };
@@ -9,12 +9,15 @@ export const KINDS: Record<Kind, { label: string; plural: string; icon: string }
   manuscript: { label: 'My work', plural: 'My works', icon: 'pen-tool' },
   personal: { label: 'My note', plural: 'My notes', icon: 'sticky-note' },
   concept: { label: 'Concept', plural: 'Concepts', icon: 'lightbulb' },
-  question: { label: 'Central question', plural: 'Central questions', icon: 'help-circle' },
+  field: { label: 'Field', plural: 'Fields', icon: 'globe' },
+  topic: { label: 'Topic', plural: 'Topics', icon: 'tag' },
 };
 const folders: [string, Kind][] = [
   ['Literature/', 'literature'], ['My Work/', 'manuscript'], ['My Notes/', 'personal'],
-  ['Concepts/', 'concept'], ['Questions/', 'question'],
+  ['Concepts/', 'concept'], ['Fields/', 'field'], ['Topics/', 'topic'],
 ];
+/** Fields and topics arrange the entries; they are not entries of the log themselves. */
+export const arranges = (kind: Kind): boolean => kind === 'field' || kind === 'topic';
 // Relations as they are written in notes, and how they read from the other end.
 export const RELATIONS: Record<string, string> = {
   applies: 'applied by', generalizes: 'special case of', 'special case of': 'generalizes',
@@ -30,8 +33,10 @@ export interface Entry {
   label: string;
   gist: string;
   status?: Status;
-  // Paths of central questions; the first one gives the color.
-  investigations: string[];
+  // The path of the one field it belongs to, and whether the note names others, too.
+  field?: string;
+  manyFields: boolean;
+  // Paths of topics; the first one gives the color.
   topics: string[];
   year?: number;
   questions: number;
@@ -139,20 +144,22 @@ export function parseNote(path: string, text: string, properties: Record<string,
   if (!gist) gist = firstText(body);
   const authors = texts(properties.authors), year = Number(texts(properties.year)[0]);
   const status = texts(properties.status)[0]?.toLowerCase();
-  const investigations = texts(properties.investigations).flatMap(value => {
-    const target = resolve(value.replace(/^\[\[|\]\]$/g, '').split(/[|#]/)[0].trim(), path);
-    return target && kindOf(target) === 'question' ? [target] : [];
-  });
+  const linked = (value: unknown, wanted: Kind) => [...new Set(texts(value).flatMap(link => {
+    const target = resolve(link.replace(/^\[\[|\]\]$/g, '').split(/[|#]/)[0].trim(), path);
+    return target && kindOf(target) === wanted ? [target] : [];
+  }))];
+  const fields = linked(properties.field, 'field'), topics = linked(properties.topics, 'topic');
+  const named = [...texts(properties.field), ...texts(properties.topics)].map(plainText);
   const label = kind === 'literature' ? texts(properties.aliases)[0] ?? title : title;
-  const topics = texts(properties.topics);
   return {
     links,
     entry: {
-      path, kind, title, label, gist, topics, questions, facts,
-      status: kind === 'question' ? undefined : status && status in STATUSES ? status as Status : 'in-progress',
-      investigations: kind === 'question' ? [path] : [...new Set(investigations)],
+      path, kind, title, label, gist, questions, facts,
+      topics: kind === 'topic' ? [path] : arranges(kind) ? [] : topics,
+      status: arranges(kind) ? undefined : status && status in STATUSES ? status as Status : 'in-progress',
+      field: kind === 'field' ? path : arranges(kind) ? undefined : fields[0], manyFields: fields.length > 1,
       year: Number.isFinite(year) && year ? year : undefined,
-      version: hash(body), search: [title, label, ...authors, ...topics, plainText(body)].join(' ').toLocaleLowerCase(),
+      version: hash(body), search: [title, label, ...authors, ...named, plainText(body)].join(' ').toLocaleLowerCase(),
     },
   };
 }
@@ -194,54 +201,31 @@ export function mainConnection(edge: Edge): Connection {
   return edge.connections.find(c => c.relation === 'contradicts') ?? edge.connections.find(c => c.relation) ?? edge.connections[0];
 }
 
-export type Group = 'investigation' | 'topic' | 'kind';
-export type Sort = 'title' | 'newest' | 'oldest' | 'connections';
-export interface Filters { query: string; kind: '' | Kind; status: '' | Status; investigation: string; only: '' | 'new' | 'questions' | 'unlinked' }
-export const noFilters = (): Filters => ({ query: '', kind: '', status: '', investigation: '', only: '' });
+// `field` and `topic` are the path of a note, or 'none' for entries without one.
+export interface Filters { query: string; kind: '' | Kind; status: '' | Status; field: string; topic: string; only: '' | 'new' | 'questions' | 'unlinked' }
+export const noFilters = (): Filters => ({ query: '', kind: '', status: '', field: '', topic: '', only: '' });
+export const filtering = (filters: Filters): boolean => Object.values(filters).some(value => value.trim() !== '');
 
+/** The entries the filters let through. */
 export function matching(log: Log, filters: Filters, viewed: Record<string, string>): Entry[] {
   const words = filters.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
-  return [...log.entries.values()].filter(entry =>
-    (!filters.kind || entry.kind === filters.kind)
+  return [...log.entries.values()].filter(entry => !arranges(entry.kind)
+    && (!filters.kind || entry.kind === filters.kind)
     && (!filters.status || entry.status === filters.status)
-    && (!filters.investigation || (filters.investigation === 'none' ? !entry.investigations.length : entry.investigations.includes(filters.investigation)))
+    && (!filters.field || (entry.field ?? 'none') === filters.field)
+    && (!filters.topic || (filters.topic === 'none' ? !entry.topics.length : entry.topics.includes(filters.topic)))
     && (filters.only !== 'new' || viewed[entry.path] !== entry.version)
     && (filters.only !== 'questions' || entry.questions > 0)
     && (filters.only !== 'unlinked' || !log.byEntry.get(entry.path)?.length)
     && words.every(word => entry.search.includes(word)));
 }
 
-export interface Branch { key: string; title: string; question?: string; entries: Entry[] }
-/** Entries under their groups; one with several questions or topics appears under each. */
-export function grouped(log: Log, entries: Entry[], group: Group, sort: Sort): Branch[] {
-  const branches = new Map<string, Branch>();
-  const add = (key: string, title: string, entry?: Entry, question?: string) => {
-    const branch = branches.get(key) ?? { key, title, question, entries: [] };
-    if (entry) branch.entries.push(entry);
-    branches.set(key, branch);
-  };
-  const none = '\uffff';
-  for (const entry of entries) {
-    if (group === 'kind') add(String(Object.keys(KINDS).indexOf(entry.kind)), KINDS[entry.kind].plural, entry);
-    else if (group === 'topic') {
-      if (entry.kind === 'question') continue;
-      for (const topic of entry.topics) add(topic.toLocaleLowerCase(), topic, entry);
-      if (!entry.topics.length) add(none, 'No topic', entry);
-    } else if (entry.kind === 'question') add(entry.path, entry.title, undefined, entry.path);
-    else {
-      for (const path of entry.investigations) add(path, log.entries.get(path)?.title ?? path, entry, path);
-      if (!entry.investigations.length) add(none, 'No central question', entry);
-    }
-  }
-  const degree = (entry: Entry) => log.byEntry.get(entry.path)?.length ?? 0;
+export interface Branch { field?: string; title: string; entries: Entry[] }
+/** Every entry once, under its field; fields and entries from A to Z. */
+export function byField(log: Log, entries: Entry[], empty: boolean): Branch[] {
   const byTitle = (a: Entry, b: Entry) => a.label.localeCompare(b.label) || a.path.localeCompare(b.path);
-  const order: Record<Sort, (a: Entry, b: Entry) => number> = {
-    title: byTitle,
-    newest: (a, b) => (b.year ?? 0) - (a.year ?? 0) || byTitle(a, b),
-    oldest: (a, b) => (a.year ?? 9999) - (b.year ?? 9999) || byTitle(a, b),
-    connections: (a, b) => degree(b) - degree(a) || byTitle(a, b),
-  };
-  for (const branch of branches.values()) branch.entries.sort(order[sort]);
-  return [...branches.values()].sort((a, b) => Number(a.key === none) - Number(b.key === none)
-    || (group === 'kind' ? a.key.localeCompare(b.key) : a.title.localeCompare(b.title)));
+  const fields = [...log.entries.values()].filter(entry => entry.kind === 'field').sort(byTitle);
+  const branch = (title: string, field?: string): Branch => ({ field, title, entries: entries.filter(entry => entry.field === field).sort(byTitle) });
+  const without = branch('No field');
+  return [...fields.map(field => branch(field.title, field.path)).filter(({ entries }) => empty || entries.length), ...(without.entries.length ? [without] : [])];
 }

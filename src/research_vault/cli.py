@@ -39,13 +39,17 @@ def arguments() -> argparse.ArgumentParser:
     sync.add_argument("--provider", choices=PROVIDERS, help="Use this provider for this run only")
     sync.add_argument("--control-id", help=argparse.SUPPRESS)
     sync.add_argument("--run-id", help=argparse.SUPPRESS)
+    organize = commands.add_parser(
+        "organize", help="Suggest fields and topics for existing notes, for review"
+    )
+    organize.add_argument("--control-id", help=argparse.SUPPRESS)
     review = commands.add_parser("review", help="List pending reviews, or decide some of them")
     review.add_argument("action", choices=["list", "decide"])
     review.add_argument("--request-id", help="decide: the request file in .pipeline")
     reset = commands.add_parser(
         "reset",
         help="Start over: preview, then remove generated notes and stored results after a "
-        "verified backup; your own notes, rumors, questions and settings are kept",
+        "verified backup; your own notes, rumors, fields, topics and settings are kept",
     )
     reset.add_argument("--execute", action="store_true")
     reset.add_argument("--plan-token", help="The token printed by the preview")
@@ -132,10 +136,20 @@ def reset_command(args, pipeline) -> dict:
         return reset.plan(pipeline, args.keep_cache)
 
 
+def stop_marker(args, pipeline) -> Path | None:
+    """The file with which the plugin asks a running command to stop."""
+    return inside(pipeline.root, f".pipeline/cancel/{args.control_id}") if args.control_id else None
+
+
+def organize_command(args, pipeline) -> dict:
+    with lock(pipeline.root):
+        recover(pipeline.root)
+        with cancellation(stop_marker(args, pipeline)):
+            return pipeline.organize()
+
+
 def sync_command(args, pipeline) -> int:
-    marker = (
-        inside(pipeline.root, f".pipeline/cancel/{args.control_id}") if args.control_id else None
-    )
+    marker = stop_marker(args, pipeline)
     if args.dry_run:
         if inside(pipeline.root, ".pipeline/transaction.json").exists():
             raise VaultError("An interrupted save must be completed first; run Update once")
@@ -196,7 +210,7 @@ def run(args) -> int:
 
     def progress(event):
         print(json.dumps(event, ensure_ascii=False), file=sys.stderr, flush=True)
-        if args.command == "sync" and not args.dry_run:
+        if args.command == "organize" or (args.command == "sync" and not args.dry_run):
             atomic(inside(root, ".pipeline/progress.json"), json.dumps({"time": now(), **event}))
 
     pipeline = Pipeline(config, progress=progress)
@@ -207,6 +221,9 @@ def run(args) -> int:
             show(launch(config, args.retry, args.reread))
             return 0
         return sync_command(args, pipeline)
+    if args.command == "organize":
+        show(organize_command(args, pipeline))
+        return 0
     if args.command == "review":
         show(review_command(args, pipeline))
         return 0

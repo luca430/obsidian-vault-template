@@ -19,15 +19,16 @@
 
 Use the buttons of the Research sidebar, or the command palette (**Research Vault: …**).
 
-1. **Project Setup**: choose the Zotero collection, tick the papers to read, and add your
-   own manuscripts.
+1. **Project Setup**: write the main question if there is one, choose the Zotero
+   collection, tick the papers to read, and add your own manuscripts.
 2. **Agent Settings** (optional): choose which model reads, links and writes.
 3. **Update**: reads what is new, looks for connections and prepares drafts.
 4. **Reviews**: keep, edit or drop each idea and link. Only approved text reaches a note.
 5. **Research Log**: explore the result as a catalogue or as a network.
 
-Write your central questions in Questions/ and your own thoughts in My Notes/. Use
-**New rumor** for a topic you met and want to explore later.
+**New field** and **New topic** draw the map: each entry belongs to one field and is about
+a few topics. Write your own thoughts in My Notes/, and use **New rumor** for something you
+met and want to explore later.
 
 Notes are plain Markdown and yours to edit. An update never rewrites them: later links and
 additions are inserted only after you approve them.
